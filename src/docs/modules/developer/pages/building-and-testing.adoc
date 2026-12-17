@@ -17,6 +17,7 @@ cargo clippy --workspace --all-targets                 # lint
 cargo deny check                                       # licences, advisories and sources
 python3 tests/fixtures/flutter-schema-26-populated/verify.py  # check the fixture snapshot
 python3 tests/fixtures/flutter-schema-27/verify.py            # check the schema-27 DDL
+python3 tests/fixtures/flutter-golden/sync/check.py           # check the sync golden fixtures
 ----
 
 `cargo run` uses the default workspace member, `apps/desktop`.
@@ -69,7 +70,7 @@ It measures the in-memory `query()` function only, so it is a prototype baseline
 * A required job on Apple Silicon macOS runs clippy with `-D warnings` (with and without the UI test configuration), the domain tests and the GPUI interaction tests.
 * Windows and Linux jobs run `cargo check --workspace --all-targets` as compile probes. They are non-blocking (`continue-on-error`), so read their logs rather than relying on a green tick.
 * A "Licences, advisories and sources" job on `ubuntu-latest` runs `cargo deny check` through `EmbarkStudios/cargo-deny-action`. See <<Dependency policy>>.
-* A "Fixtures" job on `ubuntu-latest` runs both fixture checks: `python3 tests/fixtures/flutter-schema-26-populated/verify.py` for the populated schema-26 snapshot and `python3 tests/fixtures/flutter-schema-27/verify.py` for the schema-27 DDL. See <<Test fixtures>>.
+* A "Fixtures" job on `ubuntu-latest` runs all three fixture checks: `python3 tests/fixtures/flutter-schema-26-populated/verify.py` for the populated schema-26 snapshot, `python3 tests/fixtures/flutter-schema-27/verify.py` for the schema-27 DDL and `python3 tests/fixtures/flutter-golden/sync/check.py` for the sync golden fixtures. See <<Test fixtures>>.
 
 == Dependency policy
 
@@ -104,6 +105,16 @@ It was generated in a scratch clone at Flutter commit `456c25d`.
 Schema 27 is schema 26 plus three indexes (`idx_media_items_status`, `idx_rip_albums_media_item` and `idx_rip_tracks_album`); no tables or columns changed.
 Its `verify.py` uses only the Python standard library to check that the schema-27 DDL is the schema-26 DDL plus exactly those three indexes.
 Its `README.md` in the repository, at `tests/fixtures/flutter-schema-27/README.md`, describes it.
+
+The `tests/fixtures/flutter-golden/sync/` directory holds golden fixtures for MyMediaScanner's sync logic.
+The `cases.json` file holds inputs for `SyncStrategy` (merge, conflict detection and conflict resolution) and `JsonKeyCase`, with expected outputs derived by hand from the Dart source.
+The `golden.json` file holds what Flutter actually returns, written by a `flutter test` generator in `generator/`, run in a scratch clone of the Flutter app.
+The `wire.json` file declares the `sync_log` payload format, and `postgres-migrations/` holds copies of the Flutter app's Postgres sync migrations 001 to 008.
+Its `check.py` uses only the Python standard library.
+It requires `golden.json` to equal `cases.json` exactly, with integers and floats kept distinct.
+It also checks the `sync_log` payloads in the populated schema-26 snapshot against `wire.json`, and compares the payload columns with the columns the migrations create.
+The Rust sync port must reproduce these outputs.
+Its `README.md` in the repository, at `tests/fixtures/flutter-golden/sync/README.md`, lists the behaviours a natural Rust port would get wrong.
 
 The fixture READMEs are Markdown files in the repository, outside this site.
 

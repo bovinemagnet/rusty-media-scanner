@@ -81,6 +81,9 @@ jobs:
       - name: Verify the schema-27 DDL against schema 26
         run: python3 tests/fixtures/flutter-schema-27/verify.py
 
+      - name: Check the sync golden fixtures
+        run: python3 tests/fixtures/flutter-golden/sync/check.py
+
   platform-probe:
     # Phase 0 (P0.3) evidence only: shows whether the GPUI graph compiles on the
     # later platforms. Failures are recorded as blockers, not treated as CI failures.
