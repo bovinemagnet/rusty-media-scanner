@@ -1,0 +1,475 @@
+use std::{rc::Rc, sync::Arc};
+use gpui_kit::{AppContext, Context, InteractiveElement as _, Action, FocusHandle, Focusable, KeyBinding, KeyBindingContextPredicate, actions, Entity, Image, ImageFormat, IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, img, px};
+use gpui_kit::base::TestSupportExt;
+use gpui_kit::component::{
+    ActiveTheme, Selectable, WindowExt as _, Sizable, Theme, ThemeMode, h_flex, v_flex, h_resizable, resizable_panel,
+    button::{Button, ButtonVariants}, input::{Input, InputEvent, InputState}, label::Label,
+    table::{DataTable, TableState},
+};
+use scanner_domain::catalogue::MediaType;
+use crate::collection_table::CollectionRows;
+
+actions!(catalogue, [FocusSearch, ShowHelp, MoveToResults]);
+
+const STRESS_ROWS: usize = 100_000;
+
+/// `KeyBinding::load` resolves `secondary-` to Cmd on macOS and Ctrl elsewhere.
+pub fn bind_keys(cx: &mut gpui_kit::App) {
+    let bindings: [(&str, Box<dyn Action>, &str); 3] = [
+        ("secondary-f", Box::new(FocusSearch), "CatalogueApp"),
+        ("f1", Box::new(ShowHelp), "CatalogueApp"),
+        ("down", Box::new(MoveToResults), "CatalogueApp > Input"),
+    ];
+    let bindings: Vec<_> = bindings.into_iter()
+        .map(|(keys, action, context)| {
+            let context = Some(Rc::new(KeyBindingContextPredicate::parse(context).unwrap()));
+            KeyBinding::load(keys, action, context, false, None, cx).unwrap()
+        })
+        .collect();
+    cx.bind_keys(bindings);
+}
+
+pub struct CatalogueApp {
+    focus: FocusHandle,
+    demo_rows: usize,
+    search: Entity<InputState>,
+    table: Entity<TableState<CollectionRows>>,
+    demo_cover: Arc<Image>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl CatalogueApp {
+    pub fn new(count: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // The view holds focus by default so its shortcuts work before any control is focused.
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search titles, creators, or barcodes…"));
+        let table = cx.new(|cx| TableState::new(CollectionRows::new(count), window, cx));
+        let search_events = cx.subscribe(&search, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let text = input.read(cx).value().to_string();
+                this.table.update(cx, |table, cx| {
+                    table.delegate_mut().query.text = text;
+                    table.delegate_mut().request(cx);
+                });
+            }
+        });
+        let table_updates = cx.observe(&table, |_, _, cx| cx.notify());
+        table.update(cx, |table, cx| table.delegate_mut().request(cx));
+        Self { focus, demo_rows: count, search, table, demo_cover: Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../assets/demo-cover.svg").to_vec())), _subscriptions: vec![search_events, table_updates] }
+    }
+
+    fn filter(&mut self, kind: Option<MediaType>, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().query.media_type = kind;
+            table.delegate_mut().request(cx);
+        });
+    }
+
+    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = self.table.read(cx).delegate().query.media_type;
+        let stress = self.table.read(cx).delegate().desired_count == STRESS_ROWS;
+        v_flex().w(px(200.)).h_full().flex_shrink_0().p_4().gap_2()
+            .bg(cx.theme().sidebar).border_r_1().border_color(cx.theme().border)
+            .child(Label::new("RUSTY / MEDIA").text_sm())
+            .child(div().mt_6().mb_2().text_xs().text_color(cx.theme().muted_foreground).child(Label::new("COLLECTION")))
+            .child(Button::new("filter-all").ghost().label("All media").selected(current.is_none()).w_full()
+                .on_click(cx.listener(|this, _, _, cx| this.filter(None, cx))))
+            .children(MediaType::ALL.into_iter().map(|kind| {
+                Button::new(SharedString::from(format!("filter-{}", kind.label())))
+                    .ghost().label(kind.label()).selected(current == Some(kind)).w_full()
+                    .on_click(cx.listener(move |this, _, _, cx| this.filter(Some(kind), cx)))
+            }))
+            .child(div().flex_1())
+            .child(Label::new("Demo workspace").text_sm())
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(Label::new("Synthetic data · session only")))
+            .child(Button::new("stress-mode").ghost().small().w_full()
+                .label(if stress { "Back to normal demo size" } else { "Stress test: 100,000 rows" })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_stress_mode(cx))))
+    }
+
+    fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let table = self.table.read(cx);
+        let data = table.delegate();
+        let item = table.selected_row().and_then(|row| data.rows.get(row)).map(|&ix| &data.items[ix]);
+        let panel = v_flex().id("detail-panel").size_full().p_5().gap_4().overflow_y_scroll()
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(Label::new("ITEM DETAILS")));
+        if let Some(item) = item {
+            panel
+                .child(img(self.demo_cover.clone()).w(px(176.)).h(px(176.)).rounded_lg())
+                .child(Label::new("Demo artwork").text_xs())
+                .child(Label::new(item.title.clone()).id("detail-title").text_xl())
+                .child(Label::new(item.creator.clone()).text_sm())
+                .child(Label::new(format!("{} · {} · {}", item.media_type.label(), item.year.unwrap_or_default(), item.format)).text_sm())
+                .child(div().border_t_1().border_color(cx.theme().border).pt_4().child(Label::new(item.description.clone()).text_sm()))
+                .child(Label::new(format!("Reference: {}", item.barcode)).text_xs())
+                .child(Label::new("This entry is synthetic. No user data has been opened.").text_xs())
+        } else {
+            panel.child(Label::new("Select an item to explore its details.").id("detail-empty").text_sm())
+        }
+    }
+
+    /// Down in the search box selects the first result (if nothing is selected) and hands focus to the table.
+    /// During IME composition, Down belongs to the input method, so the key passes through.
+    fn move_to_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.read(cx).is_composing() {
+            cx.propagate();
+            return;
+        }
+        self.table.update(cx, |table, cx| {
+            if table.selected_row().is_none() && !table.delegate().rows.is_empty() {
+                table.set_selected_row(0, cx);
+            }
+        });
+        window.focus(&self.table.focus_handle(cx), cx);
+    }
+
+    fn toggle_stress_mode(&mut self, cx: &mut Context<Self>) {
+        let demo_rows = self.demo_rows;
+        self.table.update(cx, |table, cx| {
+            let data = table.delegate_mut();
+            data.desired_count = if data.desired_count == STRESS_ROWS { demo_rows } else { STRESS_ROWS };
+            data.request(cx);
+        });
+    }
+
+    fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    fn show_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.open_dialog(cx, |dialog, _, _| {
+            dialog.title(Label::new("Welcome to the desktop preview").id("help-title"))
+                .child(v_flex().gap_2()
+                    .child(Label::new("This window uses synthetic demo data only. No user data is opened or changed.").text_sm())
+                    .child(Label::new("⌘F / Ctrl+F: search the collection").text_sm())
+                    .child(Label::new("F1: show this help").text_sm())
+                    .child(Label::new("Esc: close this dialog").text_sm()))
+        });
+    }
+}
+
+impl Focusable for CatalogueApp {
+    fn focus_handle(&self, _: &gpui_kit::App) -> FocusHandle { self.focus.clone() }
+}
+
+impl Render for CatalogueApp {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let data = self.table.read(cx).delegate();
+        let status = format!("{} items", data.rows.len());
+        let timing = if data.busy { "Updating…".into() } else { format!("Query: {} ms", data.elapsed_ms) };
+        h_flex().size_full().key_context("CatalogueApp").track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| this.focus_search(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowHelp, window, cx| this.show_help(window, cx)))
+            .on_action(cx.listener(|this, _: &MoveToResults, window, cx| this.move_to_results(window, cx)))
+            .bg(cx.theme().background).text_color(cx.theme().foreground)
+            .child(self.sidebar(cx))
+            .child(v_flex().flex_1().min_w_0().h_full()
+                .child(h_flex().p_5().gap_4().justify_between()
+                    .child(v_flex().gap_1().child(Label::new("Your collection").text_2xl())
+                        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(Label::new("A place for every album, film, book and game."))))
+                    .child(h_flex().gap_2()
+                        .child(Button::new("help").label("Help").small()
+                            .on_click(cx.listener(|this, _, window, cx| this.show_help(window, cx))))
+                        .child(Button::new("toggle-theme").label("Light / dark").small()
+                        .on_click(|_, window, cx| {
+                            let mode = if cx.theme().is_dark() { ThemeMode::Light } else { ThemeMode::Dark };
+                            Theme::change(mode, Some(window), cx);
+                        }))))
+                .child(h_flex().px_5().pb_4().gap_2()
+                    .child(div().flex_1().child(Input::new(&self.search).id("search").aria_label("Search collection")))
+                    .child(Button::new("clear-search").label("Clear search")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.search.update(cx, |input, cx| input.set_value("", window, cx));
+                            this.table.update(cx, |table, cx| {
+                                table.delegate_mut().query.text.clear();
+                                table.delegate_mut().request(cx);
+                            });
+                        }))))
+                .child(div().flex_1().min_h_0().child(h_resizable("collection-split")
+                    .child(resizable_panel().size_range(px(300.)..px(3000.)).child(div().size_full().px_5().child(DataTable::new(&self.table).stripe(true))))
+                    .child(resizable_panel().size(px(300.)).size_range(px(240.)..px(600.)).child(self.detail(cx)))))
+                .child(h_flex().p_4().justify_between().border_t_1().border_color(cx.theme().border)
+                    .child(div().id("collection-status").role(Role::Status).test_support().aria_label(status.clone()).child(Label::new(status)))
+                    .child(div().text_sm().text_color(cx.theme().muted_foreground).child(Label::new(timing)))))
+    }
+}
+
+#[cfg(all(test, feature = "ui-tests"))]
+mod tests {
+    use super::CatalogueApp;
+    use gpui_kit::{AppContext, Entity, TestAppContext, WindowHandle, base, px, size, test::TestWindowExt};
+    use gpui_kit::component::table::{ColumnSort, TableDelegate};
+
+    fn mount(cx: &mut TestAppContext) -> WindowHandle<base::Root> {
+        mount_view(cx).0
+    }
+
+    fn mount_view(cx: &mut TestAppContext) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
+        cx.update(|cx| { gpui_kit::init(cx); super::bind_keys(cx); });
+        let mut content = None;
+        let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
+            let view = cx.new(|cx| CatalogueApp::new(8, window, cx));
+            content = Some(view.clone());
+            base::Root::new(view, window, cx)
+        });
+        (handle, content.unwrap())
+    }
+
+    #[gpui_kit::test]
+    fn searching_unicode_updates_results_and_retains_input_across_theme_change(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("8 items"));
+            window.click("search", cx);
+            window.input("BJÖRK", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            window.click("toggle-theme", cx);
+            assert_eq!(window.find("search").value(), Some("BJÖRK"));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn category_filter_and_clear_search_have_real_empty_and_recovery_states(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("filter-Music", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("2 items"));
+            window.click("search", cx);
+            window.input("no such title", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("0 items"));
+            window.click("clear-search", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("2 items"));
+            assert_eq!(window.find("search").value(), Some(""));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn detail_and_selection_follow_identity_after_sort_and_clear_when_hidden(cx: &mut TestAppContext) {
+        let (handle, view) = mount_view(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            view.read(cx).table.clone().update(cx, |table, cx| {
+                let row = table.delegate().rows.iter().position(|&ix| table.delegate().items[ix].id == "demo-000000").unwrap();
+                table.set_selected_row(row, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(window.find("detail-title").value(), Some("Kind of Blue"));
+            view.read(cx).table.clone().update(cx, |table, cx| {
+                table.delegate_mut().perform_sort(0, ColumnSort::Descending, window, cx);
+            });
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            let table = view.read(cx).table.read(cx);
+            let data = table.delegate();
+            assert!(data.query.descending);
+            assert_eq!(data.items[data.rows[table.selected_row().unwrap()]].id, "demo-000000");
+            window.render_frame(cx);
+            assert_eq!(window.find("detail-title").value(), Some("Kind of Blue"));
+            window.click("filter-Book", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            assert!(view.read(cx).table.read(cx).selected_row().is_none());
+            window.render_frame(cx);
+            assert_eq!(window.find("detail-empty").value(), Some("Select an item to explore its details."));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn latest_query_wins_when_inputs_change_before_background_work_finishes(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("search", cx);
+            window.input("Arrival", cx);
+            window.click("clear-search", cx);
+            window.click("search", cx);
+            window.input("BJÖRK", cx);
+            window.click("filter-Music", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("search").value(), Some("BJÖRK"));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn search_shortcut_and_help_dialog_preserve_text_and_restore_focus(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("filter-Music", cx);
+            window.press("secondary-f", cx);
+            assert_eq!(window.find("search").focused(), Some(true));
+            window.input("Miles", cx);
+            window.click("help", cx);
+            assert_eq!(window.find("help-title").value(), Some("Welcome to the desktop preview"));
+            window.press("escape", cx);
+            assert_eq!(window.find("search").value(), Some("Miles"));
+            window.press("secondary-f", cx);
+            assert_eq!(window.find("search").focused(), Some(true));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn f1_opens_help_without_moving_focus_into_search(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("help-title").is_none());
+            window.press("f1", cx);
+            assert_eq!(window.find("help-title").value(), Some("Welcome to the desktop preview"));
+            assert_eq!(window.find("search").focused(), Some(false));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn down_from_search_moves_into_results_and_arrows_change_the_detail(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("filter-Music", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("search").focused(), Some(false));
+            assert_eq!(window.find("detail-title").value(), Some("Homogenic"));
+            window.press("down", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("detail-title").value(), Some("Kind of Blue"));
+            window.press("up", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("detail-title").value(), Some("Homogenic"));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn stress_mode_switches_between_demo_size_and_one_hundred_thousand_rows(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("stress-mode", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("100000 items"));
+            window.click("stress-mode", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("8 items"));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn down_during_ime_composition_stays_in_search_then_moves_after_commit(cx: &mut TestAppContext) {
+        use gpui_kit::{ElementInputHandler, test::TestInput};
+        let (handle, view) = mount_view(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.press("secondary-f", cx);
+            let search = view.read(cx).search.clone();
+            let bounds = window.find("search").bounds();
+            TestInput::new(ElementInputHandler::new(bounds, search.clone()), window).compose_text(None, "せん", None, cx);
+            assert!(search.read(cx).is_composing());
+            window.press("down", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("search").focused(), Some(true));
+            assert!(view.read(cx).table.read(cx).selected_row().is_none());
+            TestInput::new(ElementInputHandler::new(bounds, search), window).commit_text("千", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            window.press("down", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("detail-title").value(), Some("千と千尋の神隠し"));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn search_text_round_trips_through_the_clipboard_shortcuts(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.press("secondary-f", cx);
+            window.input("Kind", cx);
+            window.press("secondary-a", cx);
+            window.press("secondary-c", cx);
+            assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("Kind"));
+            window.click("clear-search", cx);
+            window.press("secondary-f", cx);
+            window.press("secondary-v", cx);
+            assert_eq!(window.find("search").value(), Some("Kind"));
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn small_window_and_high_display_scale_keep_input_and_controls_usable(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("search", cx);
+            window.input("Miles", cx);
+        }).unwrap();
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        cx.simulate_window_scale_factor_change(handle.into(), 2.0);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("search").value(), Some("Miles"));
+            assert!(window.find("filter-Music").visible());
+            assert!(window.find("collection-status").visible());
+            window.click("filter-Music", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+        }).unwrap();
+    }
+}

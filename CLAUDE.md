@@ -1,0 +1,66 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+Rust/GPUI desktop port of the Flutter app **MyMediaScanner** (source at `/Volumes/mac_volume_1/gitHub/MyMediaScanner`, audited commit `10991ed209b0abf40804d31b7effdb494b87a44d`). It is currently in **Phase 0 (GPUI feasibility prototype)**. The target is macOS on Apple Silicon first, then Windows and Linux.
+
+**Read `STATUS.md` first when resuming work.** It is the durable progress checkpoint: current position, validation done so far, and the next steps in order. Update it after meaningful checkpoints and before ending a session.
+
+Rusty Media Scanner is a side project: an alternative desktop implementation. Flutter remains the mobile client. Targets: macOS (current major release, Apple Silicon only), then Windows, then Linux. Audio and analysis results should match Flutter as closely as possible. Product decisions are recorded in `docs/PRD.md` §10.
+
+Documentation policy: design, planning and decision documents are Markdown in `docs/`. User and developer documentation is Antora AsciiDoc in `src/docs`.
+
+The planning documents are in `docs/`: `PRD.md` (requirements), `SOURCE_AUDIT.md` (Flutter baseline and compatibility constraints), `ARCHITECTURE.md` (target design) and `IMPLEMENTATION_PLAN.md` (phases, work packages and exit gates).
+
+## Commands
+
+The toolchain is pinned to Rust 1.100.1 in `rust-toolchain.toml`, with rustfmt and clippy included.
+
+```sh
+cargo check --workspace                              # fast compile check
+cargo run                                            # runs the desktop app (default member: apps/desktop)
+cargo test -p scanner-domain                         # domain unit tests (no GPUI)
+cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests in apps/desktop/src/app.rs
+cargo test -p scanner-domain catalogue::tests::handles_empty_and_no_match_results  # single test
+cargo clippy --workspace --all-targets
+cargo test -p scanner-domain --release -- --ignored --nocapture n03   # query-latency measurement (prototype baseline)
+```
+
+CI (`.github/workflows/ci.yml`) runs clippy with `-D warnings` and both test suites on Apple Silicon macOS. The Windows and Linux jobs are non-blocking compile probes.
+
+- UI tests are compiled only with `--features ui-tests`, which enables `gpui-kit/test-support`. Without the feature, `cargo test` on the desktop crate silently skips them.
+- Prefer `--offline` once dependencies are fetched. In a sandbox, Cargo's network access can fail on DNS lookups. Request escalation only for downloads you actually need.
+- Existing code is **not** rustfmt-formatted (`cargo fmt --check` reports many diffs), and there is no `rustfmt.toml`. Don't run `cargo fmt` across the workspace unless asked, because it would rewrite every file. Match the existing dense style instead.
+
+## Architecture
+
+The Cargo workspace (edition 2024, resolver 3) has two members:
+
+- `crates/domain` (`scanner-domain`): framework-independent read models and rules. `barcode.rs` ports the Flutter normalisation and shape-based type detection rules (from `lib/core/utils/barcode_utils.dart`; it does not validate checksums). `catalogue.rs` holds `MediaSummary`, `MediaType`, `CollectionQuery` and the `query`/`selected_row` functions. **This crate must never depend on GPUI, a database driver, HTTP clients or platform SDKs.**
+- `apps/desktop` (`rusty-media-scanner`): the GPUI composition root and UI.
+  - `app.rs`: `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), plus the UI tests.
+  - `collection_table.rs`: `CollectionRows`, the `TableDelegate`. `request()` runs queries on the background executor using a **generation counter**, so stale results are discarded ("latest query wins"). Selection is preserved **by item ID**, not row index, across sort and filter changes.
+  - `demo.rs`: a synthetic data generator. Demo data must stay visibly labelled and must never mix with real user data.
+
+`ARCHITECTURE.md` §2 plans more crates: `storage`, `integrations`, `media`, `platform` and `ui`. Create each one only when its owning phase starts; don't scaffold empty crates. Compile-time dependencies point inward to domain port traits.
+
+### GPUI specifics
+
+- GPUI comes **only** through `gpui-kit` 1.0.0 (pinned with `=`), which re-exports it as `gpui_kit::*` and the components as `gpui_kit::component::*`. The resolved core is upstream `gpui` 0.3.0. Never add a second, separate `gpui` dependency.
+- Use the pinned crate sources as the API reference, not web examples, which are often for older versions: `~/.cargo/registry/src/index.crates.io-*/gpui-kit-1.0.0/` and `gpui-component-1.0.0/`. In particular, Kit's `examples/data_table_workflows.rs` covers table delegates, retained inputs and selection, and `tests/ui.rs` shows the interaction test API (`window.find(id)`, `click`, `input`, `press`, `render_frame`, `cx.run_until_parked()`).
+- gpui 0.3.0 gotchas, recorded in `docs/decisions/0001-phase-0-gpui-stack.md`:
+  - `secondary-` shortcuts need `KeyBinding::load`, because `KeyBinding::new` panics on them.
+  - Shortcuts only fire when focus is inside their key context, so the shell view focuses its own handle at startup.
+  - Call `render_frame` before asserting with `window.find(...)`.
+- UI tests locate elements by element ID (for example `"search"`, `"collection-status"`, `"detail-title"`), so keep those IDs stable.
+- Never do I/O, database queries or heavy computation in `render`. Keep input entities alive across renders and subscribe to them once.
+
+## Working rules for this repo
+
+- **TDD is required**: red → green → refactor for new behaviour. For UI behaviour, write a failing `#[gpui_kit::test]` first.
+- `unsafe_code` is forbidden workspace-wide, and `clippy::all` warns.
+- **Never open the Flutter app's database or source for writes.** The migration plan imports a snapshot copy into a separate data directory.
+- Don't claim persistence, import compatibility, parity or phase completion based on a demo window. Phase exits require the evidence listed in `IMPLEMENTATION_PLAN.md`.
+- The planning docs and implementation are not yet committed. Preserve them, and never reset or clean the working tree.
