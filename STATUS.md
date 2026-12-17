@@ -1,6 +1,6 @@
 # Implementation checkpoint
 
-Updated: 2026-12-17 (second session). **Read this first when resuming.**
+Updated: 2026-12-18 (third session). **Read this first when resuming.**
 
 ## Current goal
 
@@ -32,7 +32,8 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The cu
 - **Harness evidence only:** IME composition (Down passes through while composing; committed 千 finds the item), clipboard and display scale. These use Kit's test platform, not the OS IME, system clipboard or real displays. The PRD's text-size setting is untested and remains open.
 - **Prototype query baseline (not N03 sign-off):** `cargo test -p scanner-domain --release -- --ignored --nocapture n03` on an Apple M4 Pro. In-memory `query()`: 10,000 items p50 0.12 ms, p95 1.2 ms; 100,000 items p50 2.1 ms, p95 12.7 ms. N03 stays open until the SQLite/FTS5 path exists.
 - **Schema fixture:** `tests/fixtures/flutter-schema-26/schema.sql` was created by Drift's real `onCreate` in a scratch clone of `10991ed` (live Flutter repo untouched). It has `user_version` 26, passes `integrity_check`, and has 19 tables plus FTS5 with 4 triggers and 10 explicit indexes. The SQL rebuilds an identical schema (same `sqlite_master` hash).
-- **CI:** `.github/workflows/ci.yml` has a required macOS (Apple Silicon) job running clippy with `-D warnings` and both test suites, plus Windows and Linux compile probes. Locally, the CI clippy commands pass with `--locked`. **The workflow has never run** because nothing has been pushed. The probe jobs use `continue-on-error`, so read their logs; a green tick doesn't mean they compiled.
+- **CI (2026-12-18, run 50126523353 on `main` at `ec786f6`):** all green. macOS (Apple Silicon): both clippy configurations with `-D warnings`, domain tests 4 passed and 1 ignored (n03), and GPUI tests 11/11. The Windows and Linux compile probes really compiled (`cargo check --workspace --all-targets --locked` finished, with no warnings), so the GPUI graph builds on both (P0.3). The probes use `continue-on-error`, so always read their logs; a green tick alone doesn't prove they compiled. Annotations: `actions/checkout@v4` and `actions/cache@v4` run on the deprecated Node 20, and macOS arm64 runners can queue for longer.
+- **Repository recreated with SHA-1 IDs (2026-12-18).** The first GitHub repo used SHA-256 object IDs, and `actions/checkout@v4` failed there with `couldn't find remote ref <64-hex id>`. The history was converted with `git fast-export`/`fast-import`. Every branch was checked for identical files, modes, authors, dates and messages; only GitHub's signature on the initial commit was lost. The old repo is renamed `rusty-media-scanner-sha256-old`, and the old local `.git` is at `/Volumes/mac_volume_1/gitHub/rusty-media-scanner-sha256-backup.git`. Separately, stacked PRs whose base was not `main` never triggered `pull_request` runs, in either repo; only pushes to `main` have run CI so far.
 - `cargo clippy --workspace --all-targets` and `cargo clippy -p rusty-media-scanner --features ui-tests --all-targets`: no warnings.
 - The real window was built and launched on macOS 27.2.1 (arm64). It rendered correctly, with 10,000 rows and a query time of 11 ms in a debug build. **Not yet checked in the real window:** keyboard shortcuts, 100,000-row mode, IME, clipboard, text scale and VoiceOver. These have only been exercised in the test harness, or not at all.
 - Docs review: the PRD and source-audit claims were spot-checked against Flutter commit `10991ed`. Schema 26, 19 tables, sync migrations 001–008, 17 router branches, the nine-table sync allow-list, the 60,000 ms conflict window, `VACUUM INTO` and the `mymediascanner.db.sqlite` file name all match.
@@ -42,12 +43,12 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The cu
 
 1. Real-window checks: ⌘F, F1, Down into results, arrow navigation, panel resizing, the stress toggle, a real IME (Japanese candidate window plus Down), the system clipboard, text size and VoiceOver table/dialog navigation. Record the results in decision record 0001.
    - Kit's `driver` feature (`GPUI_KIT_DRIVER=stdin`; see `src/driver/command.rs` and `tests/driver_native.rs`) drives a real debug build without taking focus, so it may script the keyboard checks. A real IME and VoiceOver still need manual checks.
-2. Push and read the first CI run, including the Windows and Linux probe logs (P0.3).
-3. Don't add persistence to the prototype; window and view settings arrive with Phase 1 storage.
-4. P0.3: inventory licences for the resolved dependency graph. Windows and Linux build evidence comes from step 2.
-5. P0.5: build the **populated** synthetic schema-26 snapshot. The empty schema is done (`tests/fixtures/flutter-schema-26/`). Insert synthetic rows into all 19 tables through Flutter's own DAOs and Drift companions, in a scratch clone of `10991ed` using the same `flutter test` method as the README. Write a manifest of expected counts and relationships, including soft deletes, composite joins, Unicode and unknown metadata keys. Keep any SQLite crate out until Phase 1.
-6. P0.4 native spikes: keychain, folder grant, camera, Vision OCR, audio backends.
-7. Set up `src/docs` Antora user and developer documentation once the validation tooling is agreed. Move the README's build and test instructions into the developer module.
+2. Don't add persistence to the prototype; window and view settings arrive with Phase 1 storage.
+3. P0.3: inventory licences for the resolved dependency graph. The Windows and Linux builds are done (CI run 50126523353).
+4. P0.5: build the **populated** synthetic schema-26 snapshot. The empty schema is done (`tests/fixtures/flutter-schema-26/`). Insert synthetic rows into all 19 tables through Flutter's own DAOs and Drift companions, in a scratch clone of `10991ed` using the same `flutter test` method as the README. Write a manifest of expected counts and relationships, including soft deletes, composite joins, Unicode and unknown metadata keys. Keep any SQLite crate out until Phase 1.
+5. P0.4 native spikes: keychain, folder grant, camera, Vision OCR, audio backends.
+6. Keep the Antora docs in `src/docs` up to date with each change. They build with `./gradlew antora` (output in `build/site`; Gradle is used only for the docs). The README's build and test instructions are now in the developer module, so the README can be trimmed to point at them.
+7. Move `actions/checkout` and `actions/cache` off Node 20 when Node 24 versions are confirmed.
 
 ## Product decisions (2026-12-17, recorded in PRD §10)
 
@@ -55,9 +56,9 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The cu
 - Platforms: macOS first, then Windows, then Linux. On macOS, the current major release on Apple Silicon only.
 - Display name: **Rusty Media Scanner**. The bundle ID is still to be chosen before packaging.
 - Audio: match Flutter's behaviour and results as closely as possible, and record unavoidable differences.
-- Docs: design, planning and AI docs stay Markdown in `docs/`. User and developer documentation goes in Antora AsciiDoc under `src/docs`. The Flutter repo's `src/docs` (modules `ROOT` and `dev`, plus `antora-playbook.yml`) is the model to follow.
+- Docs: design, planning and AI docs stay Markdown in `docs/`. User and developer documentation goes in Antora AsciiDoc under `src/docs`. The site has a user module (`ROOT`) and a `developer` module, built by a pinned `org.antora` Gradle plugin as in `rusty-jira`.
 
-Still open: bundle ID, reference hardware and performance budgets, and how to validate the Antora build. `gradle25w antora` needs a Gradle wrapper, which this repo doesn't have.
+Still open: bundle ID, reference hardware and performance budgets.
 
 ## Useful locations
 
@@ -68,6 +69,6 @@ Still open: bundle ID, reference hardware and performance budgets, and how to va
 
 ## Working tree / cautions
 
-The planning documents and implementation are still uncommitted. Preserve them: don't treat them as unrelated changes, and don't reset the working tree. Existing code is not rustfmt-formatted, so don't run `cargo fmt` across the workspace unless asked. Don't spawn sub-agents unless the user asks for delegation.
+All work is committed and merged to `main`. Use a branch and a PR (GitHub stacks are fine) for new work, and don't reset or clean the working tree. Existing code is not rustfmt-formatted, so don't run `cargo fmt` across the workspace unless asked. Don't spawn sub-agents unless the user asks for delegation.
 
 Don't claim persistence, import compatibility, full parity or a completed phase based on a demo window. Keep synthetic/demo data visibly labelled. Never open the Flutter database for writes.

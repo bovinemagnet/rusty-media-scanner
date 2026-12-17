@@ -26,9 +26,12 @@ cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests 
 cargo test -p scanner-domain catalogue::tests::handles_empty_and_no_match_results  # single test
 cargo clippy --workspace --all-targets
 cargo test -p scanner-domain --release -- --ignored --nocapture n03   # query-latency measurement (prototype baseline)
+gradle25w antora                                     # builds the Antora docs in src/docs to build/site (fails on warnings)
 ```
 
-CI (`.github/workflows/ci.yml`) runs clippy with `-D warnings` and both test suites on Apple Silicon macOS. The Windows and Linux jobs are non-blocking compile probes.
+Gradle is used only for the documentation site. The app is built with Cargo.
+
+CI (`.github/workflows/ci.yml`) runs clippy with `-D warnings` and both test suites on Apple Silicon macOS. The Windows and Linux jobs are non-blocking compile probes, so read their logs. The repository must stay on SHA-1 object IDs, because `actions/checkout` cannot fetch SHA-256 commits.
 
 - UI tests are compiled only with `--features ui-tests`, which enables `gpui-kit/test-support`. Without the feature, `cargo test` on the desktop crate silently skips them.
 - Prefer `--offline` once dependencies are fetched. In a sandbox, Cargo's network access can fail on DNS lookups. Request escalation only for downloads you actually need.
@@ -63,4 +66,4 @@ The Cargo workspace (edition 2024, resolver 3) has two members:
 - `unsafe_code` is forbidden workspace-wide, and `clippy::all` warns.
 - **Never open the Flutter app's database or source for writes.** The migration plan imports a snapshot copy into a separate data directory.
 - Don't claim persistence, import compatibility, parity or phase completion based on a demo window. Phase exits require the evidence listed in `IMPLEMENTATION_PLAN.md`.
-- The planning docs and implementation are not yet committed. Preserve them, and never reset or clean the working tree.
+- Work goes on a branch with a PR (GitHub stacks are fine). Never reset or clean the working tree.
