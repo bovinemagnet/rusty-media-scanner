@@ -1,0 +1,392 @@
+{
+  "merge_fields": {
+    "remote-newer": {
+      "id": "a",
+      "updated_at": 2000,
+      "title": "R",
+      "user_rating": 4,
+      "local_only": "x"
+    },
+    "equal-timestamps-local-wins": {
+      "updated_at": 1000,
+      "title": "L",
+      "remote_only": 1
+    },
+    "local-newer": {
+      "updated_at": 3000,
+      "title": "L"
+    },
+    "remote-missing-updated-at": {
+      "title": "L",
+      "updated_at": 5
+    },
+    "both-missing-updated-at": {
+      "title": "L"
+    },
+    "remote-newer-null-overwrites": {
+      "updated_at": 2,
+      "subtitle": null
+    }
+  },
+  "detect_conflicts": {
+    "gap-60001-no-conflicts": [],
+    "gap-60000-detects": [
+      {
+        "field": "title",
+        "local": "L",
+        "remote": "R",
+        "local_updated_at": 100000,
+        "remote_updated_at": 40000
+      }
+    ],
+    "remote-ahead-by-60000-detects": [
+      {
+        "field": "title",
+        "local": "L",
+        "remote": "R",
+        "local_updated_at": 40000,
+        "remote_updated_at": 100000
+      }
+    ],
+    "field-order-follows-local-keys": [
+      {
+        "field": "user_rating",
+        "local": 4.5,
+        "remote": 3.5,
+        "local_updated_at": 1,
+        "remote_updated_at": 2
+      },
+      {
+        "field": "title",
+        "local": "L",
+        "remote": "R",
+        "local_updated_at": 1,
+        "remote_updated_at": 2
+      }
+    ],
+    "meta-fields-ignored": [],
+    "one-sided-keys-ignored": [],
+    "int-equals-double": [],
+    "null-equals-null": [],
+    "null-against-value": [
+      {
+        "field": "notes",
+        "local": null,
+        "remote": "x",
+        "local_updated_at": 1,
+        "remote_updated_at": 2
+      }
+    ],
+    "equal-strings-holding-json": [],
+    "equal-lists-conflict": [
+      {
+        "field": "genres",
+        "local": [
+          "Jazz"
+        ],
+        "remote": [
+          "Jazz"
+        ],
+        "local_updated_at": 1,
+        "remote_updated_at": 2
+      }
+    ],
+    "equal-maps-conflict": [
+      {
+        "field": "extra",
+        "local": {
+          "k": 1
+        },
+        "remote": {
+          "k": 1
+        },
+        "local_updated_at": 1,
+        "remote_updated_at": 2
+      }
+    ]
+  },
+  "merge_with_resolutions": {
+    "keep-local-over-newer-remote": {
+      "updated_at": 2,
+      "title": "L",
+      "year": 2001
+    },
+    "keep-remote-over-newer-local": {
+      "updated_at": 2,
+      "title": "R"
+    },
+    "keep-both-strings": {
+      "updated_at": 2,
+      "title": "L | R"
+    },
+    "keep-both-numbers-takes-local": {
+      "updated_at": 2,
+      "user_rating": 4.5
+    },
+    "keep-both-string-and-null-takes-local": {
+      "updated_at": 2,
+      "notes": "L"
+    }
+  },
+  "to_snake_case": {
+    "updatedAt": "updated_at",
+    "mediaItemId": "media_item_id",
+    "accurateRipCrcV1": "accurate_rip_crc_v1",
+    "currentValueAsOf": "current_value_as_of",
+    "tmdbID": "tmdb_i_d",
+    "URL": "u_r_l",
+    "already_snake": "already_snake",
+    "mixed_Case": "mixed_Case",
+    "x": "x",
+    "ÉtatCivil": "état_civil"
+  },
+  "to_camel_case": {
+    "updated_at": "updatedAt",
+    "accurate_rip_crc_v1": "accurateRipCrcV1",
+    "a__b": "aB",
+    "_x": "X",
+    "x_": "x",
+    "already": "already",
+    "UPPER_case": "UPPERCase"
+  },
+  "drift_row_keys_snake_case": {
+    "media_items": [
+      "id",
+      "barcode",
+      "barcode_type",
+      "media_type",
+      "title",
+      "subtitle",
+      "description",
+      "cover_url",
+      "year",
+      "publisher",
+      "format",
+      "genres",
+      "extra_metadata",
+      "source_apis",
+      "user_rating",
+      "user_review",
+      "critic_score",
+      "critic_source",
+      "date_added",
+      "date_scanned",
+      "updated_at",
+      "synced_at",
+      "deleted",
+      "ownership_status",
+      "condition",
+      "price_paid",
+      "acquired_at",
+      "retailer",
+      "current_value",
+      "current_value_as_of",
+      "location_id",
+      "series_id",
+      "series_position",
+      "progress_current",
+      "progress_total",
+      "progress_unit",
+      "started_at",
+      "completed_at",
+      "consumed"
+    ],
+    "tags": [
+      "id",
+      "name",
+      "colour",
+      "updated_at",
+      "deleted"
+    ],
+    "media_item_tags": [
+      "media_item_id",
+      "tag_id",
+      "updated_at",
+      "deleted"
+    ],
+    "shelves": [
+      "id",
+      "name",
+      "description",
+      "sort_order",
+      "updated_at",
+      "deleted"
+    ],
+    "shelf_items": [
+      "shelf_id",
+      "media_item_id",
+      "position",
+      "updated_at",
+      "deleted"
+    ],
+    "barcode_cache": [
+      "barcode",
+      "media_type_hint",
+      "response_json",
+      "source_api",
+      "cached_at"
+    ],
+    "sync_log": [
+      "id",
+      "entity_type",
+      "entity_id",
+      "operation",
+      "payload_json",
+      "created_at",
+      "attempted_at",
+      "synced",
+      "error_message",
+      "duration_ms",
+      "direction",
+      "resolved_by"
+    ],
+    "borrowers": [
+      "id",
+      "name",
+      "email",
+      "phone",
+      "notes",
+      "updated_at",
+      "deleted"
+    ],
+    "loans": [
+      "id",
+      "media_item_id",
+      "borrower_id",
+      "lent_at",
+      "returned_at",
+      "due_at",
+      "notes",
+      "updated_at",
+      "deleted"
+    ],
+    "rip_albums": [
+      "id",
+      "library_path",
+      "artist",
+      "album_title",
+      "barcode",
+      "track_count",
+      "disc_count",
+      "total_size_bytes",
+      "media_item_id",
+      "last_scanned_at",
+      "updated_at",
+      "cue_file_path",
+      "gnudb_disc_id",
+      "cover_path",
+      "deleted"
+    ],
+    "rip_tracks": [
+      "id",
+      "rip_album_id",
+      "disc_number",
+      "track_number",
+      "title",
+      "file_path",
+      "duration_ms",
+      "file_size_bytes",
+      "updated_at",
+      "start_ms",
+      "end_ms",
+      "accuraterip_status",
+      "accuraterip_confidence",
+      "accuraterip_crc_v1",
+      "accuraterip_crc_v2",
+      "peak_level",
+      "track_quality",
+      "copy_crc",
+      "click_count",
+      "pop_count",
+      "clipping_count",
+      "dropout_count",
+      "defect_confidence",
+      "rip_log_source",
+      "quality_checked_at"
+    ],
+    "batch_sessions": [
+      "id",
+      "created_at",
+      "completed_at",
+      "status",
+      "item_count"
+    ],
+    "batch_queue_items": [
+      "id",
+      "session_id",
+      "barcode",
+      "barcode_type",
+      "status",
+      "scanned_at",
+      "metadata_json",
+      "scan_result_json",
+      "sort_order"
+    ],
+    "playlists": [
+      "id",
+      "name",
+      "description",
+      "cover_album_id",
+      "created_at",
+      "updated_at",
+      "deleted"
+    ],
+    "playlist_tracks": [
+      "id",
+      "playlist_id",
+      "rip_track_id",
+      "sort_order",
+      "added_at"
+    ],
+    "locations": [
+      "id",
+      "parent_id",
+      "name",
+      "sort_order",
+      "updated_at",
+      "deleted"
+    ],
+    "series": [
+      "id",
+      "external_id",
+      "name",
+      "media_type",
+      "source",
+      "total_count",
+      "updated_at",
+      "deleted"
+    ],
+    "tmdb_account_sync_items": [
+      "id",
+      "media_item_id",
+      "tmdb_id",
+      "tmdb_media_type",
+      "barcode",
+      "title_snapshot",
+      "poster_path_snapshot",
+      "tmdb_rating",
+      "local_rating_snapshot",
+      "watchlist",
+      "favorite",
+      "list_ids_json",
+      "account_state_json",
+      "local_dirty",
+      "remote_dirty",
+      "last_pulled_at",
+      "last_pushed_at",
+      "last_error",
+      "created_at",
+      "updated_at"
+    ],
+    "sync_conflicts": [
+      "entity_type",
+      "entity_id",
+      "field_name",
+      "local_value_json",
+      "remote_value_json",
+      "local_updated_at",
+      "remote_updated_at",
+      "detected_at"
+    ]
+  }
+}

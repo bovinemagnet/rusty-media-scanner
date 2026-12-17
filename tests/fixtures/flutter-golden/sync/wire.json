@@ -1,0 +1,18 @@
+{
+  "description": "Declared sync_log payload format, checked by check.py against the sync_log rows in ../../flutter-schema-26-populated/snapshot.sqlite and the Postgres migrations in postgres-migrations/.",
+  "table_by_entity_type": {
+    "media_item": "media_items", "shelf": "shelves", "shelf_item": "shelf_items", "tag": "tags",
+    "media_item_tag": "media_item_tags", "borrower": "borrowers", "loan": "loans",
+    "location": "locations", "series": "series"
+  },
+  "operations": ["insert", "update", "delete"],
+  "payload_keys": "every local column of the entity's table, snake_case, minus excluded_local_columns",
+  "excluded_local_columns": {"media_items": ["synced_at"]},
+  "json_text_fields": {"media_items": ["genres", "extra_metadata", "source_apis"]},
+  "server_managed_columns": ["created_at", "device_id", "change_txid"],
+  "change_txid_tables_from_008": ["media_items", "tags", "shelves", "borrowers", "loans", "locations", "series", "media_item_tags", "shelf_items"],
+  "payload_columns_missing_on_server": {
+    "loans": ["due_at"],
+    "media_items": ["current_value", "current_value_as_of"]
+  }
+}
