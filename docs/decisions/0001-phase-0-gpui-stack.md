@@ -26,6 +26,32 @@ The `gpui-pre` feature name does not match the name of the crate it resolves to.
 - CI run 50126523353 (2026-12-18) passed: macOS (Apple Silicon) clippy with `-D warnings`, 4 domain tests and 11 GPUI tests. On `windows-latest` and `ubuntu-latest`, `cargo check --workspace --all-targets --locked` compiled the full graph without warnings. On Linux, the workflow installs the xkbcommon, Wayland, Vulkan, fontconfig, freetype, XCB and OpenSSL development packages first. Whether every one of them is needed has not been tested.
 - Prototype query baseline from a release build on an Apple M4 Pro, timing the in-memory `query()`: 10,000 items p95 1.2 ms, 100,000 items p95 12.7 ms. That's well within N03's 150 ms, but N03 applies to the SQLite/FTS5 path in Phase 2.
 
+## Licence inventory (P0.3, 2026-12-18)
+
+The release graph is what `cargo deny list` reports for `aarch64-apple-darwin`, `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu` without dev-dependencies. It has 610 third-party crates, all from crates.io, and every one declares an SPDX licence. `deny.toml` enforces the policy, and CI runs `cargo deny check` (licences, RustSec advisories, bans and sources). The project itself is Apache-2.0.
+
+| Licence (a crate can offer several) | Crates | Obligation when distributing binaries |
+| --- | --- | --- |
+| MIT, MIT-0 | 531, 1 | MIT: ship the copyright notice and licence text. MIT-0: none |
+| Apache-2.0 (incl. WITH LLVM-exception) | 427, 2 | Ship the licence text, and reproduce any `NOTICE` file. None was found in the graph |
+| Zlib | 30 | Keep the notice in source distributions. Misrepresenting the origin is forbidden |
+| Unicode-3.0 | 23 | Ship the copyright and permission notice |
+| Unlicense, CC0-1.0, 0BSD | 17, 3, 3 | None (public-domain equivalent) |
+| BSD-2-Clause, BSD-3-Clause | 4, 9 | Ship the notice. BSD-3 also bars using contributors' names for endorsement |
+| ISC, BSL-1.0 | 3, 2 | Ship the notice. BSL-1.0 needs no notice for binary-only distribution |
+| MPL-2.0 | 3 | `cbindgen` (build-time code generator, not shipped), `dwrote` (Windows DirectWrite bindings) and `option-ext` (via `shellexpand`, from `gpui-component` and `gpui_platform_apple`). Used unmodified. Tell recipients where to get the MPL-covered source (the crates.io release) and keep its notices. Modified MPL files would have to be published |
+| GPL-2.0-only | 1 | Only as an alternative: `self_cell` is `Apache-2.0 OR GPL-2.0-only`, used under Apache-2.0 |
+
+Bundled assets:
+- **Lucide icons:** `gpui-kit-assets` 1.0.0 (Apache-2.0 crate) embeds Lucide SVG icons under ISC, with the Feather-derived icons under MIT. Ship `LICENSE-LUCIDE` with the app.
+- **Fonts:** the GPUI crates in the graph include font files (IBM Plex Sans, Lilex, test colour fonts) only inside `#[cfg(test)]` modules, so no font ships in the app binary.
+
+The `cfg_aliases` crate has a `NOTICES.md` crediting MIT-licensed code. It is a build-script dependency, so it is not shipped.
+
+Consequences:
+- **Packaging (P9):** generate a third-party notices file from `deny.toml`'s graph (for example with `cargo about`, or from `cargo deny list` plus each crate's licence files). It must include `LICENSE-LUCIDE` and the MPL source pointers. Ship it with every package.
+- **New licences:** adding a dependency with a licence not on the allow-list, or another MPL or copyleft crate, needs a decision recorded here, not just an edit to `deny.toml`.
+
 ## Findings that affect later work
 
 1. **`KeyBinding::new` rejects `secondary-`.** In gpui 0.3.0, `KeyBinding::new` only parses fixed modifiers and panics on `secondary-f`. Use `KeyBinding::load(..., cx)`, which resolves `secondary-` to Cmd on macOS and Ctrl elsewhere.
@@ -41,4 +67,3 @@ The `gpui-pre` feature name does not match the name of the crate it resolves to.
 ## Still required before this record can be accepted
 
 - Real-window checks of shortcuts, a real IME, the system clipboard, text size and VoiceOver (P0.2).
-- A list of licence obligations for the resolved graph (P0.3).
