@@ -28,3 +28,4 @@ rustc-ice-*.txt
 /build
 /node_modules
 /.cache
+__pycache__/
