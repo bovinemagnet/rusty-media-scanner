@@ -1,0 +1,14 @@
+[package]
+name = "spike-vision-ocr"
+version = "0.0.0"
+edition = "2024"
+publish = false
+authors = ["Paul Snow"]
+
+# A throwaway Phase 0 spike. It is its own workspace, so it never joins the app's dependency graph.
+[workspace]
+
+[dependencies]
+objc2 = "0.6.5"
+objc2-foundation = "0.3.2"
+objc2-vision = "0.3.2"
