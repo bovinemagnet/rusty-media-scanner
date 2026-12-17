@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  # Every pull request, so stacked PRs (based on other branches) are checked too.
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    name: macOS (Apple Silicon) build, lint and test
+    # macos-latest runs on Apple Silicon, the only supported macOS architecture.
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install the pinned toolchain
+        # rustup reads rust-toolchain.toml.
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache Cargo registry and build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Clippy (UI test configuration)
+        run: cargo clippy -p rusty-media-scanner --features ui-tests --all-targets --locked -- -D warnings
+
+      - name: Domain tests
+        run: cargo test -p scanner-domain --locked
+
+      - name: GPUI interaction tests
+        run: cargo test -p rusty-media-scanner --features ui-tests --locked
+
+  platform-probe:
+    # Phase 0 (P0.3) evidence only: shows whether the GPUI graph compiles on the
+    # later platforms. Failures are recorded as blockers, not treated as CI failures.
+    name: ${{ matrix.os }} compile probe
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y
+          libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev
+          libfontconfig1-dev libfreetype6-dev libx11-xcb-dev libxcb1-dev libssl-dev
+
+      - name: Compile check
+        run: cargo check --workspace --all-targets --locked
