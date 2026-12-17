@@ -14,6 +14,7 @@ cargo run                                              # run the desktop app
 cargo test -p scanner-domain                           # domain unit tests (no GPUI)
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests
 cargo clippy --workspace --all-targets                 # lint
+cargo deny check                                       # licences, advisories and sources
 ----
 
 `cargo run` uses the default workspace member, `apps/desktop`.
@@ -65,6 +66,23 @@ It measures the in-memory `query()` function only, so it is a prototype baseline
 
 * A required job on Apple Silicon macOS runs clippy with `-D warnings` (with and without the UI test configuration), the domain tests and the GPUI interaction tests.
 * Windows and Linux jobs run `cargo check --workspace --all-targets` as compile probes. They are non-blocking (`continue-on-error`), so read their logs rather than relying on a green tick.
+* A "Licences, advisories and sources" job on `ubuntu-latest` runs `cargo deny check` through `EmbarkStudios/cargo-deny-action`. See <<Dependency policy>>.
+
+== Dependency policy
+
+The `deny.toml` file at the repository root is checked with `cargo deny check`.
+cargo-deny is a separate install: `cargo install cargo-deny`.
+
+The check covers only the release targets (`aarch64-apple-darwin`, `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`) and excludes dev-dependencies.
+
+* *Licences:* MIT, MIT-0, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, 0BSD, CC0-1.0, BSL-1.0 and Unlicense are allowed. MPL-2.0 is allowed only as per-crate exceptions for `cbindgen`, `dwrote` and `option-ext`.
+* *Advisories:* RustSec advisories are checked.
+* *Bans:* wildcard dependencies are denied.
+* *Sources:* crates must come from crates.io. Unknown registries and git sources are denied.
+
+When you add a dependency, `cargo deny check` must still pass.
+A new licence, or another copyleft crate, needs a recorded decision and not just a line in `deny.toml`.
+The licence obligations are recorded in `docs/decisions/0001-phase-0-gpui-stack.md` in the repository, which is Markdown outside this site.
 
 == Formatting
 

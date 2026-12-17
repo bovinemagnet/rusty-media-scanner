@@ -50,6 +50,21 @@ jobs:
       - name: GPUI interaction tests
         run: cargo test -p rusty-media-scanner --features ui-tests --locked
 
+  dependency-policy:
+    # deny.toml: allowed licences, RustSec advisories, bans and crate sources (P0.3).
+    name: Licences, advisories and sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: cargo deny check
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+
   platform-probe:
     # Phase 0 (P0.3) evidence only: shows whether the GPUI graph compiles on the
     # later platforms. Failures are recorded as blockers, not treated as CI failures.
