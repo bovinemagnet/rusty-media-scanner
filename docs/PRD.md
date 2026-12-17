@@ -133,13 +133,13 @@ Flutter mobile continues using its own local database. Interoperability is throu
 | Decision | Default or outcome | Status |
 | --- | --- | --- |
 | Platform order | macOS, then Windows, then Linux; Flutter retained for mobile; Rust is an alternative desktop implementation | **Decided** 2026-12-17 |
-| Branding/application identity | Display name **Rusty Media Scanner**; a bundle ID distinct from Flutter's is still to be chosen before packaging | Name decided 2026-12-17; bundle ID by Phase 9 |
+| Branding/application identity | Display name **Rusty Media Scanner**; bundle ID `com.paulsnow.rustymediascanner`, distinct from Flutter's `com.paulsnow.mymediascanner` | Name decided 2026-12-17; bundle ID confirmed 2026-12-18 |
 | OS/CPU support | macOS: current major release, Apple Silicon only. Windows/Linux matrix decided before their releases | macOS **decided** 2026-12-17 |
 | Old database support | Schemas 26 and 27 required; earlier versions explicit, fixture-driven additions | Phase 1 |
 | Component dependency | Evaluate GPUI Kit with its matched GPUI dependency graph | Phase 0 |
 | Audio strategy | Match Flutter's behaviour and results as closely as possible (codecs, CUE, ReplayGain, AccurateRip, defect detection), and record every unavoidable difference. The backend choice compares Rust and native-library options against that goal | Goal **decided** 2026-12-17; backend by 8B |
 | Documentation | Design, planning and decision documents stay Markdown in `docs/`. User and developer documentation is Antora AsciiDoc in `src/docs` | **Decided** 2026-12-17 |
-| Reference hardware | Apple M4 Pro, macOS 27.2.1 (the development Mac) for the N02–N06 measurements | Provisional 2026-12-18; owner to confirm |
+| Reference hardware | Apple M4 Pro, macOS 27.2.1 (the development Mac) for the N02–N06 measurements | Confirmed 2026-12-18 |
 | Release timing | Estimate after feasibility and fixture audit; no unsupported calendar commitment | Phase 0 |
 
 Open items keep their defaults until they are decided. Scope changes should update this PRD, the parity inventory, and the affected phase gates together.

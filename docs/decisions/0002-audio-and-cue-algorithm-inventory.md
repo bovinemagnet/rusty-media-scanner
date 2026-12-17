@@ -48,7 +48,7 @@ The fixture READMEs list the details. The ones most likely to be broken are:
 | GnuDB CUE parsing | The GnuDB offsets parser disagrees with `dart_cue` (#160) |
 | Disc count | `REM DISCNUMBER` is stored as the disc count (#161) |
 | Sync push | The push may send columns the server lacks (#157, unconfirmed) |
-| Quality analysis | Not yet filed; listed in `tests/fixtures/flutter-golden/audio/README.md`. CUE single-image rips are analysed as whole images. UTF-16 EAC logs are silently ignored. Multi-disc albums are treated as one disc. Non-CD formats are described to the detector as 44.1 kHz stereo |
+| Quality analysis | Filed as MyMediaScanner #163–#166; listed in `tests/fixtures/flutter-golden/audio/README.md`. CUE single-image rips are analysed as whole images. UTF-16 EAC logs are silently ignored. Multi-disc albums are treated as one disc. Non-CD formats are described to the detector as 44.1 kHz stereo |
 
 Where the Rust port fixes one of these, the fix needs a test that pins the corrected behaviour, and a note that it deliberately differs from Flutter (PRD §10: match Flutter as closely as possible and record unavoidable differences).
 
@@ -58,8 +58,8 @@ Where the Rust port fixes one of these, the fix needs a test that pins the corre
    - `dart_accuraterip` is GPL-3.0. Its CRC behaviour was written by consulting whipper (GPL-3.0) and CUETools.NET as reference implementations, and its test response is redistributed from whipper.
    - The algorithm itself is widely documented and reimplemented, and the owner may license their own Dart code as they choose.
    - Proposed: write the Rust module from the algorithm, with the owner's Dart code as reference, under the repository's Apache-2.0 licence. Keep the whipper response out, and verify against `check.py`'s independent oracle.
-   - The owner must confirm this before the Phase 6 port. If they decline, the module goes in a separate GPL-3.0 crate, which would make any binary that links it GPL-3.0.
-2. **FLAC decoder and metadata crates.** Chosen in the P0.4 audio spike against the fixture hashes. An MPL-2.0 choice needs this record updated first.
+   - The owner deferred this on 2026-12-18; it must be decided before the port starts. If they decline, the module goes in a separate GPL-3.0 crate, which would make any binary that links it GPL-3.0.
+2. **FLAC decoder and metadata crates.** Chosen in the P0.4 audio spike against the fixture hashes: `symphonia` (MPL-2.0, accepted by the owner on 2026-12-18, recorded in 0001) with `lofty` for tags; see record 0003.
 3. **Upstream fixes.** Port from the libraries' current `main`, not the versions the app locks. Then report to the app the behaviour changes that the fixtures show.
    - `dart_rip_log`'s `main` (`cb6ac26`) parses the CUERipper, dBpoweramp and whipper samples exactly as their expected JSON says. I checked this on 2026-12-18.
    - Its EAC output differs from 0.2.0 (commit `4b12ab5`): the AccurateRip v2 CRC is no longer reported, the summary keeps every summary line, and the integrity hash is read at full length.

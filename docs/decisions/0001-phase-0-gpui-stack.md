@@ -57,7 +57,7 @@ The release graph is what `cargo deny list` reports for `aarch64-apple-darwin`, 
 | Unlicense, CC0-1.0, 0BSD | 17, 3, 3 | None (public-domain equivalent) |
 | BSD-2-Clause, BSD-3-Clause | 4, 9 | Ship the notice. BSD-3 also bars using contributors' names for endorsement |
 | ISC, BSL-1.0 | 3, 2 | Ship the notice. BSL-1.0 needs no notice for binary-only distribution |
-| MPL-2.0 | 3 | `cbindgen` (build-time code generator, not shipped), `dwrote` (Windows DirectWrite bindings) and `option-ext` (via `shellexpand`, from `gpui-component` and `gpui_platform_apple`). Used unmodified. Tell recipients where to get the MPL-covered source (the crates.io release) and keep its notices. Modified MPL files would have to be published |
+| MPL-2.0 | 3 | `cbindgen` (build-time code generator, not shipped), `dwrote` (Windows DirectWrite bindings) and `option-ext` (via `shellexpand`, from `gpui-component` and `gpui_platform_apple`). Used unmodified. Tell recipients where to get the MPL-covered source (the crates.io release) and keep its notices. Modified MPL files would have to be published. The owner also accepted `symphonia` (MPL-2.0) on 2026-12-18, for unmodified use as the audio decoder; add it to `deny.toml`'s MPL exceptions when it joins the workspace |
 | GPL-2.0-only | 1 | Only as an alternative: `self_cell` is `Apache-2.0 OR GPL-2.0-only`, used under Apache-2.0 |
 
 Bundled assets:

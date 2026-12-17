@@ -106,9 +106,9 @@ cd <clone> && AUDIO_FIXTURES=/abs/tests/fixtures/flutter-golden/audio PCM_DIR=/t
 - `parseRipLogFile` detects UTF-16 LE/BE and UTF-8 BOMs and falls back to Latin-1.
 - 0.2.0 recognises CUERipper, dBpoweramp and whipper logs but extracts no tracks from them.
 
-## Bugs found in MyMediaScanner's `AnalyseRipQualityUseCase` (not yet filed)
+## Bugs found in MyMediaScanner's `AnalyseRipQualityUseCase`
 
-The app probes show these. Each one is pinned in `app_probes` in `cases.json`.
+Filed as MyMediaScanner #163 (CUE single image), #164 (UTF-16 EAC logs), #165 (multi-disc) and #166 (non-CD formats). The app probes show these. Each one is pinned in `app_probes` in `cases.json`.
 
 1. **CUE single-image rips are analysed as whole images** (`cue-single-image`). Every CUE track's `filePath` is the image, and the use case ignores `startMs`/`endMs`. As a result:
    - each track reads the image's sample count, so the AccurateRip disc ID is built from `[N, N, N]`;
