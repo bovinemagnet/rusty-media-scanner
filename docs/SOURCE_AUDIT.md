@@ -103,7 +103,7 @@ What this means for the port:
 - The Rust app should keep non-secrets (`flac_binary_path`, `click_detection_sensitivity`, the Postgres host, port, database, user and TLS flags, and the TMDB account ID, username and list ID) out of the Keychain. The Flutter source already gives the reason for one of them: Keychain items don't survive relaunches of ad-hoc-signed debug builds, and then every Postgres setting disappears with `pg_host`.
 - Clamp values on read as well as write.
 
-Defects found while making the inventory (not yet filed):
+Defects found while making the inventory (items 1–4 filed as MyMediaScanner #167–#170 on 2026-12-18):
 
 1. **The PriceCharting token cannot be set.** `repository_providers.dart:216` and `:226` read `apiKeys['pricecharting']`, but `ApiKeysNotifier` (`settings_provider.dart:185-194`) never loads that key, and no setting or form field exists. The item-detail screen still tells users to "Add a PriceCharting token in Settings → API integrations" (`current_value_section.dart:140`).
 2. **The legacy secure-storage `rip_library_path` is never deleted** after it is migrated (`rip_provider.dart:114-120`), unlike the theme migration.

@@ -1,6 +1,6 @@
 # Implementation checkpoint
 
-Updated: 2026-12-18 (fourth session: Phase 0 exit work; PRs #12–#16 stacked). **Read this first when resuming.**
+Updated: 2026-12-18 (fourth session: Phase 0 exit work; PRs #12–#16 merged; owner decisions recorded). **Read this first when resuming.**
 
 ## Current goal
 
@@ -8,7 +8,7 @@ Implement the Flutter-to-Rust/GPUI port described in `docs/PRD.md` and `docs/IMP
 
 ## Current position
 
-Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The current development target is macOS on Apple Silicon. Neither the Flutter app nor any user database has been modified.
+Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. PRs #12–#16 are merged. On 2026-12-18 the owner accepted `symphonia` (MPL-2.0), the sandbox, one platform crate allowed `unsafe`, the reference hardware and the bundle ID, deferred the AccurateRip licence, and approved filing MyMediaScanner #163–#170. Open: the folder grant, camera and unplug checks, a visible-window keyboard pass, a real IME, VoiceOver and a signing identity. The current development target is macOS on Apple Silicon. Neither the Flutter app nor any user database has been modified.
 
 ### Implemented so far
 
@@ -81,17 +81,17 @@ The user set the goal "finish Phase 0" (2026-12-18). Each clause of P0.1–P0.6 
 | Exit gate: VoiceOver navigation | Open. The AccessKit macOS adapter is attached to each window (record 0001). Reading the tree from this terminal failed, and so did the Finder control, so the tree is not observed | **user** |
 | P0.3 dependency decision | Record 0001 proposed with the real-window evidence; accept after the manual checks | **user** (manual checks) |
 | P0.4 keychain | Spike done (record 0003): the login keychain works from safe Rust; the data-protection keychain (Flutter's) needs team-signed entitlements. Packaged access needs a signing identity | **user** (certificate, keychain choice) |
-| P0.4 persistent macOS folder grant | Sandboxed spike built and launches; `spikes/native-access/check.sh folder` needs a person to choose a folder | **user** (run the check; sandbox decision) |
+| P0.4 persistent macOS folder grant | Sandboxed spike built and launches; the owner chose to keep the sandbox (2026-12-18). `spikes/native-access/check.sh folder` needs a person to choose a folder | **user** (run the check) |
 | P0.4 camera frame capture | Spike built; `check.sh camera` needs prompt approval and a real camera (only virtual cameras here) | **user** |
 | P0.4 Vision OCR on a sample | Done: Rust output byte-identical to Flutter's Swift path on four samples | — |
-| P0.4 audio backends: FLAC/MP3, CUE seeking, ReplayGain | Done: claxon and symphonia match the golden hashes; symphonia seeks sample-exactly (MP3 with two frames of pre-roll); MP3 within 1 LSB of mpg123; tags read correctly. Adopting symphonia needs an MPL-2.0 decision | **user** (MPL-2.0) |
+| P0.4 audio backends: FLAC/MP3, CUE seeking, ReplayGain | Done: claxon and symphonia match the golden hashes; symphonia seeks sample-exactly (MP3 with two frames of pre-roll); MP3 within 1 LSB of mpg123; tags read correctly. The owner accepted symphonia under MPL-2.0 (2026-12-18) | — |
 | P0.4 audio device interruption | Default-device switch done: the `cpal` stream follows the default output without an error (checked with a BlackHole recording; record 0003). A physical unplug needs a person | **user** (unplug) |
-| P0.5 | Done; one licence confirmation | **user** (AccurateRip licence) |
+| P0.5 | Done. The AccurateRip port licence was deferred by the owner (2026-12-18) and must be decided before the port starts (record 0002) | — |
 | P0.6 platform order, OS/architecture matrix, audio scope | Done (PRD §10) | — |
-| P0.6 reference hardware | Recorded as provisional in PRD §10 (Apple M4 Pro, macOS 27.2.1) | **user** (confirm) |
+| P0.6 reference hardware | Confirmed by the owner (2026-12-18): Apple M4 Pro, macOS 27.2.1 (PRD §10) | — |
 | P0.6 performance budgets | Defined as PRD N02–N06; Phase 0 query baseline recorded | — |
-| P0.6 bundle ID | Not a Phase 0 requirement (PRD: before packaging). Spikes use the provisional `com.paulsnow.rustymediascanner`, chosen to sit next to Flutter's `com.paulsnow.mymediascanner` | **user** (confirm before Phase 9) |
-| App issues from the audio fixtures and the key inventory | Eight bugs not filed: four in the audio fixture README, four in source audit §3a | **user** (approve filing) |
+| P0.6 bundle ID | Not a Phase 0 requirement (PRD: before packaging). The owner confirmed `com.paulsnow.rustymediascanner` (2026-12-18; PRD §10) | — |
+| App issues from the audio fixtures and the key inventory | Filed 2026-12-18 as MyMediaScanner #163–#170 | — |
 
 ## Product decisions (2026-12-17, recorded in PRD §10)
 
