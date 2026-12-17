@@ -19,6 +19,7 @@ python3 tests/fixtures/flutter-schema-26-populated/verify.py  # check the fixtur
 python3 tests/fixtures/flutter-schema-27/verify.py            # check the schema-27 DDL
 python3 tests/fixtures/flutter-golden/sync/check.py           # check the sync golden fixtures
 python3 tests/fixtures/flutter-golden/cue/check.py            # check the CUE sheet golden fixtures
+python3 tests/fixtures/flutter-golden/audio/check.py          # check the audio golden fixtures
 ----
 
 `cargo run` uses the default workspace member, `apps/desktop`.
@@ -71,7 +72,7 @@ It measures the in-memory `query()` function only, so it is a prototype baseline
 * A required job on Apple Silicon macOS runs clippy with `-D warnings` (with and without the UI test configuration), the domain tests and the GPUI interaction tests.
 * Windows and Linux jobs run `cargo check --workspace --all-targets` as compile probes. They are non-blocking (`continue-on-error`), so read their logs rather than relying on a green tick.
 * A "Licences, advisories and sources" job on `ubuntu-latest` runs `cargo deny check` through `EmbarkStudios/cargo-deny-action`. See <<Dependency policy>>.
-* A "Fixtures" job on `ubuntu-latest` runs all four fixture checks: `python3 tests/fixtures/flutter-schema-26-populated/verify.py` for the populated schema-26 snapshot, `python3 tests/fixtures/flutter-schema-27/verify.py` for the schema-27 DDL and `python3 tests/fixtures/flutter-golden/sync/check.py` for the sync golden fixtures, and `python3 tests/fixtures/flutter-golden/cue/check.py` for the CUE sheet golden fixtures. See <<Test fixtures>>.
+* A "Fixtures" job on `ubuntu-latest` runs all five fixture checks: `python3 tests/fixtures/flutter-schema-26-populated/verify.py` for the populated schema-26 snapshot, `python3 tests/fixtures/flutter-schema-27/verify.py` for the schema-27 DDL, `python3 tests/fixtures/flutter-golden/sync/check.py` for the sync golden fixtures, `python3 tests/fixtures/flutter-golden/cue/check.py` for the CUE sheet golden fixtures and `python3 tests/fixtures/flutter-golden/audio/check.py` for the audio golden fixtures. See <<Test fixtures>>.
 
 == Dependency policy
 
@@ -123,6 +124,15 @@ The `cases.json` file holds expected outputs derived by hand from the Dart sourc
 Its `check.py` uses only the Python standard library.
 It requires every expectation to match `golden.json` exactly and checks the SHA-256 of each input file.
 Its `README.md` in the repository, at `tests/fixtures/flutter-golden/cue/README.md`, lists the behaviours a Rust port must reproduce or deliberately fix.
+
+The `tests/fixtures/flutter-golden/audio/` directory holds golden fixtures for MyMediaScanner's audio-verification stack: AccurateRip checksums and disc IDs, FLAC decoding and metadata, rip-log parsing, click, pop, clipping and dropout detection, and how the app's quality-analysis use case combines them.
+The `synth.py` script generates deterministic synthetic CD audio, so no PCM is committed.
+The `inputs/` directory holds 12 FLAC files and 10 rip logs, and its `.gitattributes` file, containing `* -text`, keeps their bytes exact.
+The `cases.json` file holds hand-derived expectations, and `golden.json` is written by a `flutter test` generator in `generator/`.
+Its `check.py` uses only the Python standard library.
+It checks the golden output against independent oracles, including its own implementation of the AccurateRip checksum and disc ID.
+Its `README.md` in the repository, at `tests/fixtures/flutter-golden/audio/README.md`, describes it.
+The decision record `docs/decisions/0002-audio-and-cue-algorithm-inventory.md` lists which audio and CUE algorithms will be ported to Rust and which will come from crates.
 
 The fixture READMEs are Markdown files in the repository, outside this site.
 

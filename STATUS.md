@@ -38,6 +38,7 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The cu
 - **Re-baseline to Flutter `456c25d` (schema 27):** the audited facts were re-checked at the new commit and still hold. Schema 27 only adds three indexes; `tests/fixtures/flutter-schema-27/` holds its Drift-generated DDL, and `verify.py` (written red first, run in CI) checks that it is schema 26 plus exactly those indexes. Opening the populated schema-26 snapshot with the new code produced a schema identical to a fresh v27 database, with all data unchanged. Flutter's large-library benchmark (20,000 items, in-memory SQLite, M4 Pro) gives a same-machine N03 reference: 28 ms DAO status query, 115 ms with repository mapping. Details are in `docs/SOURCE_AUDIT.md` §1a, including the new 300 ms collection-search debounce.
 - **Sync golden fixtures (P0.5):** `tests/fixtures/flutter-golden/sync/` pins Flutter's `SyncStrategy` and `JsonKeyCase` behaviour: 40 hand-derived cases (23 merge, conflict and resolution cases, plus 17 key-case conversions), all matched by Flutter on the first run. It also pins the `sync_log` payload format and checks the payloads against the Postgres migrations. `check.py` (stdlib, written red first, checked by mutation) runs in the CI Fixtures job. **Probable Flutter bug (MyMediaScanner#157):** `loans.due_at`, `media_items.current_value` and `current_value_as_of` are in push payloads, but no Postgres migration creates them. Push uses payload keys as columns, so pushes to a migrations-only server would probably fail. This is from static reading only, not confirmed against a real server.
 - **CUE golden fixtures (P0.5):** `tests/fixtures/flutter-golden/cue/` pins `dart_cue` 0.1.1, `planCueTracks` and the GnuDB disc ID path on 20 CUE sheets (encodings, line endings, malformed and EAC noncompliant layouts), plus every MSF frame value. `check.py` runs in CI. The two Flutter CUE parsers disagree on eight kinds of input. Filed `dart_cue` #10–#13 and MyMediaScanner #157–#161. Most serious: #158, the GnuDB lookup rejects every scanned CUE album because the last track of each FILE has no duration (confirmed by running the scan use case).
+- **Audio golden fixtures (P0.5):** `tests/fixtures/flutter-golden/audio/` pins `dart_accuraterip` 0.0.5, `dart_flac` 0.0.7, `dart_metaflac` 0.0.3, `dart_rip_log` 0.2.0, `audio_defect_detector` 0.4.0 and `AnalyseRipQualityUseCase`. `check.py` uses independent oracles (its own AccurateRip implementation, the `flac` encoder's source PCM, and the log author's expected JSON) and runs in CI. The probes confirmed four app bugs: CUE single-image rips analysed as whole images, UTF-16 EAC logs ignored, multi-disc albums treated as one disc, and non-CD formats mislabelled for the detector. Decision record 0002 lists what to port and which crates to evaluate.
 - **Licences (P0.3):** `cargo deny check` passes. The release graph has 610 crates, all from crates.io, all with SPDX licences. MPL-2.0 is allowed only for `cbindgen`, `dwrote` and `option-ext`; Lucide icons (ISC/MIT) are bundled and need attribution, and no fonts ship. The obligations table is in decision record 0001, and CI enforces the policy in the "Licences, advisories and sources" job.
 - `cargo clippy --workspace --all-targets` and `cargo clippy -p rusty-media-scanner --features ui-tests --all-targets`: no warnings.
 - The real window was built and launched on macOS 27.2.1 (arm64). It rendered correctly, with 10,000 rows and a query time of 11 ms in a debug build. **Not yet checked in the real window:** keyboard shortcuts, 100,000-row mode, IME, clipboard, text scale and VoiceOver. These have only been exercised in the test harness, or not at all.
@@ -49,11 +50,39 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The cu
 1. Real-window checks: ⌘F, F1, Down into results, arrow navigation, panel resizing, the stress toggle, a real IME (Japanese candidate window plus Down), the system clipboard, text size and VoiceOver table/dialog navigation. Record the results in decision record 0001.
    - Kit's `driver` feature (`GPUI_KIT_DRIVER=stdin`; see `src/driver/command.rs` and `tests/driver_native.rs`) drives a real debug build without taking focus, so it may script the keyboard checks. A real IME and VoiceOver still need manual checks.
 2. Don't add persistence to the prototype; window and view settings arrive with Phase 1 storage.
-3. P0.5, remaining fixtures: audio verification (AccurateRip CRCs, defect detection, rip logs, FLAC metadata) with an algorithm inventory in a decision record. The user owns every Dart package and allows copying their code and test files (2026-12-18). Third-party material is excluded: `dart_accuraterip`'s dBAR test file comes from whipper (GPL-3.0), so check provenance before copying anything that may derive from whipper or CUETools. File library bugs as issues on the library's repository. Ask before filing further MyMediaScanner app issues. Confirm the probable sync bug (MyMediaScanner#157) against a real Postgres. In the audio work, check whether `AnalyseRipQualityUseCase` reads each CUE track's sample count from the shared image file, which would make the AccurateRip disc ID wrong for single-image rips (not yet verified). Keep any SQLite crate out until Phase 1.
+3. P0.5 is done apart from one confirmation. The audio fixtures are in `tests/fixtures/flutter-golden/audio/` and the inventory is [decision record 0002](docs/decisions/0002-audio-and-cue-algorithm-inventory.md). The owner must confirm that the Rust AccurateRip port can be Apache-2.0 (the Dart source is GPL-3.0 and was written by consulting whipper). Four app bugs in `AnalyseRipQualityUseCase` are listed in the audio fixture README but not filed; add them to the final ask. Confirm the probable sync bug (MyMediaScanner#157) against a real Postgres. Keep any SQLite crate out until Phase 1.
 4. Match Flutter's 300 ms collection-search debounce when the real collection screen is built (the prototype queries on every keystroke, latest query wins).
 5. P0.4 native spikes: keychain, folder grant, camera, Vision OCR, audio backends.
 6. Keep the Antora docs in `src/docs` up to date with each change. They build with `./gradlew antora` (output in `build/site`; Gradle is used only for the docs). The README's build and test instructions are now in the developer module, so the README can be trimmed to point at them.
 7. Move `actions/checkout` and `actions/cache` off Node 20 when Node 24 versions are confirmed.
+
+## Phase 0 exit checklist (2026-12-18)
+
+The user set the goal "finish Phase 0" (2026-12-18). Each clause of P0.1–P0.6 and the exit gate is listed with its evidence and owner. Items marked **user** need someone at the Mac or a product decision. Collect them into one request at the end, with this table as the evidence for sign-off; don't claim Phase 0 complete while any is open.
+
+| Clause | Evidence / state | Owner |
+| --- | --- | --- |
+| P0.1 commit, schema, routes, tests inventory | Done at `456c25d` (source audit §1a) | — |
+| P0.1 preference and secure-storage keys | Not yet inventoried | agent |
+| P0.1 run Flutter tests, record failures | Not yet run | agent |
+| P0.2 window, sidebar, inputs, table, detail, dialog, image thumbnail, keys | Done in the prototype (thumbnail is the demo SVG cover); 11 UI tests | — |
+| P0.2 10,000 and 100,000 rows | Harness and query baseline done; real-window scroll check open | agent (Kit driver) |
+| P0.2 text scaling, Unicode/IME, clipboard, focus | Harness done; real IME, system text size and system clipboard open | **user** (IME, text size), agent (clipboard via driver) |
+| Exit gate: one accessible form | Not built | agent (TDD) |
+| Exit gate: VoiceOver navigation | Open | **user** |
+| P0.3 dependency decision | Done apart from real-window evidence | agent |
+| P0.4 keychain | Not started; use a provisional bundle ID | agent |
+| P0.4 persistent macOS folder grant | Not started; depends on whether the app is sandboxed (undecided) | **user** (sandbox decision), agent (spike) |
+| P0.4 camera frame capture | Not started; needs camera permission | **user** |
+| P0.4 Vision OCR on a sample | Not started | agent |
+| P0.4 audio backends: FLAC/MP3, CUE seeking, ReplayGain | Not started; use the audio fixture hashes as the oracle | agent |
+| P0.4 audio device interruption | Not started | **user** |
+| P0.5 | Done; one licence confirmation | **user** (AccurateRip licence) |
+| P0.6 platform order, OS/architecture matrix, audio scope | Done (PRD §10) | — |
+| P0.6 reference hardware | Record this Mac (Apple M4 Pro, macOS 27.2.1) as provisional reference | agent |
+| P0.6 performance budgets | Defined as PRD N02–N06; Phase 0 query baseline recorded | — |
+| P0.6 bundle ID | Open | **user** |
+| App issues from the audio fixtures | Four bugs not filed | **user** (approve filing) |
 
 ## Product decisions (2026-12-17, recorded in PRD §10)
 

@@ -1,0 +1,902 @@
+{
+ "description": "Inputs and hand-derived expectations for MyMediaScanner's audio stack (dart_accuraterip 0.0.5, audio_defect_detector 0.4.0, dart_rip_log 0.2.0, dart_flac 0.0.7, dart_metaflac 0.0.3) and AnalyseRipQualityUseCase. check.py compares golden.json with these and with its own AccurateRip oracle.",
+ "input_sha256": {
+  "flac/app-with_tags.flac": "ab8b09541fd9b06f9ce841ac73f9dfdba3403877ab27ce5a33277af3cfca3f9b",
+  "flac/dart_flac-mono_32_48000.flac": "33d06fc543541cc86ed7868334042bbfe6aaf290c2bfd1f1b37b6f5b5016d2a2",
+  "flac/dart_flac-mono_8_16000.flac": "28dcc16d26d6362f5548554139ef9251fbff7d9c1925172789b416052c71856d",
+  "flac/dart_flac-noise_16_44100.flac": "ff03213c96d229640faee387eebe25c8615f2664a5181f4844c6dfcafa6681f2",
+  "flac/dart_flac-stereo_16_44100.flac": "56616595fe76cacbf5ee4798eafa41677875c155877372b289ec33fe6ca85fb4",
+  "flac/dart_flac-stereo_20_44100.flac": "7992da32d5c3a3d1a5bc3f008daf3fa15235f71ba264f76e8402ab5010767bdf",
+  "flac/dart_flac-stereo_24_96000.flac": "cfc1808a6b75998241adf8bfd122bb5ea081d05193e5d43d51304a3f2488b035",
+  "flac/dart_flac-surround_16_44100.flac": "040a7e4ab784de444389e9c6953d726044aa12365c9a7921a647eb65570de6f8",
+  "flac/detector-sine_16_mono.flac": "af254e5d9c53f5f4eb8f7bf774bd50419f285670ca15ff8179467615f08e90fc",
+  "flac/detector-sine_24_stereo.flac": "33ad5a65a6d872d20ac97c1459a1b05c808b95591363264750f217c3ab9edc9c",
+  "flac/detector-sine_clean_16_stereo.flac": "9b3028c511fd0ec32a811b89a985c38b5d86aabc3ceff9fc18306b83f8e33290",
+  "flac/detector-sine_click_16_stereo.flac": "a6fb082640aa28953790c6628ad3a3b37e3a364ed195f72e3cccbad97f389db0",
+  "logs/cueripper_native_sample.expected.json": "b6b2e394a92e99ee686b140be642437cf5ab1b0900959fc07bf4bba68044ab0a",
+  "logs/cueripper_native_sample.log": "84b1c4f16a71a51abb3c6ff616074afa637f81101f6b98ff3cacb20f7a86c892",
+  "logs/cueripper_sample.expected.json": "0d011a720c4f83abc647ebd364ab5ba5af090297e5ca3853ae53c69f4c2fea79",
+  "logs/cueripper_sample.log": "bd3b6d02ac0474ffff95889d2e804a60d7768260b3564600324c2e4f2386e899",
+  "logs/dbpoweramp_sample.expected.json": "f28436009209e33ff931374c609101724a6b3f5ddcc272c69e56efdb729fe0d4",
+  "logs/dbpoweramp_sample.log": "843af0f0edd365be8e281d71a1669fdc4f4b92ccd9e6241aae2b4bb0b6929d6e",
+  "logs/eac_500_track.log": "d88c4f7576277f56e563a58f2ecf3f21894a65544b3a269bbc37e4b170c805a3",
+  "logs/eac_errors_sample.expected.json": "3f7a881f609bb983ac6e0ba527156a77c5cb496f2136f8e056503761c3a3c681",
+  "logs/eac_errors_sample.log": "5ccb8324e51bb51ea4ed0f4335bc1d856729f37f3b9a3634767ee1a5ec6b6e01",
+  "logs/eac_range_sample.expected.json": "0a33fba53912d9245bac896bd2367006c72a5055a831315385825d2069b76ffc",
+  "logs/eac_range_sample.log": "4dae43c5f995a0aed1da215f65817bc50f113a662e7db78d08a73195ca3af173",
+  "logs/eac_sample.expected.json": "c8b0d0fe8741fb4f337b72e6758e54171847a4313017e32081c5febf01ddb4df",
+  "logs/eac_sample.log": "7cfe9243959818209163fa31d24bf70229b86ae182b8dc5a151dc58639062761",
+  "logs/eac_sample_utf16le.log": "f80a1fbcf4903d4d6f6cf532a9c49138a4de5a2c5c842bb02cf4ad26291b9361",
+  "logs/whipper_sample.expected.json": "3dcb28110ce4baaaac71d48b25c6b92ecdadba0fce2624c74fbd346e5288acc2",
+  "logs/whipper_sample.log": "fb5073392923f01f78cba9f156e7059af1e026632c511be6e981382d0de277d9",
+  "logs/xld_sample.expected.json": "d53f21ca446f2d70a960f23243e89b37a3a4cace4b3c771e0d2766be11e3d87a",
+  "logs/xld_sample.log": "d7251c44bab6464ace3fb9a032fbbd629d880ca26c9df0a1896df40e3d3d5019"
+ },
+ "synthetic_sha256": {
+  "ar-short.pcm": "647751d5ffa0b97f9a137e695cf5a1245cbd3fc69443bc6af5cfe433549bc106",
+  "ar-t1.pcm": "9aa770d390e0299d0507cfe4992d5a6e69d778b8a338151cf773496861f74746",
+  "ar-t2.pcm": "49dfb97fa1b446b63fb2b3d6dad2725923e6ed1d74288515e8a0fbb027528d8a",
+  "ar-t3.pcm": "5eedeff1820e5e429c2d8265e0439b4248b4d00f5a2f460471b2d9cbf695a314",
+  "defect-sine-clean.pcm": "4be84fae33eeb617f25c79f301d1f4246ce8aa49b4052e265a1237a7a4b27701",
+  "defect-sine-defects.pcm": "bf3d7de7422b7578f013a7878094e0867be1399cab4e43d388cbaafa4a5f743e"
+ },
+ "accuraterip": {
+  "tracks": [
+   {
+    "id": "t1",
+    "samples": 7056,
+    "seed": 1
+   },
+   {
+    "id": "t2",
+    "samples": 5917,
+    "seed": 2
+   },
+   {
+    "id": "t3",
+    "samples": 8820,
+    "seed": 3
+   },
+   {
+    "id": "short",
+    "samples": 1000,
+    "seed": 4
+   }
+  ],
+  "crc": [
+   {
+    "id": "t1/-/-",
+    "track": "t1",
+    "first": false,
+    "last": false
+   },
+   {
+    "id": "t1/-/last",
+    "track": "t1",
+    "first": false,
+    "last": true
+   },
+   {
+    "id": "t1/first/-",
+    "track": "t1",
+    "first": true,
+    "last": false
+   },
+   {
+    "id": "t1/first/last",
+    "track": "t1",
+    "first": true,
+    "last": true
+   },
+   {
+    "id": "t2/-/-",
+    "track": "t2",
+    "first": false,
+    "last": false
+   },
+   {
+    "id": "t2/-/last",
+    "track": "t2",
+    "first": false,
+    "last": true
+   },
+   {
+    "id": "t2/first/-",
+    "track": "t2",
+    "first": true,
+    "last": false
+   },
+   {
+    "id": "t2/first/last",
+    "track": "t2",
+    "first": true,
+    "last": true
+   },
+   {
+    "id": "t3/-/-",
+    "track": "t3",
+    "first": false,
+    "last": false
+   },
+   {
+    "id": "t3/-/last",
+    "track": "t3",
+    "first": false,
+    "last": true
+   },
+   {
+    "id": "t3/first/-",
+    "track": "t3",
+    "first": true,
+    "last": false
+   },
+   {
+    "id": "t3/first/last",
+    "track": "t3",
+    "first": true,
+    "last": true
+   },
+   {
+    "id": "short/-/-",
+    "track": "short",
+    "first": false,
+    "last": false
+   },
+   {
+    "id": "short/-/last",
+    "track": "short",
+    "first": false,
+    "last": true
+   },
+   {
+    "id": "short/first/-",
+    "track": "short",
+    "first": true,
+    "last": false
+   },
+   {
+    "id": "short/first/last",
+    "track": "short",
+    "first": true,
+    "last": true
+   }
+  ],
+  "disc_ids": [
+   {
+    "id": "synthetic-3",
+    "sample_counts": [
+     7056,
+     5917,
+     8820
+    ]
+   },
+   {
+    "id": "album-sized",
+    "sample_counts": [
+     8820000,
+     7056294,
+     11760000
+    ]
+   },
+   {
+    "id": "one-track",
+    "sample_counts": [
+     13230000
+    ]
+   }
+  ],
+  "dbar": [
+   {
+    "id": "two-pressings",
+    "hex": "0347000000ef000000030000060c5e4b677ccdab00000311111111000000000000000000000000000347000000ef00000003000006048afa037d00000000091c325de40000000001ffffffff00000000",
+    "expected": [
+     {
+      "track": 1,
+      "entries": [
+       {
+        "confidence": 12,
+        "crc": 2087144286,
+        "frame450_crc": 43981
+       },
+       {
+        "confidence": 4,
+        "crc": 2097412746,
+        "frame450_crc": 0
+       }
+      ]
+     },
+     {
+      "track": 2,
+      "entries": [
+       {
+        "confidence": 3,
+        "crc": 286331153,
+        "frame450_crc": 0
+       },
+       {
+        "confidence": 9,
+        "crc": 3831312924,
+        "frame450_crc": 0
+       }
+      ]
+     },
+     {
+      "track": 3,
+      "entries": [
+       {
+        "confidence": 0,
+        "crc": 0,
+        "frame450_crc": 0
+       },
+       {
+        "confidence": 1,
+        "crc": 4294967295,
+        "frame450_crc": 0
+       }
+      ]
+     }
+    ],
+    "match_against": [
+     [
+      "t1",
+      true,
+      false
+     ],
+     [
+      "t2",
+      false,
+      false
+     ],
+     [
+      "t3",
+      false,
+      true
+     ]
+    ],
+    "expected_matches": [
+     0,
+     1,
+     null
+    ],
+    "note": "Track 1's v1 is in pressing 1 and its v2 in pressing 2: the first matching entry wins. Track 2 matches on v2 only. Track 3 matches nothing."
+   },
+   {
+    "id": "truncated-second-chunk",
+    "hex": "0347000000ef000000030000060c5e4b677ccdab00000311111111000000000000000000000000000347000000",
+    "expected": [
+     {
+      "track": 1,
+      "entries": [
+       {
+        "confidence": 12,
+        "crc": 2087144286,
+        "frame450_crc": 43981
+       }
+      ]
+     },
+     {
+      "track": 2,
+      "entries": [
+       {
+        "confidence": 3,
+        "crc": 286331153,
+        "frame450_crc": 0
+       }
+      ]
+     },
+     {
+      "track": 3,
+      "entries": [
+       {
+        "confidence": 0,
+        "crc": 0,
+        "frame450_crc": 0
+       }
+      ]
+     }
+    ],
+    "match_against": [
+     [
+      "t1",
+      true,
+      false
+     ],
+     [
+      "t2",
+      false,
+      false
+     ],
+     [
+      "t3",
+      false,
+      true
+     ]
+    ],
+    "expected_matches": [
+     0,
+     null,
+     null
+    ],
+    "note": "A partial chunk is ignored."
+   },
+   {
+    "id": "short-header",
+    "hex": "0347000000ef00000003",
+    "expected": null,
+    "match_against": [],
+    "expected_matches": null
+   },
+   {
+    "id": "empty",
+    "hex": "",
+    "expected": null,
+    "match_against": [],
+    "expected_matches": null
+   }
+  ]
+ },
+ "flac": {
+  "app-with_tags.flac": {
+   "streaminfo": {
+    "sample_rate": 44100,
+    "channels": 2,
+    "bits_per_sample": 16,
+    "total_samples": 88200
+   },
+   "metadata": {
+    "totalSamples": 88200,
+    "durationMs": 2000
+   },
+   "error": "FlacDecodeException: Failed to decode <fixtures>/inputs/flac/app-with_tags.flac: FormatException: Reserved block size bits: 0",
+   "note": "MyMediaScanner's metadata-only test file: STREAMINFO claims 88200 samples but there are no audio frames. The first expectation (88200 samples decoded) was wrong; corrected after the generator ran."
+  },
+  "dart_flac-mono_32_48000.flac": {
+   "streaminfo": {
+    "sample_rate": 48000,
+    "channels": 1,
+    "bits_per_sample": 32,
+    "total_samples": 256
+   },
+   "decoded_bytes": 512,
+   "metadata": {
+    "totalSamples": 256,
+    "durationMs": 5
+   },
+   "decoded_sha256": "c28dd441a4fb1c3cd33de105c1918a4dea8d93f7bf82f2af522ab7386e6ad8ae"
+  },
+  "dart_flac-mono_8_16000.flac": {
+   "streaminfo": {
+    "sample_rate": 16000,
+    "channels": 1,
+    "bits_per_sample": 8,
+    "total_samples": 256
+   },
+   "decoded_bytes": 512,
+   "metadata": {
+    "totalSamples": 256,
+    "durationMs": 16
+   },
+   "decoded_sha256": "0830097a8cfe8f59b1d796d756ca6be3a13db98a610a3d7e2d9d32694b8cf86b"
+  },
+  "dart_flac-noise_16_44100.flac": {
+   "streaminfo": {
+    "sample_rate": 44100,
+    "channels": 1,
+    "bits_per_sample": 16,
+    "total_samples": 256
+   },
+   "decoded_bytes": 512,
+   "metadata": {
+    "totalSamples": 256,
+    "durationMs": 5
+   },
+   "decoded_sha256": "3debd507bc442e20043682545434e37872e634f28dfc6b447ccaa84613b12981"
+  },
+  "dart_flac-stereo_16_44100.flac": {
+   "streaminfo": {
+    "sample_rate": 44100,
+    "channels": 2,
+    "bits_per_sample": 16,
+    "total_samples": 512
+   },
+   "decoded_bytes": 2048,
+   "metadata": {
+    "totalSamples": 512,
+    "durationMs": 11
+   },
+   "decoded_sha256": "7efc8429ff1b7a68af25589d95af4266bd3155bd556055e5bc791c0ee0580574"
+  },
+  "dart_flac-stereo_20_44100.flac": {
+   "streaminfo": {
+    "sample_rate": 44100,
+    "channels": 2,
+    "bits_per_sample": 20,
+    "total_samples": 256
+   },
+   "decoded_bytes": 1024,
+   "metadata": {
+    "totalSamples": 256,
+    "durationMs": 5
+   },
+   "decoded_sha256": "bf8ef85f51a688e12e628cc733987e8dbf4fcc64222f39fe5ec22b998be038ff"
+  },
+  "dart_flac-stereo_24_96000.flac": {
+   "streaminfo": {
+    "sample_rate": 96000,
+    "channels": 2,
+    "bits_per_sample": 24,
+    "total_samples": 256
+   },
+   "decoded_bytes": 1024,
+   "metadata": {
+    "totalSamples": 256,
+    "durationMs": 2
+   },
+   "decoded_sha256": "108eda02c8675687b42fe704be45ce856126cae680e44e70b367aeba6d2c3284"
+  },
+  "dart_flac-surround_16_44100.flac": {
+   "streaminfo": {
+    "sample_rate": 44100,
+    "channels": 6,
+    "bits_per_sample": 16,
+    "total_samples": 256
+   },
+   "decoded_bytes": 3072,
+   "metadata": {
+    "totalSamples": 256,
+    "durationMs": 5
+   },
+   "decoded_sha256": "a4c34ac08cef224605755f9d4f554256e13cf928b38321b9f8b1328c44c5a2e5"
+  },
+  "detector-sine_16_mono.flac": {
+   "streaminfo": {
+    "sample_rate": 8000,
+    "channels": 1,
+    "bits_per_sample": 16,
+    "total_samples": 2000
+   },
+   "decoded_bytes": 4000,
+   "metadata": {
+    "totalSamples": 2000,
+    "durationMs": 250
+   }
+  },
+  "detector-sine_24_stereo.flac": {
+   "streaminfo": {
+    "sample_rate": 8000,
+    "channels": 2,
+    "bits_per_sample": 24,
+    "total_samples": 2000
+   },
+   "decoded_bytes": 8000,
+   "metadata": {
+    "totalSamples": 2000,
+    "durationMs": 250
+   }
+  },
+  "detector-sine_clean_16_stereo.flac": {
+   "streaminfo": {
+    "sample_rate": 8000,
+    "channels": 2,
+    "bits_per_sample": 16,
+    "total_samples": 2000
+   },
+   "decoded_bytes": 8000,
+   "metadata": {
+    "totalSamples": 2000,
+    "durationMs": 250
+   }
+  },
+  "detector-sine_click_16_stereo.flac": {
+   "streaminfo": {
+    "sample_rate": 8000,
+    "channels": 2,
+    "bits_per_sample": 16,
+    "total_samples": 2000
+   },
+   "decoded_bytes": 8000,
+   "metadata": {
+    "totalSamples": 2000,
+    "durationMs": 250
+   }
+  }
+ },
+ "logs": {
+  "cueripper_native_sample.log": {
+   "logFormat": "cueRipper",
+   "tracks": []
+  },
+  "cueripper_sample.log": {
+   "logFormat": "cueRipper",
+   "tracks": []
+  },
+  "dbpoweramp_sample.log": {
+   "logFormat": "dbPoweramp",
+   "tracks": []
+  },
+  "eac_500_track.log": null,
+  "eac_errors_sample.log": "eac_errors_sample.expected.json",
+  "eac_range_sample.log": "eac_range_sample.expected.json",
+  "eac_sample.log": "eac_sample.expected.json",
+  "eac_sample_utf16le.log": "eac_sample.expected.json",
+  "whipper_sample.log": {
+   "logFormat": "whipper",
+   "tracks": []
+  },
+  "xld_sample.log": "xld_sample.expected.json"
+ },
+ "defects": {
+  "synthetic": [
+   {
+    "id": "sine-defects",
+    "sample_rate": 44100,
+    "frames": 44100,
+    "amplitude": 8000,
+    "clicks": [
+     {
+      "frame": 11025,
+      "value": 32000
+     }
+    ],
+    "clipping": [
+     {
+      "frame": 22050,
+      "length": 200,
+      "value": 32767
+     }
+    ],
+    "dropouts": [
+     {
+      "frame": 33075,
+      "length": 1323
+     }
+    ]
+   },
+   {
+    "id": "sine-clean",
+    "sample_rate": 44100,
+    "frames": 44100,
+    "amplitude": 8000,
+    "clicks": [],
+    "clipping": [],
+    "dropouts": []
+   }
+  ],
+  "sensitivities": [
+   "low",
+   "medium",
+   "high"
+  ],
+  "expectations": [
+   {
+    "input": "defect-sine-defects.pcm",
+    "sensitivity": "medium",
+    "counts": {
+     "click": {
+      "min": 1,
+      "max": 1000
+     },
+     "clipping": {
+      "min": 1,
+      "max": 1000
+     },
+     "dropout": {
+      "min": 1,
+      "max": 1000
+     }
+    },
+    "near_frames": [
+     {
+      "type": "click",
+      "frame": 11025,
+      "within": 2
+     },
+     {
+      "type": "clipping",
+      "frame": 22050,
+      "within": 200
+     },
+     {
+      "type": "dropout",
+      "frame": 33075,
+      "within": 50
+     }
+    ]
+   },
+   {
+    "input": "defect-sine-clean.pcm",
+    "sensitivity": "low",
+    "counts": {
+     "click": {
+      "min": 0,
+      "max": 0
+     },
+     "pop": {
+      "min": 0,
+      "max": 0
+     },
+     "clipping": {
+      "min": 0,
+      "max": 0
+     },
+     "dropout": {
+      "min": 0,
+      "max": 0
+     }
+    }
+   },
+   {
+    "input": "defect-sine-clean.pcm",
+    "sensitivity": "medium",
+    "counts": {
+     "click": {
+      "min": 0,
+      "max": 0
+     },
+     "pop": {
+      "min": 0,
+      "max": 0
+     },
+     "clipping": {
+      "min": 0,
+      "max": 0
+     },
+     "dropout": {
+      "min": 0,
+      "max": 0
+     }
+    }
+   },
+   {
+    "input": "detector-sine_click_16_stereo.flac",
+    "sensitivity": "medium",
+    "counts": {
+     "click": {
+      "min": 1,
+      "max": 1000
+     }
+    }
+   },
+   {
+    "input": "detector-sine_clean_16_stereo.flac",
+    "sensitivity": "medium",
+    "counts": {
+     "click": {
+      "min": 0,
+      "max": 0
+     },
+     "pop": {
+      "min": 0,
+      "max": 0
+     },
+     "clipping": {
+      "min": 0,
+      "max": 0
+     },
+     "dropout": {
+      "min": 0,
+      "max": 0
+     }
+    }
+   }
+  ],
+  "note": "Every FLAC input is decoded and analysed as AnalyseRipQualityUseCase does: FlacDecoder (16-bit output) then analysePcm with a fixed PcmFormat(44100, 16, 2), whatever the file's real format. Synthetic PCM is analysed with the same format. Confidences and amplitudes are doubles: a port should match them to 1e-9 and match counts, types, channels and sample indices exactly."
+ },
+ "app_probes": [
+  {
+   "id": "cue-single-image",
+   "setup": "Three CUE tracks whose filePath is the same image (dart_flac-stereo_16_44100.flac copied to album.flac), with start/end ms set. Real metadata reader and decoder; AccurateRip fetch returns no data.",
+   "expected": {
+    "metadata_calls": [
+     "album.flac",
+     "album.flac",
+     "album.flac"
+    ],
+    "decode_calls": [
+     "album.flac",
+     "album.flac",
+     "album.flac"
+    ],
+    "ar_url_sample_counts": [
+     512,
+     512,
+     512
+    ],
+    "detector_calls": [
+     [
+      2048,
+      44100,
+      16,
+      2
+     ],
+     [
+      2048,
+      44100,
+      16,
+      2
+     ],
+     [
+      2048,
+      44100,
+      16,
+      2
+     ]
+    ],
+    "updates": [
+     [
+      "c1",
+      "not_found",
+      null
+     ],
+     [
+      "c2",
+      "not_found",
+      null
+     ],
+     [
+      "c3",
+      "not_found",
+      null
+     ]
+    ]
+   },
+   "note": "Every track reads, decodes, checksums and analyses the whole image: startMs/endMs are ignored, and the AccurateRip disc ID uses the image length for every track."
+  },
+  {
+   "id": "eac-log-utf8",
+   "setup": "inputs/logs/eac_sample.log beside three tracks; the decoder reports itself unavailable, so only the log step runs.",
+   "expected": {
+    "updates": [
+     [
+      "l1",
+      "verified",
+      "EAC"
+     ],
+     [
+      "l2",
+      null,
+      "EAC"
+     ],
+     [
+      "l3",
+      null,
+      "EAC"
+     ],
+     [
+      "l2",
+      "not_checked",
+      null
+     ],
+     [
+      "l3",
+      "not_checked",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "id": "eac-log-utf16",
+   "setup": "As eac-log-utf8 with the same log saved as UTF-16 LE with a BOM, which is how EAC writes logs.",
+   "expected": {
+    "updates": [
+     [
+      "l1",
+      "not_checked",
+      null
+     ],
+     [
+      "l2",
+      "not_checked",
+      null
+     ],
+     [
+      "l3",
+      "not_checked",
+      null
+     ]
+    ]
+   },
+   "note": "The use case reads logs with File.readAsString (strict UTF-8), not dart_rip_log's parseRipLogFile, which detects the BOM. The decode error is swallowed, so real EAC logs are ignored without a message."
+  },
+  {
+   "id": "multi-disc",
+   "setup": "Disc 1 tracks 1-2 and disc 2 tracks 1-2 in one album, decoded to the synthetic PCM t1, t2, t3, t1. The AccurateRip response has four tracks whose CRCs match nothing, so every track's computed CRCs are saved.",
+   "expected": {
+    "ar_url_sample_counts": [
+     7056,
+     5917,
+     8820,
+     7056
+    ],
+    "crc_flags": [
+     {
+      "track_id": "d1t1",
+      "synthetic": "t1",
+      "first": true,
+      "last": false
+     },
+     {
+      "track_id": "d1t2",
+      "synthetic": "t2",
+      "first": false,
+      "last": false
+     },
+     {
+      "track_id": "d2t1",
+      "synthetic": "t3",
+      "first": false,
+      "last": false
+     },
+     {
+      "track_id": "d2t2",
+      "synthetic": "t1",
+      "first": false,
+      "last": true
+     }
+    ],
+    "updates": [
+     [
+      "d1t1",
+      "mismatch",
+      null
+     ],
+     [
+      "d1t2",
+      "mismatch",
+      null
+     ],
+     [
+      "d2t1",
+      "mismatch",
+      null
+     ],
+     [
+      "d2t2",
+      "mismatch",
+      null
+     ]
+    ]
+   },
+   "note": "Both discs are treated as one four-track disc: one disc ID, first/last-track skips only at the album ends, and disc 2's tracks are compared with the response's tracks 1 and 2 by track number."
+  },
+  {
+   "id": "non-cd-formats",
+   "setup": "A 24-bit 96 kHz stereo FLAC and a 16-bit 8 kHz mono FLAC; real reader and decoder; AccurateRip fetch returns no data.",
+   "expected": {
+    "ar_url_sample_counts": [
+     256,
+     2000
+    ],
+    "detector_calls": [
+     [
+      1024,
+      44100,
+      16,
+      2
+     ],
+     [
+      4000,
+      44100,
+      16,
+      2
+     ]
+    ],
+    "updates": [
+     [
+      "h1",
+      "not_found",
+      null
+     ],
+     [
+      "h2",
+      "not_found",
+      null
+     ]
+    ]
+   },
+   "note": "Decoded PCM is 16-bit at the file's own rate and channel count, but defect detection is always told 44.1 kHz stereo, so mono audio is read as stereo pairs and offsets are scaled wrongly. Non-CD sample counts also go into an AccurateRip disc ID."
+  }
+ ],
+ "logs_note": "The CUERipper, dBpoweramp and whipper samples and their .expected.json come from dart_rip_log cb6ac26, after the 0.2.0 that MyMediaScanner locks. 0.2.0 recognises these formats but extracts no tracks, so the pinned behaviour is the empty parse; the .expected.json files are the target once the app upgrades. The format names in these expectations were guessed before the generator ran."
+}
