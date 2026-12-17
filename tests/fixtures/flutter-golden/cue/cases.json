@@ -1114,7 +1114,7 @@
    "expected": {
     "throws": "ArgumentError(leadoutFrame): must be strictly greater than the last track offset"
    },
-   "note": "The lead-out is 150 plus the summed audio durations (39525), which is before the last audio track's offset (89025) because the data tracks come first. CddbDiscIdCalculator throws ArgumentError, an Error the use case does not catch, so the lookup fails with an uncaught exception instead of returning GnudbLookupError. The first hand-derived expectation (a disc ID) was wrong; corrected after the generator ran."
+   "note": "The lead-out is 150 plus the summed audio durations (39525), which is before the last audio track's offset (89025) because the data tracks come first. CddbDiscIdCalculator throws ArgumentError, an Error the use case does not catch, so it escapes execute() instead of returning GnudbLookupError (the provider's bare catch shows its raw text). MyMediaScanner#159. The first hand-derived expectation (a disc ID) was wrong; corrected after the generator ran."
   },
   {
    "id": "noncompliant-gaps",

@@ -88,12 +88,14 @@ A Rust port should have one parser, so it has to choose. Where it differs from F
 | [#12](https://github.com/bovinemagnet/dart_cue/issues/12) | The fallback should be Windows-1252. |
 | [#13](https://github.com/bovinemagnet/dart_cue/issues/13) | `parseMsf` is too lenient. |
 
-**MyMediaScanner app** (not filed):
-- **Uncaught exception for data tracks first** (`data-tracks-audio-only`). When the data tracks come first (as in `cdrdao.cue`), the GnuDB lead-out is `150 + sum(audio durations)`, which lands before the last audio offset. `CddbDiscIdCalculator` then throws `ArgumentError`. That is an `Error`, which the use case doesn't catch, so the lookup fails with an uncaught exception instead of returning `GnudbLookupError`.
-- **Lead-out too early with a hidden track** (`hidden-track`). The lead-out ignores audio before track 1's `INDEX 01`, so it is early by the length of the hidden track. The disc ID is probably wrong for such discs.
-- **Frames lost to rounding.** Durations are converted to whole milliseconds and back to frames, losing up to one frame per track. That can shift a second boundary and change the disc ID.
-- **Wrong parser for the disc ID.** The GnuDB parser fails on CUE sheets that `dart_cue` accepts (see the table above).
-- **Disc number used as disc count.** The rip scan stores `discCount: cueSheet.discNumber ?? maxDisc`, so `REM DISCNUMBER 2` records a disc *count* of 2. This comes from reading the code only.
+**MyMediaScanner app** (filed):
+
+| Issue | Problem |
+| --- | --- |
+| [#158](https://github.com/bovinemagnet/MyMediaScanner/issues/158) | **CUE track durations.** The scan leaves the last track of every FILE with a null duration, so the GnuDB lookup, which only runs for CUE albums, rejects every scanned CUE album. I confirmed this by running `ScanRipLibraryUseCase`: a single image gives `200000, 200000, null`, and one file per track gives all null. The same issue covers the hidden-track lead-out (`hidden-track`) and the frames lost in the ms round trip. |
+| [#159](https://github.com/bovinemagnet/MyMediaScanner/issues/159) | **Data tracks first** (`data-tracks-audio-only`). The lead-out `150 + sum(audio durations)` lands before the last audio offset, so `CddbDiscIdCalculator` throws `ArgumentError`. The use case doesn't catch it. The provider's bare `catch` does, and the user sees the raw "Invalid argument" text instead of a `GnudbLookupError` message. |
+| [#160](https://github.com/bovinemagnet/MyMediaScanner/issues/160) | **Two parsers.** The GnuDB parser fails on sheets that `dart_cue` accepts (see the table above). |
+| [#161](https://github.com/bovinemagnet/MyMediaScanner/issues/161) | **Disc count.** The rip scan stores `REM DISCNUMBER` as the disc count. Found by reading the code only. |
 
 ## Known gaps
 
