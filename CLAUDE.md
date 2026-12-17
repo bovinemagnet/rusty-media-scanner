@@ -29,6 +29,7 @@ cargo test -p scanner-domain --release -- --ignored --nocapture n03   # query-la
 python3 tests/fixtures/flutter-schema-26-populated/verify.py   # checks the populated Flutter snapshot against its manifest
 python3 tests/fixtures/flutter-schema-27/verify.py   # checks schema 27 = schema 26 + the three v27 indexes
 python3 tests/fixtures/flutter-golden/sync/check.py   # Flutter sync merge/conflict/key-case goldens and sync_log wire format
+python3 tests/fixtures/flutter-golden/cue/check.py    # dart_cue, planCueTracks and GnuDB disc ID goldens
 cargo deny check                                     # licences, advisories, bans and sources (deny.toml)
 gradle25w antora                                     # builds the Antora docs in src/docs to build/site (fails on warnings)
 ```

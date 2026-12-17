@@ -1,0 +1,4 @@
+TITLE "No Type"
+FILE "a b.wav"
+  TRACK 01 AUDIO
+    INDEX 01 00:00:00

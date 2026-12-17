@@ -1,0 +1,1961 @@
+{
+ "inputs": {
+  "app-sample.cue": {
+   "sheet": {
+    "performer": "Example Artist",
+    "title": "Example Album",
+    "remComments": {
+     "GENRE": "Rock",
+     "DATE": "2023",
+     "DISCID": "08025603"
+    },
+    "files": [
+     {
+      "filename": "album.flac",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "title": "First Song",
+        "performer": "Example Artist",
+        "indices": {
+         "1": "00:00:00"
+        },
+        "endTime": "03:20:00"
+       },
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO",
+        "title": "Second Song",
+        "performer": "Example Artist",
+        "indices": {
+         "0": "03:18:00",
+         "1": "03:20:00"
+        },
+        "endTime": "06:40:00"
+       },
+       {
+        "trackNumber": 3,
+        "trackType": "AUDIO",
+        "title": "Third Song",
+        "performer": "Example Artist",
+        "indices": {
+         "1": "06:40:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     200000
+    ],
+    [
+     2,
+     200000,
+     400000
+    ],
+    [
+     3,
+     400000,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/album.flac",
+     "disc": 1,
+     "track": 1,
+     "title": "First Song",
+     "start_ms": 0,
+     "end_ms": 200000
+    },
+    {
+     "file": "/music/album/album.flac",
+     "disc": 1,
+     "track": 2,
+     "title": "Second Song",
+     "start_ms": 200000,
+     "end_ms": 400000
+    },
+    {
+     "file": "/music/album/album.flac",
+     "disc": 1,
+     "track": 3,
+     "title": "Third Song",
+     "start_ms": 400000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "album.flac",
+     0
+    ],
+    [
+     2,
+     "album.flac",
+     15000
+    ],
+    [
+     3,
+     "album.flac",
+     30000
+    ]
+   ],
+   "issues": [],
+   "written": "PERFORMER \"Example Artist\"\nTITLE \"Example Album\"\nREM GENRE Rock\nREM DATE 2023\nREM DISCID 08025603\nFILE album.flac WAVE\n  TRACK 01 AUDIO\n    TITLE \"First Song\"\n    PERFORMER \"Example Artist\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Second Song\"\n    PERFORMER \"Example Artist\"\n    INDEX 00 03:18:00\n    INDEX 01 03:20:00\n  TRACK 03 AUDIO\n    TITLE \"Third Song\"\n    PERFORMER \"Example Artist\"\n    INDEX 01 06:40:00\n",
+   "roundtrip": true
+  },
+  "cdrdao.cue": {
+   "sheet": {
+    "performer": "Demo Artist",
+    "title": "cdrdao Single-File Image",
+    "catalog": "5099749880122",
+    "files": [
+     {
+      "filename": "image.bin",
+      "fileType": "BINARY",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "MODE1/2352",
+        "flags": [
+         "DCP"
+        ],
+        "indices": {
+         "1": "00:00:00"
+        },
+        "endTime": "10:30:00"
+       },
+       {
+        "trackNumber": 2,
+        "trackType": "MODE1/2352",
+        "pregap": "00:02:00",
+        "flags": [
+         "DCP"
+        ],
+        "indices": {
+         "1": "10:30:00"
+        },
+        "endTime": "15:00:00"
+       },
+       {
+        "trackNumber": 3,
+        "trackType": "AUDIO",
+        "flags": [
+         "DCP",
+         "PRE"
+        ],
+        "indices": {
+         "0": "14:58:50",
+         "1": "15:00:00"
+        },
+        "endTime": "19:45:00"
+       },
+       {
+        "trackNumber": 4,
+        "trackType": "AUDIO",
+        "flags": [
+         "DCP"
+        ],
+        "indices": {
+         "1": "19:45:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     630000
+    ],
+    [
+     2,
+     630000,
+     900000
+    ],
+    [
+     3,
+     900000,
+     1185000
+    ],
+    [
+     4,
+     1185000,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/image.bin",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": 630000
+    },
+    {
+     "file": "/music/album/image.bin",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": 630000,
+     "end_ms": 900000
+    },
+    {
+     "file": "/music/album/image.bin",
+     "disc": 1,
+     "track": 3,
+     "title": null,
+     "start_ms": 900000,
+     "end_ms": 1185000
+    },
+    {
+     "file": "/music/album/image.bin",
+     "disc": 1,
+     "track": 4,
+     "title": null,
+     "start_ms": 1185000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     3,
+     "image.bin",
+     67500
+    ],
+    [
+     4,
+     "image.bin",
+     88875
+    ]
+   ],
+   "issues": [],
+   "written": "CATALOG 5099749880122\nPERFORMER \"Demo Artist\"\nTITLE \"cdrdao Single-File Image\"\nFILE image.bin BINARY\n  TRACK 01 MODE1/2352\n    FLAGS DCP\n    INDEX 01 00:00:00\n  TRACK 02 MODE1/2352\n    FLAGS DCP\n    PREGAP 00:02:00\n    INDEX 01 10:30:00\n  TRACK 03 AUDIO\n    FLAGS DCP PRE\n    INDEX 00 14:58:50\n    INDEX 01 15:00:00\n  TRACK 04 AUDIO\n    FLAGS DCP\n    INDEX 01 19:45:00\n",
+   "roundtrip": true
+  },
+  "eac.cue": {
+   "sheet": {
+    "performer": "Fictional Band",
+    "title": "Imaginary Album",
+    "catalog": "0724384974923",
+    "remComments": {
+     "GENRE": "Alternative Rock",
+     "DATE": "1997",
+     "DISCID": "A20B3C04",
+     "COMMENT": "ExactAudioCopy v1.3"
+    },
+    "files": [
+     {
+      "filename": "Fictional Band - Imaginary Album.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "title": "Opening",
+        "performer": "Fictional Band",
+        "isrc": "GBABC9700001",
+        "indices": {
+         "1": "00:00:00"
+        },
+        "endTime": "04:00:00"
+       },
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO",
+        "title": "Second Chance",
+        "performer": "Fictional Band",
+        "isrc": "GBABC9700002",
+        "indices": {
+         "0": "03:58:15",
+         "1": "04:00:00"
+        },
+        "endTime": "07:25:00"
+       },
+       {
+        "trackNumber": 3,
+        "trackType": "AUDIO",
+        "title": "Middle Eight",
+        "performer": "Fictional Band",
+        "isrc": "GBABC9700003",
+        "indices": {
+         "0": "07:22:40",
+         "1": "07:25:00"
+        },
+        "endTime": "11:12:00"
+       },
+       {
+        "trackNumber": 4,
+        "trackType": "AUDIO",
+        "title": "Closer",
+        "performer": "Fictional Band",
+        "isrc": "GBABC9700004",
+        "indices": {
+         "0": "11:10:12",
+         "1": "11:12:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     240000
+    ],
+    [
+     2,
+     240000,
+     445000
+    ],
+    [
+     3,
+     445000,
+     672000
+    ],
+    [
+     4,
+     672000,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/Fictional Band - Imaginary Album.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Opening",
+     "start_ms": 0,
+     "end_ms": 240000
+    },
+    {
+     "file": "/music/album/Fictional Band - Imaginary Album.wav",
+     "disc": 1,
+     "track": 2,
+     "title": "Second Chance",
+     "start_ms": 240000,
+     "end_ms": 445000
+    },
+    {
+     "file": "/music/album/Fictional Band - Imaginary Album.wav",
+     "disc": 1,
+     "track": 3,
+     "title": "Middle Eight",
+     "start_ms": 445000,
+     "end_ms": 672000
+    },
+    {
+     "file": "/music/album/Fictional Band - Imaginary Album.wav",
+     "disc": 1,
+     "track": 4,
+     "title": "Closer",
+     "start_ms": 672000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "Fictional Band - Imaginary Album.wav",
+     0
+    ],
+    [
+     2,
+     "Fictional Band - Imaginary Album.wav",
+     18000
+    ],
+    [
+     3,
+     "Fictional Band - Imaginary Album.wav",
+     33375
+    ],
+    [
+     4,
+     "Fictional Band - Imaginary Album.wav",
+     50400
+    ]
+   ],
+   "issues": [],
+   "written": "CATALOG 0724384974923\nPERFORMER \"Fictional Band\"\nTITLE \"Imaginary Album\"\nREM GENRE Alternative Rock\nREM DATE 1997\nREM DISCID A20B3C04\nREM COMMENT ExactAudioCopy v1.3\nFILE \"Fictional Band - Imaginary Album.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE Opening\n    PERFORMER \"Fictional Band\"\n    ISRC GBABC9700001\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Second Chance\"\n    PERFORMER \"Fictional Band\"\n    ISRC GBABC9700002\n    INDEX 00 03:58:15\n    INDEX 01 04:00:00\n  TRACK 03 AUDIO\n    TITLE \"Middle Eight\"\n    PERFORMER \"Fictional Band\"\n    ISRC GBABC9700003\n    INDEX 00 07:22:40\n    INDEX 01 07:25:00\n  TRACK 04 AUDIO\n    TITLE Closer\n    PERFORMER \"Fictional Band\"\n    ISRC GBABC9700004\n    INDEX 00 11:10:12\n    INDEX 01 11:12:00\n",
+   "roundtrip": true
+  },
+  "hidden_track.cue": {
+   "sheet": {
+    "performer": "Cryptic Artist",
+    "title": "Hidden Intro",
+    "remComments": {
+     "COMMENT": "Album with a hidden pre-gap track before track 1"
+    },
+    "files": [
+     {
+      "filename": "hidden.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "title": "Visible Opener",
+        "indices": {
+         "0": "00:00:00",
+         "1": "00:30:00"
+        },
+        "endTime": "04:12:37"
+       },
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO",
+        "title": "Second",
+        "indices": {
+         "1": "04:12:37"
+        },
+        "endTime": "08:00:00"
+       },
+       {
+        "trackNumber": 3,
+        "trackType": "AUDIO",
+        "title": "Third",
+        "indices": {
+         "1": "08:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     30000,
+     252493
+    ],
+    [
+     2,
+     252493,
+     480000
+    ],
+    [
+     3,
+     480000,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/hidden.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Visible Opener",
+     "start_ms": 30000,
+     "end_ms": 252493
+    },
+    {
+     "file": "/music/album/hidden.wav",
+     "disc": 1,
+     "track": 2,
+     "title": "Second",
+     "start_ms": 252493,
+     "end_ms": 480000
+    },
+    {
+     "file": "/music/album/hidden.wav",
+     "disc": 1,
+     "track": 3,
+     "title": "Third",
+     "start_ms": 480000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "hidden.wav",
+     2250
+    ],
+    [
+     2,
+     "hidden.wav",
+     18937
+    ],
+    [
+     3,
+     "hidden.wav",
+     36000
+    ]
+   ],
+   "issues": [],
+   "written": "PERFORMER \"Cryptic Artist\"\nTITLE \"Hidden Intro\"\nREM COMMENT Album with a hidden pre-gap track before track 1\nFILE hidden.wav WAVE\n  TRACK 01 AUDIO\n    TITLE \"Visible Opener\"\n    INDEX 00 00:00:00\n    INDEX 01 00:30:00\n  TRACK 02 AUDIO\n    TITLE Second\n    INDEX 01 04:12:37\n  TRACK 03 AUDIO\n    TITLE Third\n    INDEX 01 08:00:00\n",
+   "roundtrip": true
+  },
+  "multi_file.cue": {
+   "sheet": {
+    "performer": "Various Artists",
+    "title": "Per-Track WAV Album",
+    "remComments": {
+     "GENRE": "Classical",
+     "DATE": "2010"
+    },
+    "files": [
+     {
+      "filename": "01 - Prelude.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "title": "Prelude",
+        "performer": "Orchestra A",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     },
+     {
+      "filename": "02 - Allegro.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO",
+        "title": "Allegro",
+        "performer": "Orchestra B",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     },
+     {
+      "filename": "03 - Finale.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 3,
+        "trackType": "AUDIO",
+        "title": "Finale",
+        "performer": "Orchestra A",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ],
+    [
+     2,
+     0,
+     null
+    ],
+    [
+     3,
+     0,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/01 - Prelude.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Prelude",
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/02 - Allegro.wav",
+     "disc": 1,
+     "track": 2,
+     "title": "Allegro",
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/03 - Finale.wav",
+     "disc": 1,
+     "track": 3,
+     "title": "Finale",
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "01 - Prelude.wav",
+     0
+    ],
+    [
+     2,
+     "02 - Allegro.wav",
+     0
+    ],
+    [
+     3,
+     "03 - Finale.wav",
+     0
+    ]
+   ],
+   "issues": [],
+   "written": "PERFORMER \"Various Artists\"\nTITLE \"Per-Track WAV Album\"\nREM GENRE Classical\nREM DATE 2010\nFILE \"01 - Prelude.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE Prelude\n    PERFORMER \"Orchestra A\"\n    INDEX 01 00:00:00\nFILE \"02 - Allegro.wav\" WAVE\n  TRACK 02 AUDIO\n    TITLE Allegro\n    PERFORMER \"Orchestra B\"\n    INDEX 01 00:00:00\nFILE \"03 - Finale.wav\" WAVE\n  TRACK 03 AUDIO\n    TITLE Finale\n    PERFORMER \"Orchestra A\"\n    INDEX 01 00:00:00\n",
+   "roundtrip": true
+  },
+  "eac-noncompliant-gaps.cue": {
+   "sheet": {
+    "performer": "Gap Band",
+    "title": "Gaps Appended",
+    "remComments": {
+     "COMMENT": "EAC: multiple WAV files with gaps (noncompliant)"
+    },
+    "files": [
+     {
+      "filename": "01 - One.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "title": "One",
+        "indices": {
+         "1": "00:00:00"
+        }
+       },
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO",
+        "title": "Two",
+        "indices": {
+         "0": "04:10:20"
+        }
+       }
+      ]
+     },
+     {
+      "filename": "02 - Two.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 3,
+        "trackType": "AUDIO",
+        "title": "Three",
+        "indices": {
+         "0": "03:00:00"
+        }
+       }
+      ]
+     },
+     {
+      "filename": "03 - Three.wav",
+      "fileType": "WAVE",
+      "tracks": []
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ],
+    [
+     2,
+     null,
+     null
+    ],
+    [
+     3,
+     null,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/01 - One.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "One",
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/01 - One.wav",
+     "disc": 1,
+     "track": 2,
+     "title": "Two",
+     "start_ms": null,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/02 - Two.wav",
+     "disc": 1,
+     "track": 3,
+     "title": "Three",
+     "start_ms": null,
+     "end_ms": null
+    }
+   ],
+   "offsets": {
+    "error": "FormatException: Track 2 has no INDEX 01 entry"
+   },
+   "issues": [
+    [
+     12,
+     "warning",
+     "INDEX outside any TRACK block"
+    ],
+    [
+     17,
+     "warning",
+     "INDEX outside any TRACK block"
+    ],
+    [
+     null,
+     "warning",
+     "TRACK 02: missing INDEX 01"
+    ],
+    [
+     null,
+     "warning",
+     "TRACK 03: missing INDEX 01"
+    ],
+    [
+     null,
+     "warning",
+     "FILE \"03 - Three.wav\" has no tracks"
+    ]
+   ],
+   "written": "PERFORMER \"Gap Band\"\nTITLE \"Gaps Appended\"\nREM COMMENT EAC: multiple WAV files with gaps (noncompliant)\nFILE \"01 - One.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE One\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE Two\n    INDEX 00 04:10:20\nFILE \"02 - Two.wav\" WAVE\n  TRACK 03 AUDIO\n    TITLE Three\n    INDEX 00 03:00:00\nFILE \"03 - Three.wav\" WAVE\n",
+   "roundtrip": true
+  },
+  "lowercase.cue": {
+   "sheet": {
+    "performer": "Quiet Artist",
+    "title": "Lower Case",
+    "files": [
+     {
+      "filename": "lower.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "title": "First",
+        "indices": {
+         "1": "00:00:00"
+        },
+        "endTime": "02:00:00"
+       },
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO",
+        "title": "Second",
+        "indices": {
+         "1": "02:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     120000
+    ],
+    [
+     2,
+     120000,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/lower.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "First",
+     "start_ms": 0,
+     "end_ms": 120000
+    },
+    {
+     "file": "/music/album/lower.wav",
+     "disc": 1,
+     "track": 2,
+     "title": "Second",
+     "start_ms": 120000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [],
+   "issues": [],
+   "written": "PERFORMER \"Quiet Artist\"\nTITLE \"Lower Case\"\nFILE lower.wav WAVE\n  TRACK 01 AUDIO\n    TITLE First\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE Second\n    INDEX 01 02:00:00\n",
+   "roundtrip": true
+  },
+  "cr-only.cue": {
+   "sheet": {
+    "title": "Classic Mac",
+    "files": [
+     {
+      "filename": "mac.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "00:00:00"
+        },
+        "endTime": "01:00:00"
+       },
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "01:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     60000
+    ],
+    [
+     2,
+     60000,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/mac.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": 60000
+    },
+    {
+     "file": "/music/album/mac.wav",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": 60000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [],
+   "issues": [],
+   "written": "TITLE \"Classic Mac\"\nFILE mac.wav WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    INDEX 01 01:00:00\n",
+   "roundtrip": true
+  },
+  "crlf.cue": {
+   "sheet": {
+    "title": "Windows",
+    "files": [
+     {
+      "filename": "win.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "00:00:00"
+        },
+        "endTime": "01:30:00"
+       },
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "01:30:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     90000
+    ],
+    [
+     2,
+     90000,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/win.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": 90000
+    },
+    {
+     "file": "/music/album/win.wav",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": 90000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "win.wav",
+     0
+    ],
+    [
+     2,
+     "win.wav",
+     6750
+    ]
+   ],
+   "issues": [],
+   "written": "TITLE Windows\nFILE win.wav WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    INDEX 01 01:30:00\n",
+   "roundtrip": true
+  },
+  "bad-msf.cue": {
+   "sheet": {
+    "title": "Out Of Range",
+    "files": [
+     {
+      "filename": "range.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "00:00:00"
+        }
+       },
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO"
+       },
+       {
+        "trackNumber": 3,
+        "trackType": "AUDIO",
+        "endTime": "09:00:74"
+       },
+       {
+        "trackNumber": 4,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "09:00:74"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ],
+    [
+     2,
+     null,
+     null
+    ],
+    [
+     3,
+     null,
+     540986
+    ],
+    [
+     4,
+     540986,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/range.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/range.wav",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": null,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/range.wav",
+     "disc": 1,
+     "track": 3,
+     "title": null,
+     "start_ms": null,
+     "end_ms": 540986
+    },
+    {
+     "file": "/music/album/range.wav",
+     "disc": 1,
+     "track": 4,
+     "title": null,
+     "start_ms": 540986,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "range.wav",
+     0
+    ],
+    [
+     2,
+     "range.wav",
+     18000
+    ],
+    [
+     3,
+     "range.wav",
+     31575
+    ],
+    [
+     4,
+     "range.wav",
+     40574
+    ]
+   ],
+   "issues": [
+    [
+     6,
+     "warning",
+     "malformed INDEX timestamp \"03:60:00\""
+    ],
+    [
+     8,
+     "warning",
+     "malformed INDEX timestamp \"07:00:75\""
+    ],
+    [
+     null,
+     "warning",
+     "TRACK 02: missing INDEX 01"
+    ],
+    [
+     null,
+     "warning",
+     "TRACK 03: missing INDEX 01"
+    ]
+   ],
+   "written": "TITLE \"Out Of Range\"\nFILE range.wav WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n  TRACK 03 AUDIO\n  TRACK 04 AUDIO\n    INDEX 01 09:00:74\n",
+   "roundtrip": true
+  },
+  "malformed.cue": {
+   "sheet": {
+    "title": "Malformed",
+    "files": [
+     {
+      "filename": "m.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "flags": [
+         "DCP"
+        ],
+        "indices": {
+         "1": "00:00:10"
+        },
+        "endTime": "01:00:00"
+       },
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO",
+        "isrc": "ABCDE1234567",
+        "indices": {
+         "1": "01:00:00"
+        },
+        "endTime": "00:30:00"
+       },
+       {
+        "trackNumber": 3,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "00:30:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     133,
+     60000
+    ],
+    [
+     2,
+     60000,
+     30000
+    ],
+    [
+     3,
+     30000,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/m.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 133,
+     "end_ms": 60000
+    },
+    {
+     "file": "/music/album/m.wav",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": 60000,
+     "end_ms": 30000
+    },
+    {
+     "file": "/music/album/m.wav",
+     "disc": 1,
+     "track": 3,
+     "title": null,
+     "start_ms": 30000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "m.wav",
+     10
+    ],
+    [
+     2,
+     "m.wav",
+     4500
+    ],
+    [
+     3,
+     "m.wav",
+     2250
+    ]
+   ],
+   "issues": [
+    [
+     2,
+     "warning",
+     "INDEX outside any TRACK block"
+    ],
+    [
+     5,
+     "warning",
+     "unknown FLAGS token \"BOGUS\""
+    ],
+    [
+     7,
+     "warning",
+     "duplicate INDEX 01 (later value wins)"
+    ],
+    [
+     8,
+     "warning",
+     "malformed TRACK command (track number must be numeric)"
+    ],
+    [
+     12,
+     "warning",
+     "unrecognised line (ignored)"
+    ],
+    [
+     null,
+     "warning",
+     "TRACK 03: INDEX 01 does not increase monotonically"
+    ]
+   ],
+   "written": "TITLE Malformed\nFILE m.wav WAVE\n  TRACK 01 AUDIO\n    FLAGS DCP\n    INDEX 01 00:00:10\n  TRACK 02 AUDIO\n    ISRC ABCDE1234567\n    INDEX 01 01:00:00\n  TRACK 03 AUDIO\n    INDEX 01 00:30:00\n",
+   "roundtrip": true
+  },
+  "file-quoted-no-type.cue": {
+   "sheet": {
+    "title": "No Type",
+    "files": [
+     {
+      "filename": "\"a",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/\"a",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "a b.wav",
+     0
+    ]
+   ],
+   "issues": [
+    [
+     2,
+     "warning",
+     "unknown FILE type \"B.WAV\"\" (defaulting to WAVE)"
+    ]
+   ],
+   "written": "TITLE \"No Type\"\nFILE \"\"a\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n",
+   "roundtrip": true
+  },
+  "file-unquoted-no-type.cue": {
+   "sheet": {
+    "title": "Bare",
+    "files": [
+     {
+      "filename": "",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "bare.wav",
+     0
+    ]
+   ],
+   "issues": [
+    [
+     2,
+     "warning",
+     "unrecognised line (ignored)"
+    ],
+    [
+     null,
+     "warning",
+     "FILE entry has empty filename"
+    ]
+   ],
+   "written": "TITLE Bare\nFILE \"\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n",
+   "roundtrip": true
+  },
+  "track-before-file.cue": {
+   "sheet": {
+    "title": "Orphan",
+    "files": [
+     {
+      "filename": "",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": {
+    "error": "FormatException: Track 1 declared before any FILE"
+   },
+   "issues": [
+    [
+     null,
+     "warning",
+     "FILE entry has empty filename"
+    ]
+   ],
+   "written": "TITLE Orphan\nFILE \"\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n",
+   "roundtrip": true
+  },
+  "index00-only.cue": {
+   "sheet": {
+    "title": "No Index One",
+    "files": [
+     {
+      "filename": "z.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "00:00:00"
+        }
+       },
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO",
+        "indices": {
+         "0": "02:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ],
+    [
+     2,
+     null,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/z.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/z.wav",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": null,
+     "end_ms": null
+    }
+   ],
+   "offsets": {
+    "error": "FormatException: Track 2 has no INDEX 01 entry"
+   },
+   "issues": [
+    [
+     null,
+     "warning",
+     "TRACK 02: missing INDEX 01"
+    ]
+   ],
+   "written": "TITLE \"No Index One\"\nFILE z.wav WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    INDEX 00 02:00:00\n",
+   "roundtrip": true
+  },
+  "paths-disc2.cue": {
+   "sheet": {
+    "title": "Disc Two",
+    "remComments": {
+     "DISCNUMBER": "2"
+    },
+    "files": [
+     {
+      "filename": "../shared/a.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     },
+     {
+      "filename": "sub\\b.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 2,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ],
+    [
+     2,
+     0,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/shared/a.wav",
+     "disc": 2,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/sub\\b.wav",
+     "disc": 2,
+     "track": 2,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "../shared/a.wav",
+     0
+    ],
+    [
+     2,
+     "sub\\b.wav",
+     0
+    ]
+   ],
+   "issues": [],
+   "written": "TITLE \"Disc Two\"\nREM DISCNUMBER 2\nFILE ../shared/a.wav WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\nFILE sub\\b.wav WAVE\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n",
+   "roundtrip": true
+  },
+  "discnumber-slash.cue": {
+   "sheet": {
+    "title": "Slash",
+    "remComments": {
+     "DISCNUMBER": "1/2"
+    },
+    "files": [
+     {
+      "filename": "s.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/s.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "s.wav",
+     0
+    ]
+   ],
+   "issues": [],
+   "written": "TITLE Slash\nREM DISCNUMBER 1/2\nFILE s.wav WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n",
+   "roundtrip": true
+  },
+  "latin1.cue": {
+   "sheet": {
+    "performer": "Björk",
+    "title": "Café quote",
+    "files": [
+     {
+      "filename": "café.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "title": "Façade",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/café.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Façade",
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": {
+    "error": "FileSystemException: Failed to decode data using encoding 'utf-8'"
+   },
+   "issues": null,
+   "written": "PERFORMER Björk\nTITLE \"Café quote\"\nFILE café.wav WAVE\n  TRACK 01 AUDIO\n    TITLE Façade\n    INDEX 01 00:00:00\n",
+   "roundtrip": true
+  },
+  "utf8-bom.cue": {
+   "sheet": {
+    "performer": "Björk",
+    "title": "日本 ’quote’",
+    "files": [
+     {
+      "filename": "café.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "title": "Façade",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/café.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Façade",
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "café.wav",
+     0
+    ]
+   ],
+   "issues": [],
+   "written": "PERFORMER Björk\nTITLE \"日本 ’quote’\"\nFILE café.wav WAVE\n  TRACK 01 AUDIO\n    TITLE Façade\n    INDEX 01 00:00:00\n",
+   "roundtrip": true
+  },
+  "utf16le-bom.cue": {
+   "sheet": {
+    "performer": "Björk",
+    "title": "日本 ’quote’",
+    "files": [
+     {
+      "filename": "café.wav",
+      "fileType": "WAVE",
+      "tracks": [
+       {
+        "trackNumber": 1,
+        "trackType": "AUDIO",
+        "title": "Façade",
+        "indices": {
+         "1": "00:00:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "start_end_ms": [
+    [
+     1,
+     0,
+     null
+    ]
+   ],
+   "plan": [
+    {
+     "file": "/music/album/café.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Façade",
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": {
+    "error": "FileSystemException: Failed to decode data using encoding 'utf-8'"
+   },
+   "issues": null,
+   "written": "PERFORMER Björk\nTITLE \"日本 ’quote’\"\nFILE café.wav WAVE\n  TRACK 01 AUDIO\n    TITLE Façade\n    INDEX 01 00:00:00\n",
+   "roundtrip": true
+  }
+ },
+ "msf_parse": {
+  "00:00:00": 0,
+  "00:00:01": 13,
+  "00:00:02": 26,
+  "00:00:03": 40,
+  "00:00:04": 53,
+  "00:00:05": 66,
+  "00:00:06": 80,
+  "00:00:07": 93,
+  "00:00:08": 106,
+  "00:00:09": 120,
+  "00:00:10": 133,
+  "00:00:11": 146,
+  "00:00:12": 160,
+  "00:00:13": 173,
+  "00:00:14": 186,
+  "00:00:15": 200,
+  "00:00:16": 213,
+  "00:00:17": 226,
+  "00:00:18": 240,
+  "00:00:19": 253,
+  "00:00:20": 266,
+  "00:00:21": 280,
+  "00:00:22": 293,
+  "00:00:23": 306,
+  "00:00:24": 320,
+  "00:00:25": 333,
+  "00:00:26": 346,
+  "00:00:27": 360,
+  "00:00:28": 373,
+  "00:00:29": 386,
+  "00:00:30": 400,
+  "00:00:31": 413,
+  "00:00:32": 426,
+  "00:00:33": 440,
+  "00:00:34": 453,
+  "00:00:35": 466,
+  "00:00:36": 480,
+  "00:00:37": 493,
+  "00:00:38": 506,
+  "00:00:39": 520,
+  "00:00:40": 533,
+  "00:00:41": 546,
+  "00:00:42": 560,
+  "00:00:43": 573,
+  "00:00:44": 586,
+  "00:00:45": 600,
+  "00:00:46": 613,
+  "00:00:47": 626,
+  "00:00:48": 640,
+  "00:00:49": 653,
+  "00:00:50": 666,
+  "00:00:51": 680,
+  "00:00:52": 693,
+  "00:00:53": 706,
+  "00:00:54": 720,
+  "00:00:55": 733,
+  "00:00:56": 746,
+  "00:00:57": 760,
+  "00:00:58": 773,
+  "00:00:59": 786,
+  "00:00:60": 800,
+  "00:00:61": 813,
+  "00:00:62": 826,
+  "00:00:63": 840,
+  "00:00:64": 853,
+  "00:00:65": 866,
+  "00:00:66": 880,
+  "00:00:67": 893,
+  "00:00:68": 906,
+  "00:00:69": 920,
+  "00:00:70": 933,
+  "00:00:71": 946,
+  "00:00:72": 960,
+  "00:00:73": 973,
+  "00:00:74": 986,
+  "00:60:00": null,
+  "00:00:75": null,
+  "-1:00:00": null,
+  "00:00:-1": null,
+  "1:2:3": 62040,
+  "100:00:00": 6000000,
+  "+1:00:00": 60000,
+  "00:00:0x10": 213,
+  " 1:00:00": 60000,
+  "00:00": null,
+  "aa:00:00": null,
+  "00:00:00:00": null,
+  "74:59:74": 4499986
+ },
+ "msf_format": {
+  "0": "00:00:00",
+  "6": "00:00:00",
+  "7": "00:00:01",
+  "999": "00:01:00",
+  "-6": "00:00:00",
+  "-1000": "-00:01:00",
+  "252493": "04:12:37",
+  "6000000": "100:00:00",
+  "13": "00:00:01",
+  "26": "00:00:02",
+  "40": "00:00:03",
+  "53": "00:00:04",
+  "66": "00:00:05",
+  "80": "00:00:06",
+  "93": "00:00:07",
+  "106": "00:00:08",
+  "120": "00:00:09",
+  "133": "00:00:10",
+  "146": "00:00:11",
+  "160": "00:00:12",
+  "173": "00:00:13",
+  "186": "00:00:14",
+  "200": "00:00:15",
+  "213": "00:00:16",
+  "226": "00:00:17",
+  "240": "00:00:18",
+  "253": "00:00:19",
+  "266": "00:00:20",
+  "280": "00:00:21",
+  "293": "00:00:22",
+  "306": "00:00:23",
+  "320": "00:00:24",
+  "333": "00:00:25",
+  "346": "00:00:26",
+  "360": "00:00:27",
+  "373": "00:00:28",
+  "386": "00:00:29",
+  "400": "00:00:30",
+  "413": "00:00:31",
+  "426": "00:00:32",
+  "440": "00:00:33",
+  "453": "00:00:34",
+  "466": "00:00:35",
+  "480": "00:00:36",
+  "493": "00:00:37",
+  "506": "00:00:38",
+  "520": "00:00:39",
+  "533": "00:00:40",
+  "546": "00:00:41",
+  "560": "00:00:42",
+  "573": "00:00:43",
+  "586": "00:00:44",
+  "600": "00:00:45",
+  "613": "00:00:46",
+  "626": "00:00:47",
+  "640": "00:00:48",
+  "653": "00:00:49",
+  "666": "00:00:50",
+  "680": "00:00:51",
+  "693": "00:00:52",
+  "706": "00:00:53",
+  "720": "00:00:54",
+  "733": "00:00:55",
+  "746": "00:00:56",
+  "760": "00:00:57",
+  "773": "00:00:58",
+  "786": "00:00:59",
+  "800": "00:00:60",
+  "813": "00:00:61",
+  "826": "00:00:62",
+  "840": "00:00:63",
+  "853": "00:00:64",
+  "866": "00:00:65",
+  "880": "00:00:66",
+  "893": "00:00:67",
+  "906": "00:00:68",
+  "920": "00:00:69",
+  "933": "00:00:70",
+  "946": "00:00:71",
+  "960": "00:00:72",
+  "973": "00:00:73",
+  "986": "00:00:74"
+ },
+ "cddb_lookup": {
+  "single-image": {
+   "disc_id": "0c024403",
+   "frame_offsets": [
+    150,
+    15150,
+    30150
+   ],
+   "total_seconds": 582
+  },
+  "eac-single-image": {
+   "disc_id": "2a039a04",
+   "frame_offsets": [
+    150,
+    18150,
+    33525,
+    50550
+   ],
+   "total_seconds": 924
+  },
+  "per-track-files": {
+   "disc_id": "13039003",
+   "frame_offsets": [
+    150,
+    22650,
+    53575
+   ],
+   "total_seconds": 914
+  },
+  "hidden-track": {
+   "disc_id": "1e026b03",
+   "frame_offsets": [
+    2400,
+    19087,
+    36150
+   ],
+   "total_seconds": 651
+  },
+  "data-tracks-mismatch": {
+   "error": "CUE has 2 tracks but album has 4"
+  },
+  "data-tracks-audio-only": {
+   "throws": "ArgumentError(leadoutFrame): must be strictly greater than the last track offset"
+  },
+  "noncompliant-gaps": {
+   "error": "Failed to parse CUE sheet: FormatException: Track 2 has no INDEX 01 entry"
+  },
+  "lowercase-no-tracks": {
+   "error": "CUE sheet contains no audio tracks"
+  },
+  "zero-duration": {
+   "error": "Track 2 is missing a valid duration"
+  }
+ },
+ "cddb_calculator": {
+  "one-track": "02003c01",
+  "empty": {
+   "error": "ArgumentError(frameOffsets): must not be empty"
+  },
+  "not-ascending": {
+   "error": "ArgumentError(frameOffsets): must be strictly ascending"
+  },
+  "leadout-not-after-last": {
+   "error": "ArgumentError(leadoutFrame): must be strictly greater than the last track offset"
+  }
+ }
+}
