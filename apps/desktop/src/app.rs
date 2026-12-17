@@ -111,7 +111,10 @@ impl CatalogueApp {
                 .child(Label::new("Demo artwork").text_xs())
                 .child(Label::new(item.title.clone()).id("detail-title").text_xl())
                 .child(Label::new(item.creator.clone()).text_sm())
-                .child(Label::new(format!("{} · {} · {}", item.media_type.label(), item.year.unwrap_or_default(), item.format)).text_sm())
+                .child(Label::new(match item.year {
+                    Some(year) => format!("{} · {year} · {}", item.media_type.label(), item.format),
+                    None => format!("{} · {}", item.media_type.label(), item.format),
+                }).id("detail-meta").text_sm())
                 .child(div().border_t_1().border_color(cx.theme().border).pt_4().child(Label::new(item.description.clone()).text_sm()))
                 .child(Label::new(format!("Reference: {}", item.barcode)).text_xs())
                 .child(Label::new("This entry is synthetic. No user data has been opened.").text_xs())
@@ -541,6 +544,8 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("9 items"));
             assert_eq!(window.find("detail-title").value(), Some("Test Pressing"));
+            // No year is known, so none is shown (not "0").
+            assert_eq!(window.find("detail-meta").value(), Some("Book · Demo entry"));
             let table = view.read(cx).table.read(cx);
             let item = &table.delegate().items[table.delegate().rows[table.selected_row().unwrap()]];
             assert_eq!(item.id, "session-000001");

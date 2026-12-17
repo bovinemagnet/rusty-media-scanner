@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Drives the real desktop window through GPUI Kit's driver and checks each reply.
+
+Builds the debug app with `--features driver`, runs it with GPUI_KIT_DRIVER=stdin and sends one
+command per step. The driver posts events to the real platform window and reads the accessibility
+facts each element writes; it does not take focus or move the pointer. It does not exercise the
+OS input method, the system clipboard or VoiceOver, which stay manual checks.
+
+Usage: python3 tests/real-window/check.py [screenshot directory]
+"""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+
+# (command, expectation). An expectation is a dict of fields the first found element must have,
+# or None to require only {"ok": true}.
+STEPS = [
+    ("wait 1500", None),
+    ("find id:collection-status", {"role": "status", "label": "10000 items"}),
+    ("key secondary-f", None),
+    ("find id:search", {"role": "textinput", "label": "Search collection", "focused": True}),
+    ("type 千", None),
+    ("wait 600", None),
+    ("find id:collection-status", {"label": "1250 items"}),
+    ("key down", None),
+    ("wait 300", None),
+    ("find id:detail-title", {"value": "千と千尋の神隠し"}),
+    ("key down", None),
+    ("wait 300", None),
+    ("find id:detail-title", {"value": "千と千尋の神隠し · edition 00002"}),
+    ("key f1", None),
+    ("wait 300", None),
+    ("find id:help-title", {"value": "Welcome to the desktop preview"}),
+    ("key escape", None),
+    ("wait 600", None),
+    ("key secondary-f", None),
+    ("find id:search", {"value": "千", "focused": True}),
+    ("click id:clear-search", None),
+    ("wait 600", None),
+    ("find id:collection-status", {"label": "10000 items"}),
+    ("click id:stress-mode", None),
+    ("wait 4000", None),
+    ("find id:collection-status", {"label": "100000 items"}),
+    ("screenshot {shots}/stress.png", None),
+    ("click id:stress-mode", None),
+    ("wait 2000", None),
+    ("find id:collection-status", {"label": "10000 items"}),
+    ("click id:add-item", None),
+    ("wait 400", None),
+    ("find id:add-title", {"role": "textinput", "label": "Title", "focused": True}),
+    ("key enter", None),
+    ("wait 300", None),
+    ("find id:add-error", {"role": "alert", "label": "Enter a title."}),
+    ("type Test Pressing", None),
+    ("key tab", None),
+    ("find id:add-barcode", {"label": "Barcode", "focused": True}),
+    ("type 9780141036144", None),
+    ("key enter", None),
+    ("wait 1500", None),
+    ("find id:collection-status", {"label": "10001 items"}),
+    ("find id:detail-title", {"value": "Test Pressing"}),
+    ("find id:detail-meta", {"value": "Book · Demo entry"}),
+    ("screenshot {shots}/added.png", None),
+    ("quit", None),
+]
+
+
+def main():
+    subprocess.run(["cargo", "build", "--locked", "-p", "rusty-media-scanner", "--features", "driver"], cwd=ROOT, check=True)
+    steps = [(c, e) for c, e in STEPS if SHOTS or not c.startswith("screenshot")]
+    if SHOTS:
+        SHOTS.mkdir(parents=True, exist_ok=True)
+    script = "".join(command.format(shots=SHOTS) + "\n" for command, _ in steps)
+    env = dict(os.environ, GPUI_KIT_DRIVER="stdin")
+    run = subprocess.run([str(ROOT / "target/debug/rusty-media-scanner")], input=script, capture_output=True, text=True, env=env, timeout=180)
+    replies = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
+    failures = []
+    for index, (command, expected) in enumerate(steps):
+        reply = replies[index] if index < len(replies) else None
+        if reply is None or not reply.get("ok"):
+            failures.append(f"{command}: {reply}")
+            continue
+        if expected:
+            element = (reply.get("elements") or [{}])[0]
+            wrong = {k: element.get(k) for k, v in expected.items() if element.get(k) != v}
+            if wrong:
+                failures.append(f"{command}: expected {expected}, got {wrong}")
+    if failures:
+        print("FAIL: real-window checks\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print(f"OK: {len(steps)} real-window steps passed")
+
+
+if __name__ == "__main__":
+    main()

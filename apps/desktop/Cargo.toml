@@ -7,6 +7,8 @@ publish.workspace = true
 
 [features]
 ui-tests = ["gpui-kit/test-support"]
+# Kit's scripted driver (GPUI_KIT_DRIVER=stdin, debug builds only) for real-window checks.
+driver = ["gpui-kit/driver"]
 
 [dependencies]
 gpui-kit.workspace = true
