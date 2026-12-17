@@ -26,6 +26,7 @@ cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests 
 cargo test -p scanner-domain catalogue::tests::handles_empty_and_no_match_results  # single test
 cargo clippy --workspace --all-targets
 cargo test -p scanner-domain --release -- --ignored --nocapture n03   # query-latency measurement (prototype baseline)
+python3 tests/fixtures/flutter-schema-26-populated/verify.py   # checks the populated Flutter snapshot against its manifest
 cargo deny check                                     # licences, advisories, bans and sources (deny.toml)
 gradle25w antora                                     # builds the Antora docs in src/docs to build/site (fails on warnings)
 ```

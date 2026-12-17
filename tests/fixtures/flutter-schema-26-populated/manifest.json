@@ -1,0 +1,118 @@
+{
+  "description": "Declared contents of snapshot.sqlite: what the generator is meant to write. verify.py checks the file against this independently of Flutter.",
+  "flutter_commit": "10991ed209b0abf40804d31b7effdb494b87a44d",
+  "user_version": 26,
+  "schema_fixture": "../flutter-schema-26/schema.sql",
+  "row_counts": {
+    "media_items": 8,
+    "tags": 3,
+    "media_item_tags": 4,
+    "shelves": 2,
+    "shelf_items": 3,
+    "barcode_cache": 2,
+    "borrowers": 2,
+    "loans": 2,
+    "rip_albums": 2,
+    "rip_tracks": 5,
+    "batch_sessions": 2,
+    "batch_queue_items": 3,
+    "playlists": 2,
+    "playlist_tracks": 3,
+    "locations": 3,
+    "series": 2,
+    "tmdb_account_sync_items": 2,
+    "sync_conflicts": 2
+  },
+  "sync_log_min_rows": 1,
+  "soft_deleted": {
+    "media_items": ["med-film-2"],
+    "tags": ["tag-old"],
+    "shelves": ["shelf-old"],
+    "playlists": ["pl-old"],
+    "locations": ["loc-old"]
+  },
+  "soft_deleted_joins": {
+    "media_item_tags": [["med-film-1", "tag-watch"]],
+    "shelf_items": [["shelf-main", "med-book-1"]]
+  },
+  "media_types": {
+    "med-film-1": "film", "med-film-2": "film", "med-film-3": "film",
+    "med-music-1": "music", "med-book-1": "book", "med-tv-1": "tv",
+    "med-game-1": "game", "med-dvd-legacy": "dvd"
+  },
+  "exact_values": [
+    {"table": "media_items", "key": {"id": "med-film-1"}, "column": "title", "value": "Fixture Film 千と千尋 Café"},
+    {"table": "media_items", "key": {"id": "med-music-1"}, "column": "barcode", "value": "012345678905"},
+    {"table": "media_items", "key": {"id": "med-music-1"}, "column": "title", "value": "Fixture Album Ünïcødé"},
+    {"table": "media_items", "key": {"id": "med-book-1"}, "column": "progress_unit", "value": "page"},
+    {"table": "media_items", "key": {"id": "med-tv-1"}, "column": "ownership_status", "value": "wishlist"},
+    {"table": "media_items", "key": {"id": "med-film-1"}, "column": "condition", "value": "nearMint"},
+    {"table": "media_items", "key": {"id": "med-game-1"}, "column": "consumed", "value": 1},
+    {"table": "media_items", "key": {"id": "med-film-1"}, "column": "location_id", "value": "loc-shelf"},
+    {"table": "locations", "key": {"id": "loc-shelf"}, "column": "parent_id", "value": "loc-root"},
+    {"table": "tags", "key": {"id": "tag-fav"}, "column": "name", "value": "favourite ⭐"},
+    {"table": "borrowers", "key": {"id": "bor-2"}, "column": "name", "value": "Zoë Ñandú"},
+    {"table": "rip_albums", "key": {"id": "rip-a1"}, "column": "media_item_id", "value": "med-music-1"},
+    {"table": "rip_albums", "key": {"id": "rip-a2"}, "column": "disc_count", "value": 2},
+    {"table": "batch_sessions", "key": {"id": "bs-done"}, "column": "status", "value": "completed"},
+    {"table": "batch_sessions", "key": {"id": "bs-active"}, "column": "status", "value": "active"},
+    {"table": "tmdb_account_sync_items", "key": {"tmdb_id": 1001}, "column": "media_item_id", "value": "med-film-1"},
+    {"table": "tmdb_account_sync_items", "key": {"tmdb_id": 1001}, "column": "watchlist", "value": 1},
+    {"table": "tmdb_account_sync_items", "key": {"tmdb_id": 2002}, "column": "favorite", "value": 1}
+  ],
+  "json_values": [
+    {"table": "media_items", "key": {"id": "med-film-1"}, "column": "genres", "value": ["Animation", "Fantasy"]},
+    {"table": "media_items", "key": {"id": "med-film-1"}, "column": "extra_metadata",
+     "value": {"tmdb_id": 1001, "x_unknown_future_key": {"nested": [1, "two"]}}},
+    {"table": "media_items", "key": {"id": "med-dvd-legacy"}, "column": "genres", "value": []},
+    {"table": "sync_conflicts", "key": {"entity_id": "med-film-1", "field_name": "user_rating"}, "column": "remote_value_json", "value": 3.5}
+  ],
+  "not_null": [
+    {"table": "loans", "key": {"id": "loan-2"}, "column": "returned_at"},
+    {"table": "batch_sessions", "key": {"id": "bs-done"}, "column": "completed_at"}
+  ],
+  "is_null": [
+    {"table": "loans", "key": {"id": "loan-1"}, "column": "returned_at"},
+    {"table": "rip_albums", "key": {"id": "rip-a2"}, "column": "media_item_id"}
+  ],
+  "sync_logged_entities": [
+    ["media_item", "med-film-1"], ["media_item", "med-film-2"], ["media_item", "med-music-1"],
+    ["tag", "tag-fav"], ["shelf", "shelf-main"], ["borrower", "bor-1"], ["loan", "loan-1"],
+    ["location", "loc-root"]
+  ],
+  "fts_matches": {
+    "\"Ünïcødé\"": ["med-music-1"],
+    "\"千と千尋\"": ["med-film-1"]
+  },
+  "timestamp_columns_ms": {
+    "media_items": ["date_added", "date_scanned", "updated_at", "acquired_at", "current_value_as_of", "started_at", "completed_at"],
+    "tags": ["updated_at"],
+    "media_item_tags": ["updated_at"],
+    "shelves": ["updated_at"],
+    "shelf_items": ["updated_at"],
+    "barcode_cache": ["cached_at"],
+    "sync_log": ["created_at"],
+    "borrowers": ["updated_at"],
+    "loans": ["lent_at", "returned_at", "due_at", "updated_at"],
+    "rip_albums": ["last_scanned_at", "updated_at"],
+    "rip_tracks": ["updated_at", "quality_checked_at"],
+    "batch_sessions": ["created_at", "completed_at"],
+    "batch_queue_items": ["scanned_at"],
+    "playlists": ["created_at", "updated_at"],
+    "playlist_tracks": ["added_at"],
+    "locations": ["updated_at"],
+    "series": ["updated_at"],
+    "tmdb_account_sync_items": ["last_pulled_at", "created_at", "updated_at"],
+    "sync_conflicts": ["local_updated_at", "remote_updated_at", "detected_at"]
+  },
+  "dao_level_rows": {
+    "media_items": ["med-dvd-legacy: Flutter's MediaType has no 'dvd', so no repository can write it"],
+    "playlists": ["same companion shape as PlaylistNotifier, via PlaylistDao"],
+    "playlist_tracks": ["same companion shape as PlaylistNotifier, via PlaylistDao"],
+    "batch_sessions": ["BatchSessionDao.createSession/completeSession, as BatchEditorNotifier does"],
+    "batch_queue_items": ["batchItemToCompanion mapper, via BatchSessionDao"],
+    "barcode_cache": ["same companion shape as MetadataRepositoryImpl._cacheResponse, via BarcodeCacheDao"],
+    "sync_conflicts": ["same companion shape as SyncRepositoryImpl._conflictToCompanion, via SyncConflictsDao"],
+    "tmdb_account_sync_items": ["TmdbAccountMapper.bucketCompanion, via TmdbAccountSyncDao"]
+  }
+}
