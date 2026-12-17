@@ -85,7 +85,7 @@ STEPS = [
     ("find id:detail-meta", {"value": "Book · Demo entry"}),
     ("screenshot {shots}/added.png", None),
     # Text size at Flutter's maximum (1.6): the window must stay usable.
-    # The buttons move as the text grows, so let each click re-render before the next.
+    # Let each click re-render before the next, as the sidebar's layout changes with the text size.
     *[step for _ in range(6) for step in (("click id:text-larger", None), ("wait 200", None))],
     ("wait 300", None),
     ("find id:text-size", {"label": "Text size 160%"}),
