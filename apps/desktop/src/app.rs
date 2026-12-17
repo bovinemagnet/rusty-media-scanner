@@ -6,7 +6,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants}, input::{Input, InputEvent, InputState}, label::Label,
     table::{DataTable, TableState},
 };
-use scanner_domain::catalogue::MediaType;
+use scanner_domain::{barcode::{self, BarcodeType}, catalogue::{MediaSummary, MediaType}};
 use crate::collection_table::CollectionRows;
 
 actions!(catalogue, [FocusSearch, ShowHelp, MoveToResults]);
@@ -35,6 +35,10 @@ pub struct CatalogueApp {
     search: Entity<InputState>,
     table: Entity<TableState<CollectionRows>>,
     demo_cover: Arc<Image>,
+    add_title: Entity<InputState>,
+    add_barcode: Entity<InputState>,
+    add_error: Option<SharedString>,
+    session_added: usize,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -56,7 +60,14 @@ impl CatalogueApp {
         });
         let table_updates = cx.observe(&table, |_, _, cx| cx.notify());
         table.update(cx, |table, cx| table.delegate_mut().request(cx));
-        Self { focus, demo_rows: count, search, table, demo_cover: Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../assets/demo-cover.svg").to_vec())), _subscriptions: vec![search_events, table_updates] }
+        let add_title = cx.new(|cx| InputState::new(window, cx));
+        let add_barcode = cx.new(|cx| InputState::new(window, cx).placeholder("EAN-13, UPC-A or ISBN"));
+        Self {
+            focus, demo_rows: count, search, table,
+            demo_cover: Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../assets/demo-cover.svg").to_vec())),
+            add_title, add_barcode, add_error: None, session_added: 0,
+            _subscriptions: vec![search_events, table_updates],
+        }
     }
 
     fn filter(&mut self, kind: Option<MediaType>, cx: &mut Context<Self>) {
@@ -137,6 +148,66 @@ impl CatalogueApp {
         self.search.update(cx, |input, cx| input.focus(window, cx));
     }
 
+    /// A small labelled form: each field has an accessible name, and validation errors are announced as alerts.
+    fn open_add_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.add_error = None;
+        self.add_title.update(cx, |input, cx| input.set_value("", window, cx));
+        self.add_barcode.update(cx, |input, cx| input.set_value("", window, cx));
+        let view = cx.entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let app = view.read(cx);
+            let error = app.add_error.clone();
+            let save = view.clone();
+            dialog.title(Label::new("Add an item to the demo collection").id("add-dialog-title"))
+                .child(v_flex().gap_3()
+                    .child(Label::new("Items added here exist only for this session and are never saved.").text_sm())
+                    .child(v_flex().gap_1().child(Label::new("Title").text_sm())
+                        .child(Input::new(&app.add_title).id("add-title").aria_label("Title")))
+                    .child(v_flex().gap_1().child(Label::new("Barcode").text_sm())
+                        .child(Input::new(&app.add_barcode).id("add-barcode").aria_label("Barcode")))
+                    .children(error.map(|message| div().id("add-error").role(Role::Alert).test_support()
+                        .aria_label(message.clone()).text_sm().text_color(cx.theme().danger).child(Label::new(message)))))
+                .footer(h_flex().gap_2().justify_end()
+                    .child(Button::new("add-cancel").label("Cancel").on_click(|_, window, cx| window.close_dialog(cx)))
+                    .child(Button::new("add-save").primary().label("Add to demo collection")
+                        .on_click(move |_, window, cx| save.update(cx, |this, cx| this.submit_add_item(window, cx)))))
+        });
+        self.add_title.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    fn submit_add_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.add_title.read(cx).value().trim().to_string();
+        let code = barcode::canonicalise(&self.add_barcode.read(cx).value());
+        let kind = barcode::detect(&code);
+        self.add_error = if title.is_empty() {
+            Some("Enter a title.".into())
+        } else if !matches!(kind, BarcodeType::Ean13 | BarcodeType::UpcA | BarcodeType::Isbn13 | BarcodeType::Isbn10) {
+            Some("Enter an EAN-13, UPC-A or ISBN barcode.".into())
+        } else {
+            None
+        };
+        if self.add_error.is_some() {
+            cx.notify();
+            window.refresh();
+            return;
+        }
+        self.session_added += 1;
+        let id = format!("session-{:06}", self.session_added);
+        let media_type = if matches!(kind, BarcodeType::Isbn13 | BarcodeType::Isbn10) { MediaType::Book } else { MediaType::Unknown };
+        let mut item = MediaSummary::new(id.clone(), title, "Added in this session (demo)".into(), media_type);
+        item.barcode = code;
+        item.format = "Demo entry".into();
+        item.description = "Added through the demo form. It exists only for this session and is never saved.".into();
+        item.reindex();
+        self.table.update(cx, |table, cx| {
+            let data = table.delegate_mut();
+            data.session_items.push(item);
+            data.pending_select = Some(id);
+            data.request(cx);
+        });
+        window.close_dialog(cx);
+    }
+
     fn show_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.open_dialog(cx, |dialog, _, _| {
             dialog.title(Label::new("Welcome to the desktop preview").id("help-title"))
@@ -169,6 +240,8 @@ impl Render for CatalogueApp {
                     .child(v_flex().gap_1().child(Label::new("Your collection").text_2xl())
                         .child(div().text_sm().text_color(cx.theme().muted_foreground).child(Label::new("A place for every album, film, book and game."))))
                     .child(h_flex().gap_2()
+                        .child(Button::new("add-item").label("Add item").small()
+                            .on_click(cx.listener(|this, _, window, cx| this.open_add_item(window, cx))))
                         .child(Button::new("help").label("Help").small()
                             .on_click(cx.listener(|this, _, window, cx| this.show_help(window, cx))))
                         .child(Button::new("toggle-theme").label("Light / dark").small()
@@ -334,6 +407,66 @@ mod tests {
             assert_eq!(window.find("search").value(), Some("Miles"));
             window.press("secondary-f", cx);
             assert_eq!(window.find("search").focused(), Some(true));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn add_item_form_labels_its_fields_and_announces_validation_errors(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("add-item", cx);
+            let title = window.find("add-title");
+            assert_eq!(title.label(), Some("Title"));
+            assert_eq!(title.focused(), Some(true));
+            assert_eq!(window.find("add-barcode").label(), Some("Barcode"));
+            assert!(window.try_find("add-error").is_none());
+
+            window.click("add-save", cx);
+            let error = window.find("add-error");
+            assert_eq!(error.role(), Some(gpui_kit::Role::Alert));
+            assert_eq!(error.label(), Some("Enter a title."));
+
+            window.click("add-title", cx);
+            window.input("Test Pressing", cx);
+            window.press("tab", cx);
+            assert_eq!(window.find("add-barcode").focused(), Some(true));
+            window.input("12345", cx);
+            window.click("add-save", cx);
+            assert_eq!(window.find("add-error").label(), Some("Enter an EAN-13, UPC-A or ISBN barcode."));
+            assert_eq!(window.find("add-title").value(), Some("Test Pressing"));
+
+            window.press("escape", cx);
+            assert!(window.try_find("add-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("8 items"));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn adding_a_valid_item_selects_it_and_marks_it_as_session_only(cx: &mut TestAppContext) {
+        let (handle, view) = mount_view(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("add-item", cx);
+            window.input("Test Pressing", cx);
+            window.click("add-barcode", cx);
+            window.input("978-0-14-103614-4", cx);
+            window.click("add-save", cx);
+            assert!(window.try_find("add-title").is_none());
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("9 items"));
+            assert_eq!(window.find("detail-title").value(), Some("Test Pressing"));
+            let table = view.read(cx).table.read(cx);
+            let item = &table.delegate().items[table.delegate().rows[table.selected_row().unwrap()]];
+            assert_eq!(item.id, "session-000001");
+            assert_eq!(item.barcode, "9780141036144");
+            assert_eq!(item.media_type, scanner_domain::catalogue::MediaType::Book);
+            assert_eq!(item.creator, "Added in this session (demo)");
         }).unwrap();
     }
 

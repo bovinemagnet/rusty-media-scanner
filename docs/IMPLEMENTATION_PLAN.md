@@ -61,7 +61,7 @@ Do not assign firm dates from file count. Phase 0 should produce estimates per w
 
 | Package | Status | Evidence / remaining |
 | --- | --- | --- |
-| P0.1 | Partial | Commit, schema, 19 tables, sync migrations 001–008 and 17 router branches verified at `10991ed`, then re-verified at `456c25d` (schema 27, 2026-12-18; source audit §1a); Flutter's large-library benchmark run; Flutter tests not yet run |
+| P0.1 | Partial | Commit, schema, 19 tables, sync migrations 001–008 and 17 router branches verified at `10991ed`, then re-verified at `456c25d` (schema 27, 2026-12-18; source audit §1a); Flutter's large-library benchmark run; full Flutter suite run at `456c25d` with Flutter 3.50.1 (2026-12-18): 1,892 passed, 0 failed, 3 skipped because they need a live Postgres. Preference and secure-storage keys not yet inventoried |
 | P0.2 | In progress | Prototype window and 11 interaction tests (keyboard navigation, 100,000-row toggle, IME composition, clipboard and display scale in the harness); in-memory query baseline recorded. Real-window, real-IME, text-size and VoiceOver checks remaining |
 | P0.3 | In progress | Toolchain, Kit 1.0.0 → gpui 0.3.0 and lockfile pinned; [decision record 0001](decisions/0001-phase-0-gpui-stack.md); Windows and Linux compile in CI (run 50126523353); licence inventory recorded and enforced by `deny.toml` in CI; decision record still needs the P0.2 real-window evidence before acceptance |
 | P0.4 | Not started | Needs native spikes (keychain, folder grant, camera, OCR, audio) |
