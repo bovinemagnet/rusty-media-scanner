@@ -3,6 +3,7 @@
 # so macOS attributes the picker and the camera prompt to the app, not to the terminal.
 #   ./check.sh folder   # pick a folder, then restore its bookmark in a new process
 #   ./check.sh camera   # approve the camera prompt; SPIKE_CAMERA=n picks another camera
+# Each result line is also appended to target/results.txt.
 set -eu
 cd "$(dirname "$0")"
 cargo build --release -q
@@ -31,7 +32,7 @@ cat > target/entitlements.plist <<PLIST
 </dict></plist>
 PLIST
 codesign --force -s - --entitlements target/entitlements.plist "$app" 2>/dev/null
-run() { out=$(mktemp); open -W -n --stdout "$out" --stderr "$out" --env "SPIKE_CAMERA=${SPIKE_CAMERA:-0}" "$app" --args "$@"; cat "$out"; rm -f "$out"; }
+run() { out=$(mktemp); open -W -n --stdout "$out" --stderr "$out" --env "SPIKE_CAMERA=${SPIKE_CAMERA:-0}" "$app" --args "$@"; cat "$out" | tee -a target/results.txt; rm -f "$out"; }
 case "${1:-}" in
   folder) run folder pick; run folder restore ;;
   camera) run camera ;;
