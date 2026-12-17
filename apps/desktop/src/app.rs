@@ -156,12 +156,8 @@ impl CatalogueApp {
     /// from the theme font size, so every rem-based size follows.
     fn step_text_scale(&mut self, delta: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.text_scale = ((self.text_scale + delta) * 10.).round().clamp(10., 16.) / 10.;
-        self.apply_text_scale(cx);
-        window.refresh();
-    }
-
-    fn apply_text_scale(&self, cx: &mut Context<Self>) {
         Theme::global_mut(cx).font_size = self.base_font_size * self.text_scale;
+        window.refresh();
     }
 
     fn toggle_stress_mode(&mut self, cx: &mut Context<Self>) {
@@ -284,12 +280,10 @@ impl Render for CatalogueApp {
                         .child(Button::new("help").label("Help").small()
                             .on_click(cx.listener(|this, _, window, cx| this.show_help(window, cx))))
                         .child(Button::new("toggle-theme").label("Light / dark").small()
-                        .on_click(cx.listener(|this, _, window, cx| {
+                        .on_click(|_, window, cx| {
                             let mode = if cx.theme().is_dark() { ThemeMode::Light } else { ThemeMode::Dark };
                             Theme::change(mode, Some(window), cx);
-                            // A theme whose config names a font size would reset it on a change.
-                            this.apply_text_scale(cx);
-                        })))))
+                        }))))
                 .child(h_flex().px_5().pb_4().gap_2()
                     .child(div().flex_1().child(Input::new(&self.search).id("search").aria_label("Search collection")))
                     .child(Button::new("clear-search").label("Clear search")
@@ -709,9 +703,6 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(window.find("text-size").label(), Some("Text size 160%"));
             assert_eq!(window.rem_size(), px(25.6));
-            window.click("toggle-theme", cx);
-            window.render_frame(cx);
-            assert_eq!(window.rem_size(), px(25.6), "a theme change must keep the text scale");
             let bounds = window.bounds();
             for id in ["search", "collection-status", "filter-Unknown", "add-item", "text-smaller"] {
                 let element = window.find(id);

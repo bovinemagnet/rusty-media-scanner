@@ -85,7 +85,8 @@ STEPS = [
     ("find id:detail-meta", {"value": "Book · Demo entry"}),
     ("screenshot {shots}/added.png", None),
     # Text size at Flutter's maximum (1.6): the window must stay usable.
-    *[("click id:text-larger", None)] * 6,
+    # The buttons move as the text grows, so let each click re-render before the next.
+    *[step for _ in range(6) for step in (("click id:text-larger", None), ("wait 200", None))],
     ("wait 300", None),
     ("find id:text-size", {"label": "Text size 160%"}),
     ("find id:add-item", {"visible": True}),
@@ -107,7 +108,7 @@ def main():
         run = subprocess.run([str(ROOT / "target/debug/rusty-media-scanner")], input=script, capture_output=True, text=True, env=env, timeout=180)
         copied = subprocess.run(["pbpaste"], capture_output=True).stdout.decode()
     finally:
-        subprocess.run(["pbcopy"], input=saved)  # leave the user's clipboard as it was
+        subprocess.run(["pbcopy"], input=saved)  # restores plain text only; images or files on the clipboard are lost
     replies = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
     failures = []
     for index, (command, expected) in enumerate(steps):
