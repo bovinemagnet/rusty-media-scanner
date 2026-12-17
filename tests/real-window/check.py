@@ -41,6 +41,16 @@ STEPS = [
     ("wait 600", None),
     ("key secondary-f", None),
     ("find id:search", {"value": "千", "focused": True}),
+    # System clipboard: paste what macOS holds, then copy text back out (checked after the run).
+    ("key secondary-a", None),
+    ("key secondary-v", None),
+    ("wait 300", None),
+    ("find id:search", {"value": "pasted-from-macos-é"}),
+    ("key secondary-a", None),
+    ("key backspace", None),
+    ("type copied-from-app-ö", None),
+    ("key secondary-a", None),
+    ("key secondary-c", None),
     ("click id:clear-search", None),
     ("wait 600", None),
     ("find id:collection-status", {"label": "10000 items"}),
@@ -74,6 +84,13 @@ STEPS = [
     ("find id:detail-title", {"value": "Test Pressing"}),
     ("find id:detail-meta", {"value": "Book · Demo entry"}),
     ("screenshot {shots}/added.png", None),
+    # Text size at Flutter's maximum (1.6): the window must stay usable.
+    # Let each click re-render before the next, as the sidebar's layout changes with the text size.
+    *[step for _ in range(6) for step in (("click id:text-larger", None), ("wait 200", None))],
+    ("wait 300", None),
+    ("find id:text-size", {"label": "Text size 160%"}),
+    ("find id:add-item", {"visible": True}),
+    ("screenshot {shots}/text-160.png", None),
     ("quit", None),
 ]
 
@@ -85,7 +102,13 @@ def main():
         SHOTS.mkdir(parents=True, exist_ok=True)
     script = "".join(command.format(shots=SHOTS) + "\n" for command, _ in steps)
     env = dict(os.environ, GPUI_KIT_DRIVER="stdin")
-    run = subprocess.run([str(ROOT / "target/debug/rusty-media-scanner")], input=script, capture_output=True, text=True, env=env, timeout=180)
+    saved = subprocess.run(["pbpaste"], capture_output=True).stdout
+    try:
+        subprocess.run(["pbcopy"], input="pasted-from-macos-é".encode(), check=True)
+        run = subprocess.run([str(ROOT / "target/debug/rusty-media-scanner")], input=script, capture_output=True, text=True, env=env, timeout=180)
+        copied = subprocess.run(["pbpaste"], capture_output=True).stdout.decode()
+    finally:
+        subprocess.run(["pbcopy"], input=saved)  # restores plain text only; images or files on the clipboard are lost
     replies = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
     failures = []
     for index, (command, expected) in enumerate(steps):
@@ -98,6 +121,8 @@ def main():
             wrong = {k: element.get(k) for k, v in expected.items() if element.get(k) != v}
             if wrong:
                 failures.append(f"{command}: expected {expected}, got {wrong}")
+    if copied != "copied-from-app-ö":
+        failures.append(f"system clipboard after secondary-c: expected 'copied-from-app-ö', got {copied!r}")
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))
         sys.exit(1)
