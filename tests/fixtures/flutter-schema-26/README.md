@@ -1,6 +1,6 @@
 # Flutter schema-26 fixture
 
-`schema.sql` is the exact SQLite schema that MyMediaScanner's Drift `AppDatabase.onCreate` creates at schema version 26. It is the ground truth for the Phase 1 importer (P1.4) and for the populated fixture planned in P0.5. It contains no rows.
+`schema.sql` is the exact SQLite schema that MyMediaScanner's Drift `AppDatabase.onCreate` creates at schema version 26. It is the ground truth for the Phase 1 importer (P1.4) and for the populated snapshot in `../flutter-schema-26-populated/`. It contains no rows.
 
 ## Provenance
 
@@ -41,5 +41,5 @@ sqlite3 rebuilt.sqlite "PRAGMA user_version=26; PRAGMA integrity_check;"
 ## Notes for the importer
 
 - `media_items.media_type` stores Flutter's `MediaType` enum name: `film`, `tv`, `music`, `book`, `game` or `unknown`. Flutter's `MediaType.fromString` turns any other value into `unknown`; Flutter's own tests store `'dvd'`. Keep the original string rather than rewriting it.
-- Timestamps are `INTEGER` columns. The DAO tests write milliseconds since the epoch. Check each column against populated data before choosing a conversion.
+- Timestamps are `INTEGER` columns. The populated snapshot confirms that every timestamp column holds milliseconds since the epoch.
 - Booleans such as `deleted` are `INTEGER` with a default of 0.

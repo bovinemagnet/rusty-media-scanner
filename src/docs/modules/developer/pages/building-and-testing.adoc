@@ -15,6 +15,7 @@ cargo test -p scanner-domain                           # domain unit tests (no G
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests
 cargo clippy --workspace --all-targets                 # lint
 cargo deny check                                       # licences, advisories and sources
+python3 tests/fixtures/flutter-schema-26-populated/verify.py  # check the fixture snapshot
 ----
 
 `cargo run` uses the default workspace member, `apps/desktop`.
@@ -67,6 +68,7 @@ It measures the in-memory `query()` function only, so it is a prototype baseline
 * A required job on Apple Silicon macOS runs clippy with `-D warnings` (with and without the UI test configuration), the domain tests and the GPUI interaction tests.
 * Windows and Linux jobs run `cargo check --workspace --all-targets` as compile probes. They are non-blocking (`continue-on-error`), so read their logs rather than relying on a green tick.
 * A "Licences, advisories and sources" job on `ubuntu-latest` runs `cargo deny check` through `EmbarkStudios/cargo-deny-action`. See <<Dependency policy>>.
+* A "Fixtures" job on `ubuntu-latest` runs `python3 tests/fixtures/flutter-schema-26-populated/verify.py`. See <<Test fixtures>>.
 
 == Dependency policy
 
@@ -83,6 +85,19 @@ The check covers only the release targets (`aarch64-apple-darwin`, `x86_64-pc-wi
 When you add a dependency, `cargo deny check` must still pass.
 A new licence, or another copyleft crate, needs a recorded decision and not just a line in `deny.toml`.
 The licence obligations are recorded in `docs/decisions/0001-phase-0-gpui-stack.md` in the repository, which is Markdown outside this site.
+
+== Test fixtures
+
+The `tests/fixtures/flutter-schema-26/` directory holds the empty-schema DDL for MyMediaScanner schema 26, in `schema.sql`.
+Its `README.md` in the repository describes it.
+
+The `tests/fixtures/flutter-schema-26-populated/` directory holds `snapshot.sqlite`, a MyMediaScanner schema-26 database.
+MyMediaScanner's own repositories and DAOs wrote it, with synthetic data in all 19 tables, in a scratch clone of the Flutter app.
+The `manifest.json` file declares the expected contents, and `verify.py` checks the snapshot against it using only the Python standard library.
+The `README.md` in that directory explains how to regenerate the snapshot, through a `flutter test` generator in `generator/`, run in a scratch clone and never in the live Flutter repository.
+
+The snapshot holds synthetic data only, and the Flutter app's real database is never opened.
+The fixture READMEs are Markdown files in the repository, outside this site.
 
 == Formatting
 
