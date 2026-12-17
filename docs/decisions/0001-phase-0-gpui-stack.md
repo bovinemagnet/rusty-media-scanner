@@ -26,7 +26,7 @@ The `gpui-pre` feature name does not match the name of the crate it resolves to.
 - CI run 50126523353 (2026-12-18) passed: macOS (Apple Silicon) clippy with `-D warnings`, 4 domain tests and 11 GPUI tests. On `windows-latest` and `ubuntu-latest`, `cargo check --workspace --all-targets --locked` compiled the full graph without warnings. On Linux, the workflow installs the xkbcommon, Wayland, Vulkan, fontconfig, freetype, XCB and OpenSSL development packages first. Whether every one of them is needed has not been tested.
 - Prototype query baseline from a release build on an Apple M4 Pro, timing the in-memory `query()`: 10,000 items p95 1.2 ms, 100,000 items p95 12.7 ms. That's well within N03's 150 ms, but N03 applies to the SQLite/FTS5 path in Phase 2.
 
-- **Real window, scripted (2026-12-18).** `python3 tests/real-window/check.py` drives the debug build through Kit's driver (`--features driver`, `GPUI_KIT_DRIVER=stdin`) and checks 53 steps in the real macOS window:
+- **Real window, scripted (2026-12-18).** `python3 tests/real-window/check.py` drives the debug build through Kit's driver (`--features driver`, `GPUI_KIT_DRIVER=stdin`) and checks 50 steps in the real macOS window (53 with screenshots):
   - ⌘F focuses search;
   - typing 千 filters 10,000 rows to 1,250;
   - Down moves into the results, and the next Down changes the detail panel;
