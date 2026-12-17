@@ -63,7 +63,7 @@ The user set the goal "finish Phase 0" (2026-12-18). Each clause of P0.1–P0.6 
 | Clause | Evidence / state | Owner |
 | --- | --- | --- |
 | P0.1 commit, schema, routes, tests inventory | Done at `456c25d` (source audit §1a) | — |
-| P0.1 preference and secure-storage keys | Not yet inventoried | agent |
+| P0.1 preference and secure-storage keys | Done: source audit §3a (31 preference keys, 22 secure keys, migration consequences, four defects not filed) | — |
 | P0.1 run Flutter tests, record failures | Done: at `456c25d` with Flutter 3.50.1, 1,892 passed, 0 failed, 3 skipped (the live Postgres cursor tests in `postgres_change_cursor_live_test.dart`, which need `MMS_TEST_PG_PORT`) | — |
 | P0.2 window, sidebar, inputs, table, detail, dialog, image thumbnail, keys | Done in the prototype (thumbnail is the demo SVG cover); 15 UI tests | — |
 | P0.2 10,000 and 100,000 rows | Harness and query baseline done; real-window scroll check open | agent (Kit driver) |
@@ -81,8 +81,8 @@ The user set the goal "finish Phase 0" (2026-12-18). Each clause of P0.1–P0.6 
 | P0.6 platform order, OS/architecture matrix, audio scope | Done (PRD §10) | — |
 | P0.6 reference hardware | Record this Mac (Apple M4 Pro, macOS 27.2.1) as provisional reference | agent |
 | P0.6 performance budgets | Defined as PRD N02–N06; Phase 0 query baseline recorded | — |
-| P0.6 bundle ID | Open | **user** |
-| App issues from the audio fixtures | Four bugs not filed | **user** (approve filing) |
+| P0.6 bundle ID | Not a Phase 0 requirement (PRD: before packaging). Spikes use the provisional `com.paulsnow.rustymediascanner`, chosen to sit next to Flutter's `com.paulsnow.mymediascanner` | **user** (confirm before Phase 9) |
+| App issues from the audio fixtures and the key inventory | Eight bugs not filed: four in the audio fixture README, four in source audit §3a | **user** (approve filing) |
 
 ## Product decisions (2026-12-17, recorded in PRD §10)
 

@@ -78,6 +78,42 @@ Media-item fields include barcode/type, category/title, descriptive metadata, co
 
 `AppConstants.databaseName` is `mymediascanner.db`; `DatabaseLocation.fileName` appends `.sqlite`, producing `mymediascanner.db.sqlite` in the application documents directory. Discover/import through a user-selected snapshot instead of assuming a universal absolute path.
 
+## 3a. Preference and secure-storage inventory (`456c25d`, 2026-12-18)
+
+Outside SQLite the app stores 31 keys in `SharedPreferences` (NSUserDefaults on macOS, under bundle ID `com.paulsnow.mymediascanner`) and 22 in `FlutterSecureStorage` (the Keychain on macOS, default options). One of the secure keys is legacy. Every key is a string constant; none is built dynamically. There is no other settings store. Window geometry is saved to preferences by `WindowManagerHelper`, and the macOS security-scoped bookmark is a base64 string in preferences.
+
+| Feature | Store | Keys (default when absent) |
+| --- | --- | --- |
+| Window geometry | Preferences, doubles | `window_x` and `window_y` (unset: centred); `window_width` (1200); `window_height` (800) |
+| Appearance | Preferences | `theme_family` (`classic`); `theme_brightness` (`system`); `text_scale_factor` (1.0; clamped to 1.0–1.6 on write only). Legacy `theme_mode` is migrated into the first two keys, then removed |
+| Layout | Preferences | `collection_view_mode` and `rip_view_mode` (`grid` or `table`, default `grid`); `master_detail_split_ratio` (0.45, not clamped); `saved_searches_v1` (a string list of JSON objects `{name, filter:{…}}`; unparseable entries are dropped) |
+| Playback | Preferences | `playback_speed` (1.0, clamped to 0.5–2.0); `replay_gain_mode` (`off`/`track`/`album`, default `off`); `replay_gain_preamp_db` (0.0, clamped to ±6); `replay_gain_prevent_clipping` (true) |
+| Rip library | Preferences | `rip_library_path` (unset); `rip_library_bookmark` (base64 security-scoped bookmark; renewed when stale, removed when the path is typed by hand) |
+| Rip library | Secure storage | Legacy `rip_library_path`: read once, copied to preferences, and never deleted. `flac_binary_path` (`''` or unset: use `flac` from `PATH`). `click_detection_sensitivity` (`low`/`medium`/`high`, default `medium`) |
+| Metadata API keys | Secure storage | `api_key_tmdb`, `api_key_discogs`, `api_key_upcitemdb`, `api_key_google_books`, `api_key_tvdb`, `api_key_fanart`, `api_key_twitch_client_id`, `api_key_twitch_client_secret`. Saving an empty value deletes the key; clearing TMDB also disables TMDB account sync |
+| GnuDB | Preferences | `gnudb_username` (`mymediascanner`; saving empty stores the default) |
+| Postgres connection | Secure storage, strings | `pg_host` (unset: sync not configured), `pg_port` (5432), `pg_database`, `pg_username`, `pg_password`, `pg_require_tls` and `pg_verify_certificate` (`'true'`/`'false'`, default true) |
+| Postgres sync state | Preferences, ints | `sync_pull_cursor_txid` (unset: full pull); `sync_last_synced_at` (display only, ms since epoch). The latter was the pull watermark before #131, and an old value is ignored as a cursor |
+| TMDB account sync settings | Preferences | `tmdb.account_sync.enabled` (false), `.enrich_scans` (true), `.two_way_sync` (true), `.mirror_ownership` (false), `.remote_first_save_enabled` (false), `.conflict_policy` (`preferLatestTimestamp`), `.last_sync_at`, `.last_sync_pulled` (0), `.last_sync_failed` (0), `.last_error` |
+| TMDB account credentials | Secure storage | `tmdb.session_id` (unset: disconnected; deleted on HTTP 401), `tmdb.account_id`, `tmdb.account_username`, `tmdb.mymediascanner_list_id` |
+
+What this means for the port:
+
+- A new bundle ID cannot read Flutter's NSUserDefaults domain or its Keychain items, and a sandboxed app cannot read another app's container at all. Settings import should therefore be an explicit, user-driven step (for example, an export file from Flutter, or re-entry), not a silent read. Credentials need re-entry or a deliberate export; they must not be copied into plain files.
+- The Rust app should keep non-secrets (`flac_binary_path`, `click_detection_sensitivity`, the Postgres host, port, database, user and TLS flags, and the TMDB account ID, username and list ID) out of the Keychain. The Flutter source already gives the reason for one of them: Keychain items don't survive relaunches of ad-hoc-signed debug builds, and then every Postgres setting disappears with `pg_host`.
+- Clamp values on read as well as write.
+
+Defects found while making the inventory (not yet filed):
+
+1. **The PriceCharting token cannot be set.** `repository_providers.dart:216` and `:226` read `apiKeys['pricecharting']`, but `ApiKeysNotifier` (`settings_provider.dart:185-194`) never loads that key, and no setting or form field exists. The item-detail screen still tells users to "Add a PriceCharting token in Settings → API integrations" (`current_value_section.dart:140`).
+2. **The legacy secure-storage `rip_library_path` is never deleted** after it is migrated (`rip_provider.dart:114-120`), unlike the theme migration.
+3. **A Postgres configuration cannot be removed:** `PostgresConfigNotifier` only has `save`.
+4. **A failed bookmark restore is silent.** When `startAccess` returns null, the stale bookmark stays stored, the user is not asked to choose the folder again (as `secure_bookmark_service.dart:32-33` advises), and `_accessRestored` blocks a retry in that session.
+5. Minor:
+   - After a 401 the username is kept for a "reconnect" message, but `currentState()` returns early and never reads it.
+   - A cached TMDB list ID could survive a reconnect to a different account.
+   - The saved window position is not checked against the connected displays.
+
 ## 4. Compatibility details that must survive the port
 
 1. SQLite migration history includes recovery paths and a destructive rip-table rebuild before version 17. Do not replay that migration blindly on the only copy of a user's data.
