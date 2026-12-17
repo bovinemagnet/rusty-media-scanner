@@ -1,0 +1,22 @@
+= Developer guide
+Paul Snow
+:revnumber: 0.0.0
+:description: Building, testing and architecture notes for Rusty Media Scanner contributors.
+
+This guide is for people working on Rusty Media Scanner itself.
+For running the prototype, see the xref:ROOT:running-the-preview.adoc[user guide].
+
+Rusty Media Scanner is a Cargo workspace (Rust edition 2024) that ports the Flutter app MyMediaScanner to a native desktop app built with GPUI.
+It is in Phase 0, a GPUI feasibility prototype that shows synthetic demo data only.
+It has no persistence and does not read any real MyMediaScanner data.
+
+== Contents
+
+* xref:building-and-testing.adoc[Building and testing] -- Cargo commands, the `ui-tests` feature, continuous integration and building this site.
+* xref:architecture.adoc[Architecture] -- the two crates, background queries, selection handling and the planned crates.
+* xref:working-practices.adoc[Working practices] -- test-driven development, safety rules and where documents live.
+
+== Planning documents
+
+Design, planning and decision documents are Markdown files in the `docs/` directory of the repository: the product requirements (`PRD.md`), the Flutter source audit (`SOURCE_AUDIT.md`), the target design (`ARCHITECTURE.md`), the phased plan (`IMPLEMENTATION_PLAN.md`) and decision records in `docs/decisions/`.
+`STATUS.md` in the repository root records current progress and the next steps.

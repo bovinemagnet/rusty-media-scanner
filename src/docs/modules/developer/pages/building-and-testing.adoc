@@ -1,0 +1,88 @@
+= Building and testing
+Paul Snow
+:revnumber: 0.0.0
+:description: Cargo commands, tests, continuous integration and the documentation build.
+
+The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml`, with rustfmt and clippy included.
+
+== Cargo commands
+
+[source,sh]
+----
+cargo check --workspace                                # fast compile check
+cargo run                                              # run the desktop app
+cargo test -p scanner-domain                           # domain unit tests (no GPUI)
+cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests
+cargo clippy --workspace --all-targets                 # lint
+----
+
+`cargo run` uses the default workspace member, `apps/desktop`.
+
+[TIP]
+====
+Once the dependencies are fetched, add `--offline`.
+In a sandbox, Cargo's network access can fail on DNS lookups.
+====
+
+=== The `ui-tests` feature
+
+The GPUI interaction tests live in `apps/desktop/src/app.rs`.
+They are compiled only with `--features ui-tests`, which enables `gpui-kit/test-support`.
+Without the feature, `cargo test` on the desktop crate silently skips them.
+
+=== Running a single test
+
+[source,sh]
+----
+cargo test -p scanner-domain catalogue::tests::handles_empty_and_no_match_results
+----
+
+=== Clippy with warnings denied
+
+Continuous integration treats clippy warnings as errors.
+To check the same thing locally:
+
+[source,sh]
+----
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy -p rusty-media-scanner --features ui-tests --all-targets --locked -- -D warnings
+----
+
+=== Query-latency measurement
+
+The N03 measurement is an ignored test, run in release mode:
+
+[source,sh]
+----
+cargo test -p scanner-domain --release -- --ignored --nocapture n03
+----
+
+It measures the in-memory `query()` function only, so it is a prototype baseline and not the sign-off for requirement N03, which stays open until a SQLite path exists.
+
+== Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes to `main` and on every pull request.
+
+* A required job on Apple Silicon macOS runs clippy with `-D warnings` (with and without the UI test configuration), the domain tests and the GPUI interaction tests.
+* Windows and Linux jobs run `cargo check --workspace --all-targets` as compile probes. They are non-blocking (`continue-on-error`), so read their logs rather than relying on a green tick.
+
+== Formatting
+
+The existing code is not formatted with rustfmt, and there is no `rustfmt.toml`.
+Do not run `cargo fmt` across the workspace, because it would rewrite every file.
+Match the existing dense style instead.
+
+== Building this documentation
+
+Gradle is used only for the documentation; the application is built with Cargo alone.
+
+[source,sh]
+----
+./gradlew antora
+----
+
+The site is written to `build/site`.
+The first run downloads Node.js and the Antora packages.
+The playbook is configured to fail on warnings, so fix every warning as well as every error.
+
+Mermaid diagrams are kept as `.mmd` files in the `examples/` directory of a module and included from the page.
