@@ -84,8 +84,9 @@ impl CatalogueApp {
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.table.read(cx).delegate().query.media_type;
         let stress = self.table.read(cx).delegate().desired_count == STRESS_ROWS;
-        v_flex().w(px(200.)).h_full().flex_shrink_0().p_4().gap_2()
-            .bg(cx.theme().sidebar).border_r_1().border_color(cx.theme().border)
+        // The filters scroll and the footer stays pinned, so the text-size controls stay reachable
+        // in a short window at large text sizes.
+        let nav = v_flex().id("sidebar-nav").test_support().flex_1().min_h_0().overflow_y_scroll().p_4().gap_2()
             .child(Label::new("RUSTY / MEDIA").text_sm())
             .child(div().mt_6().mb_2().text_xs().text_color(cx.theme().muted_foreground).child(Label::new("COLLECTION")))
             .child(Button::new("filter-all").ghost().label("All media").selected(current.is_none()).w_full()
@@ -94,8 +95,8 @@ impl CatalogueApp {
                 Button::new(SharedString::from(format!("filter-{}", kind.label())))
                     .ghost().label(kind.label()).selected(current == Some(kind)).w_full()
                     .on_click(cx.listener(move |this, _, _, cx| this.filter(Some(kind), cx)))
-            }))
-            .child(div().flex_1())
+            }));
+        let footer = v_flex().flex_shrink_0().px_4().pb_4().gap_2()
             .child(div().id("text-size").role(Role::Status).test_support()
                 .aria_label(format!("Text size {}%", (self.text_scale * 100.).round()))
                 .text_xs().text_color(cx.theme().muted_foreground)
@@ -109,7 +110,10 @@ impl CatalogueApp {
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(Label::new("Synthetic data · session only")))
             .child(Button::new("stress-mode").ghost().small().w_full()
                 .label(if stress { "Back to normal demo size" } else { "Stress test: 100,000 rows" })
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_stress_mode(cx))))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_stress_mode(cx))));
+        v_flex().w(px(200.)).h_full().flex_shrink_0()
+            .bg(cx.theme().sidebar).border_r_1().border_color(cx.theme().border)
+            .child(nav).child(footer)
     }
 
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -308,7 +312,7 @@ impl Render for CatalogueApp {
 #[cfg(all(test, feature = "ui-tests"))]
 mod tests {
     use super::CatalogueApp;
-    use gpui_kit::{AppContext, Entity, TestAppContext, WindowHandle, base, px, size, test::TestWindowExt};
+    use gpui_kit::{AppContext, Entity, ScrollDelta, TestAppContext, WindowHandle, base, point, px, size, test::TestWindowExt};
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
 
     fn mount(cx: &mut TestAppContext) -> WindowHandle<base::Root> {
@@ -704,11 +708,18 @@ mod tests {
             assert_eq!(window.find("text-size").label(), Some("Text size 160%"));
             assert_eq!(window.rem_size(), px(25.6));
             let bounds = window.bounds();
-            for id in ["search", "collection-status", "filter-Unknown", "add-item", "text-smaller"] {
+            for id in ["search", "collection-status", "filter-all", "add-item", "text-smaller", "text-larger"] {
                 let element = window.find(id);
                 assert!(element.visible(), "{id} hidden at 160%");
                 assert!(element.bounds().bottom() <= bounds.size.height && element.bounds().right() <= bounds.size.width, "{id} outside the window at 160%");
             }
+            // The filter list scrolls when it no longer fits above the pinned footer.
+            window.scroll("sidebar-nav", ScrollDelta::Pixels(point(px(0.), px(-400.))), cx);
+            window.render_frame(cx);
+            let last = window.find("filter-Unknown");
+            assert!(last.visible() && last.bounds().bottom() <= bounds.size.height, "the last filter must scroll into view at 160%");
+            window.scroll("sidebar-nav", ScrollDelta::Pixels(point(px(0.), px(400.))), cx);
+            window.render_frame(cx);
             // Found in the real window at 160%: rows clipped descenders, the cover collapsed and the
             // Larger button overflowed the sidebar.
             let row = window.find(("row", 0usize)).bounds().size.height;
@@ -731,6 +742,25 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(window.find("text-size").label(), Some("Text size 100%"));
             assert_eq!(window.rem_size(), px(16.));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn text_size_controls_stay_reachable_in_a_small_window(cx: &mut TestAppContext) {
+        // Hosted CI's smaller screen pushed Larger text out of the window at 140%.
+        let handle = mount(cx);
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            for _ in 0..6 {
+                window.render_frame(cx);
+                window.click("text-larger", cx);
+            }
+            window.render_frame(cx);
+            assert_eq!(window.find("text-size").label(), Some("Text size 160%"));
+            for id in ["text-smaller", "text-larger"] {
+                assert!(window.find(id).bounds().bottom() <= window.bounds().size.height, "{id} below the window at 160%");
+            }
         }).unwrap();
     }
 
