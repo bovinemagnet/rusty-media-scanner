@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Rust/GPUI desktop port of the Flutter app **MyMediaScanner** (source at `/Volumes/mac_volume_1/gitHub/MyMediaScanner`, audited commit `10991ed209b0abf40804d31b7effdb494b87a44d`). It is currently in **Phase 0 (GPUI feasibility prototype)**. The target is macOS on Apple Silicon first, then Windows and Linux.
+Rust/GPUI desktop port of the Flutter app **MyMediaScanner** (source at `/Volumes/mac_volume_1/gitHub/MyMediaScanner`, audited commit `456c25d7109b6e942a7149f61df3af2cb9e23705`, schema 27; the first audit was at `10991ed`, schema 26). It is currently in **Phase 0 (GPUI feasibility prototype)**. The target is macOS on Apple Silicon first, then Windows and Linux.
 
 **Read `STATUS.md` first when resuming work.** It is the durable progress checkpoint: current position, validation done so far, and the next steps in order. Update it after meaningful checkpoints and before ending a session.
 
@@ -27,6 +27,7 @@ cargo test -p scanner-domain catalogue::tests::handles_empty_and_no_match_result
 cargo clippy --workspace --all-targets
 cargo test -p scanner-domain --release -- --ignored --nocapture n03   # query-latency measurement (prototype baseline)
 python3 tests/fixtures/flutter-schema-26-populated/verify.py   # checks the populated Flutter snapshot against its manifest
+python3 tests/fixtures/flutter-schema-27/verify.py   # checks schema 27 = schema 26 + the three v27 indexes
 cargo deny check                                     # licences, advisories, bans and sources (deny.toml)
 gradle25w antora                                     # builds the Antora docs in src/docs to build/site (fails on warnings)
 ```

@@ -1,6 +1,6 @@
 # Flutter source audit and parity inventory
 
-Inspected: 2026-12-17. Source root: `/Volumes/mac_volume_1/gitHub/MyMediaScanner`. Commit: `10991ed209b0abf40804d31b7effdb494b87a44d`; working tree was clean during inspection. Target repository initially contained `.gitignore` and an Apache-2.0 `LICENSE`, with no Rust application.
+Inspected: 2026-12-17 at commit `10991ed209b0abf40804d31b7effdb494b87a44d`. Re-baselined 2026-12-18 to commit `456c25d7109b6e942a7149f61df3af2cb9e23705` (MyMediaScanner `main`); see §1a. Source root: `/Volumes/mac_volume_1/gitHub/MyMediaScanner`. The working tree was clean during the first inspection; the re-baseline was read from a separate clone. Target repository initially contained `.gitignore` and an Apache-2.0 `LICENSE`, with no Rust application.
 
 This is a static source review, not a claim that the Flutter application or its tests were run. Files and tests establish implemented surfaces and intended behaviour; runtime verification belongs in Phase 0. Historical design documents are secondary to current code.
 
@@ -8,13 +8,31 @@ This is a static source review, not a claim that the Flutter application or its 
 
 - `pubspec.yaml` declares Flutter/Dart, Riverpod, GoRouter, Drift, PostgreSQL, HTTP clients, native scanning/OCR, audio playback, audio-analysis packages, CSV/PDF/printing, and platform storage integrations.
 - `lib/app/router.dart` defines 17 navigation branches, including five conditional TMDB areas, plus nested edit/import/export/backup and other routes.
-- `lib/data/local/database/app_database.dart` declares **schema version 26 and 19 application tables**, plus FTS infrastructure. The README's version 16 is stale.
+- `lib/data/local/database/app_database.dart` declares **schema version 27 and 19 application tables**, plus FTS infrastructure. Version 27 only adds three indexes to version 26 (§1a). The README's version 16 is stale.
 - `lib/data/remote/sync/migrations/` contains migrations **001 through 008**, including join-table sync and a server transaction cursor. The README lists only 001–005.
 - `lib/data/remote/sync/sync_strategy.dart` implements record-level last-write-wins with per-field conflict detection for near-simultaneous media-item edits. It is not a general per-field timestamp merge.
 - `lib/presentation/screens/batch/batch_placeholder_screen.dart` contains a real batch editor despite its historical filename.
 - Backup is a consistent SQLite snapshot, not a complete application bundle. Preferences and secure credentials live separately.
 - Rip quality analysis depends on specialised Dart packages. Their algorithms and fixture coverage need separate porting work; changing playback libraries does not replace them.
 - The source README describes restrictive project licensing while the target has Apache-2.0. Record provenance and permitted reuse of source/assets/dependencies before distribution; do not silently relabel third-party material.
+
+## 1a. Re-baseline to `456c25d` (2026-12-18)
+
+The 11 commits from `10991ed` to `456c25d7109b6e942a7149f61df3af2cb9e23705` were reviewed. At the new commit these facts were re-checked and still hold: 19 tables, sync migrations 001–008, 17 `StatefulShellBranch` entries in `lib/app/router.dart`, the nine-table `_allowedTables` in `postgres_sync_client.dart`, `defaultConflictThresholdMs = 60000`, backup by `VACUUM INTO`, and the database name `mymediascanner.db`.
+
+Changes that affect the port:
+- **Schema 27** (`a33e8e0`): `_createScalingIndexes` adds `idx_media_items_status` (ownership_status, deleted, date_added), `idx_rip_albums_media_item` (media_item_id) and `idx_rip_tracks_album` (rip_album_id, disc_number, track_number), both on create and on upgrade from 26. No tables or columns changed. The DDL is in `tests/fixtures/flutter-schema-27/`. Opening the populated schema-26 snapshot with the new code migrated it to a schema identical to a fresh v27 database, with every table's data unchanged.
+- **Collection search** (`ddf316f`): the search field now waits 300 ms after typing pauses before re-running the collection query.
+- **Rip tracks** (`776ac52`): the rips table reads tracks from one library-wide stream. `watchAllTracksByAlbum` now orders tracks by album, disc number and track number.
+- **Large-library benchmark** (`7648b5a`, `benchmark/`): 20,000 media items and 2,000 rip albums (24,000 tracks) in in-memory SQLite. Medians of 5 runs on an Apple M4 Pro, 2026-12-18:
+  - DAO `watchByStatus(owned)`, first emission: 28 ms.
+  - The same through the repository, with JSON mapping: 115 ms.
+  - `getTracksForAlbum` × 2,000: 136 ms.
+  - `watchAllTracksByAlbum`, first emission: 46 ms.
+  - `watchRippedMediaItemIds`, first emission: 1 ms.
+
+  These are the Flutter reference for N03 comparisons on the same machine.
+- The remaining commits change Android builds, CI and documentation only.
 
 ## 2. Feature-to-source map
 

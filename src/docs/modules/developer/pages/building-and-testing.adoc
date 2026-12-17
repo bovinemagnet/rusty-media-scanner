@@ -16,6 +16,7 @@ cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests
 cargo clippy --workspace --all-targets                 # lint
 cargo deny check                                       # licences, advisories and sources
 python3 tests/fixtures/flutter-schema-26-populated/verify.py  # check the fixture snapshot
+python3 tests/fixtures/flutter-schema-27/verify.py            # check the schema-27 DDL
 ----
 
 `cargo run` uses the default workspace member, `apps/desktop`.
@@ -68,7 +69,7 @@ It measures the in-memory `query()` function only, so it is a prototype baseline
 * A required job on Apple Silicon macOS runs clippy with `-D warnings` (with and without the UI test configuration), the domain tests and the GPUI interaction tests.
 * Windows and Linux jobs run `cargo check --workspace --all-targets` as compile probes. They are non-blocking (`continue-on-error`), so read their logs rather than relying on a green tick.
 * A "Licences, advisories and sources" job on `ubuntu-latest` runs `cargo deny check` through `EmbarkStudios/cargo-deny-action`. See <<Dependency policy>>.
-* A "Fixtures" job on `ubuntu-latest` runs `python3 tests/fixtures/flutter-schema-26-populated/verify.py`. See <<Test fixtures>>.
+* A "Fixtures" job on `ubuntu-latest` runs both fixture checks: `python3 tests/fixtures/flutter-schema-26-populated/verify.py` for the populated schema-26 snapshot and `python3 tests/fixtures/flutter-schema-27/verify.py` for the schema-27 DDL. See <<Test fixtures>>.
 
 == Dependency policy
 
@@ -97,7 +98,16 @@ The `manifest.json` file declares the expected contents, and `verify.py` checks 
 The `README.md` in that directory explains how to regenerate the snapshot, through a `flutter test` generator in `generator/`, run in a scratch clone and never in the live Flutter repository.
 
 The snapshot holds synthetic data only, and the Flutter app's real database is never opened.
+
+The `tests/fixtures/flutter-schema-27/` directory holds `schema.sql`, the exact SQLite DDL that MyMediaScanner's Drift `onCreate` creates at schema version 27.
+It was generated in a scratch clone at Flutter commit `456c25d`.
+Schema 27 is schema 26 plus three indexes (`idx_media_items_status`, `idx_rip_albums_media_item` and `idx_rip_tracks_album`); no tables or columns changed.
+Its `verify.py` uses only the Python standard library to check that the schema-27 DDL is the schema-26 DDL plus exactly those three indexes.
+Its `README.md` in the repository, at `tests/fixtures/flutter-schema-27/README.md`, describes it.
+
 The fixture READMEs are Markdown files in the repository, outside this site.
+
+The Rust importer must accept both schema 26 and schema 27.
 
 == Formatting
 

@@ -78,6 +78,9 @@ jobs:
       - name: Verify the populated schema-26 snapshot
         run: python3 tests/fixtures/flutter-schema-26-populated/verify.py
 
+      - name: Verify the schema-27 DDL against schema 26
+        run: python3 tests/fixtures/flutter-schema-27/verify.py
+
   platform-probe:
     # Phase 0 (P0.3) evidence only: shows whether the GPUI graph compiles on the
     # later platforms. Failures are recorded as blockers, not treated as CI failures.
