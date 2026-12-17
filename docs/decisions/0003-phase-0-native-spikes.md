@@ -1,6 +1,6 @@
 # 0003: Phase 0 native spikes (P0.4)
 
-Status: **proposed**. The automatable spikes are done. The folder grant, camera, packaged keychain and audio device interruption need a person or a signing identity (see Gap list).
+Status: **proposed**. The automatable spikes are done. The folder grant, camera, packaged keychain and a physical audio unplug need a person or a signing identity (see Gap list).
 Date: 2026-12-18. Author: Paul Snow.
 
 ## Context
@@ -41,7 +41,7 @@ The reference machine is an Apple M4 Pro running macOS 27.2.1. It has no code-si
 | Keychain | `spikes/keychain`. A CLI and a packaged `.app`, both ad-hoc signed, with user interaction disabled | **Login keychain:** works across relaunches; a rebuilt binary (new ad-hoc identity) is refused with `-25293`; with interaction allowed this is expected to prompt (inferred, not tried). **Data-protection keychain:** `-34018`, missing entitlement, from both | None | `security-framework` 3.7.0 (MIT OR Apache-2.0) |
 | Folder grant | `spikes/native-access`. A sandboxed, ad-hoc-signed app with `files.user-selected.read-only` and `files.bookmarks.app-scope` | Built. Verified that it launches sandboxed (its container is created). Picking a folder and restoring the bookmark after a relaunch needs a person: `./check.sh folder` | 3 blocks (bookmark resolution, start and stop access) | `objc2-app-kit`, `objc2-foundation` 0.3.2 (Zlib OR Apache-2.0 OR MIT) |
 | Camera | `spikes/native-access`, `./check.sh camera` | Built, not run. It needs approval of the camera prompt, and this Mac has only virtual cameras | None in the spike (`nokhwa` wraps it) | `nokhwa` 0.10.11 (Apache-2.0). It pulls in `block` 0.1.6, which Cargo warns a future Rust will reject |
-| Audio device interruption | `spikes/audio` `play` binary: plays a FLAC file through `cpal`, and every second reports the position, the default device and stream errors | Built, not run, because it plays audibly and needs a person to unplug or switch the output | None | `symphonia`, `cpal` |
+| Audio device interruption | `spikes/audio` `play` binary: plays a FLAC file through `cpal`, and every second reports the position, the default device and stream errors | **Default-device switch (2026-12-18):** run at gain 0 (silent) while the default output was switched through CoreAudio and then restored. The stream kept running with no stream error and the position advanced in real time; `cpal` binds a stream to the device it opened, so playback does not follow a new default. The port must watch for default-device changes and rebuild the stream. **Unplug:** not run; needs a person | None | `symphonia`, `cpal` |
 
 ## Decision (proposed)
 
@@ -61,7 +61,7 @@ The reference machine is an Apple M4 Pro running macOS 27.2.1. It has no code-si
 | --- | --- | --- |
 | Folder grant after relaunch | User | Run `spikes/native-access/check.sh folder`, choose any folder, and report the two lines |
 | Camera frame capture | User | With a physical camera attached, or OBS's virtual camera running, run `spikes/native-access/check.sh camera` and approve the prompt |
-| Audio device interruption | User | Run `cargo run --release --bin play -- <file.flac> 30` in `spikes/audio`, unplug or switch the output while it plays, and report the lines (does playback follow the new default device, stop, or report `DeviceNotAvailable`?) |
+| Audio device removal | User | Run `cargo run --release --bin play -- <file.flac> 30` in `spikes/audio`, unplug the output device while it plays, and report the lines (does the stream stop, or report `DeviceNotAvailable`?). Switching the default is already measured |
 | Packaged keychain access with a stable identity | User | An Apple Development or Developer ID certificate, and a choice between the login and data-protection keychains. The data-protection keychain needs a team ID and the `keychain-access-groups` entitlement |
 | Sandbox or not | User | A product decision. Flutter is sandboxed; Developer ID distribution does not require it |
 | MPL-2.0 for `symphonia` | User | Accept MPL-2.0 (file-level copyleft; unmodified use only obliges making its source available), or choose `claxon` and give up MP3 |

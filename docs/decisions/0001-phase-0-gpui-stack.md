@@ -1,6 +1,6 @@
 # 0001: Phase 0 GPUI component stack
 
-Status: **proposed**. The automated evidence for P0.2 and P0.3 is complete. Acceptance waits on the manual checks listed at the end (real IME, system clipboard, text size, VoiceOver).
+Status: **proposed**. The automated evidence for P0.2 and P0.3 is complete. Acceptance waits on the manual checks listed at the end (macOS keyboard delivery, real IME, VoiceOver).
 Date: 2026-12-17. Author: Paul Snow.
 
 ## Context
@@ -26,19 +26,23 @@ The `gpui-pre` feature name does not match the name of the crate it resolves to.
 - CI run 50126523353 (2026-12-18) passed: macOS (Apple Silicon) clippy with `-D warnings`, 4 domain tests and 11 GPUI tests. On `windows-latest` and `ubuntu-latest`, `cargo check --workspace --all-targets --locked` compiled the full graph without warnings. On Linux, the workflow installs the xkbcommon, Wayland, Vulkan, fontconfig, freetype, XCB and OpenSSL development packages first. Whether every one of them is needed has not been tested.
 - Prototype query baseline from a release build on an Apple M4 Pro, timing the in-memory `query()`: 10,000 items p95 1.2 ms, 100,000 items p95 12.7 ms. That's well within N03's 150 ms, but N03 applies to the SQLite/FTS5 path in Phase 2.
 
-- **Real window, scripted (2026-12-18).** `python3 tests/real-window/check.py` drives the debug build through Kit's driver (`--features driver`, `GPUI_KIT_DRIVER=stdin`) and checks 50 steps in the real macOS window (53 with screenshots):
+- **Real window, scripted (2026-12-18).** `python3 tests/real-window/check.py` drives the debug build through Kit's driver (`--features driver`, `GPUI_KIT_DRIVER=stdin`) and checks 68 steps in the real macOS window (72 with screenshots):
   - ⌘F focuses search;
   - typing 千 filters 10,000 rows to 1,250;
   - Down moves into the results, and the next Down changes the detail panel;
   - F1 opens help and Esc closes it, keeping the search text;
   - the 100,000-row stress toggle goes there and back, and scrolling to the end of the 100,000 rows keeps rendering (checked in a screenshot);
   - the add-item dialog opens with focus in Title, and Enter on an empty form shows the alert-role error;
-  - Tab moves to Barcode, and Enter adds the item, selects it and shows it.
+  - Tab moves to Barcode, and Enter adds the item, selects it and shows it;
+  - ⌘V pastes text put on the macOS pasteboard, and ⌘C puts text back there (the script saves and restores the user's clipboard);
+  - Larger text reaches 160% and the window stays usable.
 
-  The driver runs the real platform window and Metal renderer, in the background. It dispatches input through GPUI itself (`Window::dispatch_event` and `dispatch_keystroke`, with GPUI's simulated IME), not through macOS events, and it reads the accessibility facts each element writes. So it does not exercise macOS keyboard delivery, the OS input method, the system clipboard or VoiceOver. A short manual ⌘F/F1/Down pass in a visible, focused window remains. Screenshots at 2× rendered correctly in light mode. A visual check found the detail line showing a year of "0" for an item without one, which is now fixed under test. It also found the stress-toggle label truncated in the 200 px sidebar.
+  The driver runs the real platform window and Metal renderer, in the background. It dispatches input through GPUI itself (`Window::dispatch_event` and `dispatch_keystroke`, with GPUI's simulated IME), not through macOS events, and it reads the accessibility facts each element writes. So it does not exercise macOS keyboard delivery, the OS input method or VoiceOver. The clipboard is real: the app reads and writes the macOS pasteboard under the driver too. A short manual ⌘F/F1/Down pass in a visible, focused window remains. Screenshots at 2× rendered correctly in light mode. A visual check found the detail line showing a year of "0" for an item without one, which is now fixed under test. It also found the stress-toggle label truncated in the 200 px sidebar.
 - **The real-window check also runs in CI.** It passed on GitHub's hosted Apple Silicon runner in run 50160933659 (2026-12-18, 45 steps at that commit). It stays non-blocking until a few more runs show it is not flaky.
 - **Platform accessibility adapter.** `gpui_platform_macos` 0.3.0 depends on `accesskit_macos` 0.26.3 and attaches a `SubclassingAdapter` to each window (`window.rs:2616`). The tree the elements write is therefore exposed to macOS; what VoiceOver makes of it is the manual check.
-- 15 GPUI interaction tests pass, including 4 for the accessible add-item form. Their role and label assertions read the same accessibility facts the elements write to the AccessKit node.
+- **In-app text size.** The PRD's text scaling is Flutter's in-app `text_scale_factor` (1.0–1.6). Smaller/Larger text buttons set Kit's theme `font_size`, which Kit's root applies as the window's rem size, so every rem-based size follows. A 160% real-window screenshot found three layout faults, now fixed under test: Kit's table rows are a fixed 32 px and clipped descenders, the cover image collapsed, and the buttons overflowed the 200 px sidebar.
+- **macOS accessibility tree, not observed.** An AXUIElement dump and System Events from this terminal (`AXIsProcessTrusted()` true) returned no usable window tree for the app, and the Finder control failed the same way, so the probe says nothing about the app. VoiceOver or Accessibility Inspector remains the check.
+- 16 GPUI interaction tests pass, including 4 for the accessible add-item form and 1 for text size. Their role and label assertions read the same accessibility facts the elements write to the AccessKit node.
 
 ## Licence inventory (P0.3, 2026-12-18)
 
@@ -81,11 +85,11 @@ Consequences:
 10. **Kit dialogs restore focus after their closing animation.** Until the animation timer fires, nothing is focused. Tests must advance the clock (`cx.executor().advance_clock(...)`) before asserting on focus or pressing shortcuts.
 11. **A `Dialog` with a custom footer still confirms on Enter.** Enter closes the dialog through its `Confirm` action, so a form must install `on_ok` and return `false` on a validation error. Otherwise Enter closes the dialog without validating.
 12. **Kit's driver gives a scripted real-window check for free.** It is debug-only, does not take focus, and needs only the `gpui-kit/driver` feature, here behind the desktop crate's `driver` feature.
+13. **Text scale is the theme font size.** Set `Theme::global_mut(cx).font_size`; Kit's root copies it to the window's rem size each frame. Fixed pixel sizes do not follow: `DataTable` needs `.with_size(Size::Size(..))` for its row height, and images need a sized, non-shrinking container.
 
 ## Still required before this record can be accepted
 
 These are manual checks for the owner (P0.2):
+- ⌘F, F1 and Down in a visible, focused window (macOS keyboard delivery);
 - a real IME (Japanese candidate window, then Down);
-- the system clipboard (⌘C/⌘V with another app);
-- the system text size;
 - VoiceOver navigation of the table, the help dialog and the add-item dialog, including whether the validation alert is announced.
