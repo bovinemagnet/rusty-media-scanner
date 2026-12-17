@@ -99,7 +99,7 @@ Outside SQLite the app stores 31 keys in `SharedPreferences` (NSUserDefaults on 
 
 What this means for the port:
 
-- A new bundle ID cannot read Flutter's NSUserDefaults domain or its Keychain items, and a sandboxed app cannot read another app's container at all. Settings import should therefore be an explicit, user-driven step (for example, an export file from Flutter, or re-entry), not a silent read. Credentials need re-entry or a deliberate export; they must not be copied into plain files.
+- A new bundle ID cannot read Flutter's NSUserDefaults domain, and a sandboxed app cannot read another app's container at all. Flutter's secrets are in the data-protection keychain under its own team and bundle access group, so another app identity is expected not to read them. This is untested; see decision record 0003. Settings import should therefore be an explicit, user-driven step (for example, an export file from Flutter, or re-entry), not a silent read. Credentials need re-entry or a deliberate export; they must not be copied into plain files.
 - The Rust app should keep non-secrets (`flac_binary_path`, `click_detection_sensitivity`, the Postgres host, port, database, user and TLS flags, and the TMDB account ID, username and list ID) out of the Keychain. The Flutter source already gives the reason for one of them: Keychain items don't survive relaunches of ad-hoc-signed debug builds, and then every Postgres setting disappears with `pg_host`.
 - Clamp values on read as well as write.
 
