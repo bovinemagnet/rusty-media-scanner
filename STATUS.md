@@ -65,10 +65,10 @@ The user set the goal "finish Phase 0" (2026-12-18). Each clause of P0.1–P0.6 
 | P0.1 commit, schema, routes, tests inventory | Done at `456c25d` (source audit §1a) | — |
 | P0.1 preference and secure-storage keys | Not yet inventoried | agent |
 | P0.1 run Flutter tests, record failures | Done: at `456c25d` with Flutter 3.50.1, 1,892 passed, 0 failed, 3 skipped (the live Postgres cursor tests in `postgres_change_cursor_live_test.dart`, which need `MMS_TEST_PG_PORT`) | — |
-| P0.2 window, sidebar, inputs, table, detail, dialog, image thumbnail, keys | Done in the prototype (thumbnail is the demo SVG cover); 11 UI tests | — |
+| P0.2 window, sidebar, inputs, table, detail, dialog, image thumbnail, keys | Done in the prototype (thumbnail is the demo SVG cover); 15 UI tests | — |
 | P0.2 10,000 and 100,000 rows | Harness and query baseline done; real-window scroll check open | agent (Kit driver) |
 | P0.2 text scaling, Unicode/IME, clipboard, focus | Harness done; real IME, system text size and system clipboard open | **user** (IME, text size), agent (clipboard via driver) |
-| Exit gate: one accessible form | Done: the add-item dialog has labelled fields and announces validation errors with the `Alert` role (two UI tests assert the roles and labels gpui exposes, plus tab order and focus). Whether VoiceOver speaks them is part of the VoiceOver check | — |
+| Exit gate: one accessible form | Done: the add-item dialog has labelled fields and announces validation errors with the `Alert` role (four UI tests assert the AccessKit roles and labels the elements write, keyboard-only completion (Tab through fields and buttons, Enter to submit or to show the error), focus return after closing, and that a search or filter hiding the new item is cleared). Whether VoiceOver speaks them is part of the VoiceOver check | — |
 | Exit gate: VoiceOver navigation | Open | **user** |
 | P0.3 dependency decision | Done apart from real-window evidence | agent |
 | P0.4 keychain | Not started; use a provisional bundle ID | agent |

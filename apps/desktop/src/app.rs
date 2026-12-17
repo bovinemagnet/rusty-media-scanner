@@ -158,6 +158,7 @@ impl CatalogueApp {
             let app = view.read(cx);
             let error = app.add_error.clone();
             let save = view.clone();
+            let confirm = view.clone();
             dialog.title(Label::new("Add an item to the demo collection").id("add-dialog-title"))
                 .child(v_flex().gap_3()
                     .child(Label::new("Items added here exist only for this session and are never saved.").text_sm())
@@ -170,12 +171,17 @@ impl CatalogueApp {
                 .footer(h_flex().gap_2().justify_end()
                     .child(Button::new("add-cancel").label("Cancel").on_click(|_, window, cx| window.close_dialog(cx)))
                     .child(Button::new("add-save").primary().label("Add to demo collection")
-                        .on_click(move |_, window, cx| save.update(cx, |this, cx| this.submit_add_item(window, cx)))))
+                        .on_click(move |_, window, cx| {
+                            if save.update(cx, |this, cx| this.add_item(window, cx)) { window.close_dialog(cx); }
+                        })))
+                // Enter anywhere in the dialog validates too, and keeps the dialog open on an error.
+                .on_ok(move |_, window, cx| confirm.update(cx, |this, cx| this.add_item(window, cx)))
         });
         self.add_title.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    fn submit_add_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Validates the form and adds the item. Returns whether the dialog may close.
+    fn add_item(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let title = self.add_title.read(cx).value().trim().to_string();
         let code = barcode::canonicalise(&self.add_barcode.read(cx).value());
         let kind = barcode::detect(&code);
@@ -189,7 +195,7 @@ impl CatalogueApp {
         if self.add_error.is_some() {
             cx.notify();
             window.refresh();
-            return;
+            return false;
         }
         self.session_added += 1;
         let id = format!("session-{:06}", self.session_added);
@@ -199,13 +205,17 @@ impl CatalogueApp {
         item.format = "Demo entry".into();
         item.description = "Added through the demo form. It exists only for this session and is never saved.".into();
         item.reindex();
+        // Clear a search or filter that would hide the new item, so it can be shown selected.
+        self.search.update(cx, |input, cx| input.set_value("", window, cx));
         self.table.update(cx, |table, cx| {
             let data = table.delegate_mut();
+            data.query.text.clear();
+            data.query.media_type = None;
             data.session_items.push(item);
             data.pending_select = Some(id);
             data.request(cx);
         });
-        window.close_dialog(cx);
+        true
     }
 
     fn show_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -440,6 +450,76 @@ mod tests {
             window.press("escape", cx);
             assert!(window.try_find("add-title").is_none());
             assert_eq!(window.find("collection-status").label(), Some("8 items"));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn add_item_form_can_be_completed_with_the_keyboard_alone(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("add-item", cx);
+            window.press("enter", cx);
+            assert_eq!(window.find("add-error").label(), Some("Enter a title."));
+            window.input("Test Pressing", cx);
+            window.press("tab", cx);
+            window.input("0 12345 67890 5", cx);
+            window.press("tab", cx);
+            assert_eq!(window.find("add-cancel").focused(), Some(true));
+            window.press("tab", cx);
+            assert_eq!(window.find("add-save").focused(), Some(true));
+            window.press("enter", cx);
+            assert!(window.try_find("add-title").is_none());
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("9 items"));
+            window.click("add-item", cx);
+            window.input("Second", cx);
+            window.press("tab", cx);
+            window.input("9780141036144", cx);
+            window.press("enter", cx);
+            assert!(window.try_find("add-title").is_none());
+        }).unwrap();
+        // Focus returns to the opener once the closing animation ends.
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("10 items"));
+            window.press("secondary-f", cx);
+            assert_eq!(window.find("search").focused(), Some(true));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn adding_an_item_clears_a_search_and_filter_that_would_hide_it(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("filter-Music", cx);
+            window.click("search", cx);
+            window.input("Miles", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            window.click("add-item", cx);
+            window.input("Test Pressing", cx);
+            window.click("add-barcode", cx);
+            window.input("9780141036144", cx);
+            window.click("add-save", cx);
+        }).unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("9 items"));
+            assert_eq!(window.find("search").value(), Some(""));
+            assert_eq!(window.find("detail-title").value(), Some("Test Pressing"));
         }).unwrap();
     }
 

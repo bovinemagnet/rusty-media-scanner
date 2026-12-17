@@ -32,6 +32,7 @@ The first build downloads and compiles the dependencies, so it takes a while.
 * *Detail panel:* the details of the selected item, including its description and demo artwork.
 * *Status bar:* the number of matching items and how long the last query took.
 * *Help dialog:* opened by the "Help" button or F1. It repeats the demo-data notice and the shortcuts.
+* *Add-item dialog:* opened by the "Add item" button in the header, next to "Help". The dialog is titled "Add an item to the demo collection" and has Title and Barcode fields, with "Cancel" and "Add to demo collection" buttons. Focus starts in Title. If the title is empty, or the barcode is not an EAN-13, UPC-A, ISBN-13 or ISBN-10 by shape, the dialog shows an error and keeps what you typed. Spaces and hyphens in the barcode are ignored, an 11-digit UPC gets a leading zero, and check digits are not validated. A valid entry is added to the collection and selected, so the detail panel shows it. Any search or filter that would hide it is cleared. An ISBN is typed as Book and any other barcode as Unknown.
 * *Theme toggle:* the "Light / dark" button switches the colour theme.
 
 The window opens with 10,000 synthetic items.
@@ -54,8 +55,15 @@ The window opens with 10,000 synthetic items.
 |kbd:[Up] and kbd:[Down] (in the results)
 |Move the selection.
 
+|kbd:[Tab] (in the add-item dialog)
+|Move between the fields and buttons.
+
+|kbd:[Enter] (in the add-item dialog)
+|Add the item, or show what needs correcting.
+
 |kbd:[Esc]
-|Close the help dialog.
+|Close the help dialog or the add-item dialog.
+In the add-item dialog, nothing is added.
 |===
 
 The help dialog also lists Ctrl+F for search.
@@ -65,4 +73,6 @@ The shortcut is bound to the platform's primary modifier, so it is ⌘F on macOS
 
 Every item is generated on the fly and is clearly synthetic.
 Edits last only for the current session, and nothing is written to disk.
+This includes items added through the add-item dialog.
+Such an item shows "Added in this session (demo)" as its creator, and it is gone when you close the app.
 The prototype never reads a MyMediaScanner database.
