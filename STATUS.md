@@ -1,6 +1,6 @@
 # Implementation checkpoint
 
-Updated: 2026-12-18 (third session, re-baselined to Flutter `456c25d`, schema 27). **Read this first when resuming.**
+Updated: 2026-12-18 (fourth session: Phase 0 exit work; PRs #12–#15 stacked). **Read this first when resuming.**
 
 ## Current goal
 
@@ -21,14 +21,16 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The cu
   - selection kept by item ID across sort and filter changes;
   - ⌘F/Ctrl+F focuses search, F1 or the Help button opens the help dialog, and Kit restores focus when the dialog closes;
   - Down from search moves into the results, and the Kit table handles the arrow, Home/End and Page keys;
-  - a sidebar "Stress test: 100,000 rows" toggle.
+  - a sidebar "Stress test: 100,000 rows" toggle;
+  - an accessible add-item dialog (labelled fields, alert-role errors, keyboard-only completion, session-only rows).
+- Scripted real-window checks through Kit's driver (`tests/real-window/check.py`) and the Phase 0 spikes in `spikes/` (decision record 0003).
 - Synthetic demo generator, kept separate from real application data. There is no persistence or migration yet.
 - Phase 0 decision record started: `docs/decisions/0001-phase-0-gpui-stack.md`. It holds the GPUI findings, including that `secondary-` needs `KeyBinding::load` and that shortcuts need a focused root handle.
 
 ### Validation (2026-12-17)
 
 - `cargo test -p scanner-domain --offline`: 4/4 pass.
-- `cargo test -p rusty-media-scanner --features ui-tests --offline`: 11/11 pass. Nine were written test-first and seen failing. Two are characterisation tests that passed on first run and record Kit behaviour: clipboard shortcuts, and a small window at 2× display scale.
+- `cargo test -p rusty-media-scanner --features ui-tests --offline`: 11/11 passed on 2026-12-17; 15/15 after the add-item form (2026-12-18). Nine were written test-first and seen failing. Two are characterisation tests that passed on first run and record Kit behaviour: clipboard shortcuts, and a small window at 2× display scale.
 - **Harness evidence only:** IME composition (Down passes through while composing; committed 千 finds the item), clipboard and display scale. These use Kit's test platform, not the OS IME, system clipboard or real displays. The PRD's text-size setting is untested and remains open.
 - **Prototype query baseline (not N03 sign-off):** `cargo test -p scanner-domain --release -- --ignored --nocapture n03` on an Apple M4 Pro. In-memory `query()`: 10,000 items p50 0.12 ms, p95 1.2 ms; 100,000 items p50 2.1 ms, p95 12.7 ms. N03 stays open until the SQLite/FTS5 path exists.
 - **Schema fixture:** `tests/fixtures/flutter-schema-26/schema.sql` was created by Drift's real `onCreate` in a scratch clone of `10991ed` (live Flutter repo untouched). It has `user_version` 26, passes `integrity_check`, and has 19 tables plus FTS5 with 4 triggers and 10 explicit indexes. The SQL rebuilds an identical schema (same `sqlite_master` hash).
@@ -49,7 +51,7 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The cu
 
 ## Next steps, in order
 
-1. Done for the scriptable parts (`tests/real-window/check.py`, 2026-12-18). Still manual: ⌘F, F1, Down into results, arrow navigation, panel resizing, the stress toggle, a real IME (Japanese candidate window plus Down), the system clipboard, text size and VoiceOver table/dialog navigation. Record the results in decision record 0001.
+1. Scripted (`tests/real-window/check.py`, 53 steps, 2026-12-18): shortcuts, Down and arrow navigation, help, the 100,000-row toggle and scrolling, and the add-item dialog, all with GPUI-level input in the real window. Still manual (macOS keyboard delivery and system services): ⌘F, F1, Down into results, arrow navigation, panel resizing, the stress toggle, a real IME (Japanese candidate window plus Down), the system clipboard, text size and VoiceOver table/dialog navigation. Record the results in decision record 0001.
    - Kit's `driver` feature (`GPUI_KIT_DRIVER=stdin`; see `src/driver/command.rs` and `tests/driver_native.rs`) drives a real debug build without taking focus, so it may script the keyboard checks. A real IME and VoiceOver still need manual checks.
 2. Don't add persistence to the prototype; window and view settings arrive with Phase 1 storage.
 3. P0.5 is done apart from one confirmation. The audio fixtures are in `tests/fixtures/flutter-golden/audio/` and the inventory is [decision record 0002](docs/decisions/0002-audio-and-cue-algorithm-inventory.md). The owner must confirm that the Rust AccurateRip port can be Apache-2.0 (the Dart source is GPL-3.0 and was written by consulting whipper). Four app bugs in `AnalyseRipQualityUseCase` are listed in the audio fixture README but not filed; add them to the final ask. Confirm the probable sync bug (MyMediaScanner#157) against a real Postgres. Keep any SQLite crate out until Phase 1.
@@ -69,9 +71,9 @@ The user set the goal "finish Phase 0" (2026-12-18). Each clause of P0.1–P0.6 
 | P0.1 run Flutter tests, record failures | Done: at `456c25d` with Flutter 3.50.1, 1,892 passed, 0 failed, 3 skipped (the live Postgres cursor tests in `postgres_change_cursor_live_test.dart`, which need `MMS_TEST_PG_PORT`) | — |
 | P0.2 window, sidebar, inputs, table, detail, dialog, image thumbnail, keys | Done in the prototype (thumbnail is the demo SVG cover); 15 UI tests | — |
 | P0.2 10,000 and 100,000 rows | Done: harness tests, query baseline, and the real window via Kit's driver (`tests/real-window/check.py`) | — |
-| P0.2 text scaling, Unicode/IME, clipboard, focus | Harness done; real-window Unicode typing and focus checked through the driver. A real IME, the system text size and the system clipboard need a person | **user** |
+| P0.2 text scaling, Unicode/IME, clipboard, focus | Harness done; real-window Unicode typing and focus checked through the driver (GPUI-level input). A visible-window ⌘F/F1/Down pass, a real IME, the system text size and the system clipboard need a person | **user** |
 | Exit gate: one accessible form | Done: the add-item dialog has labelled fields and announces validation errors with the `Alert` role (four UI tests assert the AccessKit roles and labels the elements write, keyboard-only completion (Tab through fields and buttons, Enter to submit or to show the error), focus return after closing, and that a search or filter hiding the new item is cleared). Whether VoiceOver speaks them is part of the VoiceOver check | — |
-| Exit gate: VoiceOver navigation | Open | **user** |
+| Exit gate: VoiceOver navigation | Open. The AccessKit macOS adapter is attached to each window (record 0001), so the tree is exposed | **user** |
 | P0.3 dependency decision | Record 0001 proposed with the real-window evidence; accept after the manual checks | **user** (manual checks) |
 | P0.4 keychain | Spike done (record 0003): the login keychain works from safe Rust; the data-protection keychain (Flutter's) needs team-signed entitlements. Packaged access needs a signing identity | **user** (certificate, keychain choice) |
 | P0.4 persistent macOS folder grant | Sandboxed spike built and launches; `spikes/native-access/check.sh folder` needs a person to choose a folder | **user** (run the check; sandbox decision) |

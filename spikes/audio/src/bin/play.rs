@@ -3,7 +3,9 @@
 //! reports the position, the default output device and any stream error. Unplug headphones or
 //! switch the output in Control Centre while it plays, then read what was reported.
 //!
-//! Usage: cargo run --release --bin play -- <file.flac> [seconds]
+//! Usage: cargo run --release --bin play -- <file.flac> [seconds] [gain]
+//! A gain of 0 is a silent smoke run: it also keeps the device's own sample rate, so the output
+//! device is left exactly as it was. Otherwise cpal may switch the device to the file's rate.
 
 use std::{fs, sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}}, time::Duration};
 
@@ -30,12 +32,13 @@ fn decode(path: &str) -> (Vec<f32>, u32, usize) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let seconds: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(30);
+    let gain: f32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.5);
     let (samples, rate, channels) = decode(&args[0]);
     let host = cpal::default_host();
     let device = host.default_output_device().expect("no output device");
     let name = |d: &cpal::Device| d.description().map(|d| d.name().to_string()).unwrap_or_default();
     // Ask for the file's own rate; if the device cannot, play at its default rate and say so.
-    let supported = device.supported_output_configs().unwrap().find(|c| c.channels() as usize == channels && c.min_sample_rate() <= rate && rate <= c.max_sample_rate() && c.sample_format() == cpal::SampleFormat::F32);
+    let supported = if gain == 0.0 { None } else { device.supported_output_configs().unwrap().find(|c| c.channels() as usize == channels && c.min_sample_rate() <= rate && rate <= c.max_sample_rate() && c.sample_format() == cpal::SampleFormat::F32) };
     let config = match supported {
         Some(c) => c.with_sample_rate(rate).config(),
         None => { let c = device.default_output_config().unwrap().config(); println!("note: playing {rate} Hz audio at {} Hz", c.sample_rate); c }
@@ -46,7 +49,7 @@ fn main() {
     let (data, pos, errs) = (samples.clone(), position.clone(), errors.clone());
     let stream = device.build_output_stream(&config, move |out: &mut [f32], _| {
         let start = pos.fetch_add(out.len(), Ordering::Relaxed);
-        for (i, sample) in out.iter_mut().enumerate() { *sample = data.get(start + i).copied().unwrap_or(0.0) * 0.5; }
+        for (i, sample) in out.iter_mut().enumerate() { *sample = data.get(start + i).copied().unwrap_or(0.0) * gain; }
     }, move |e| errs.lock().unwrap().push(format!("{e:?}")), None).expect("build stream");
     stream.play().unwrap();
     println!("playing on {:?} at {} Hz, {} channels", name(&device), config.sample_rate, config.channels);

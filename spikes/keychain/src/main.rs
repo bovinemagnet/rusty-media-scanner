@@ -1,5 +1,5 @@
 //! Phase 0 keychain spike (P0.4). Throwaway code. User interaction is disabled, so a read that
-//! would show a Keychain prompt fails with errSecInteractionNotAllowed (-25308) instead.
+//! would need a Keychain prompt fails instead (observed: -25293, errSecAuthFailed).
 //!
 //! Usage: spike-keychain <write|read|delete> <legacy|protected> [value]
 //! `legacy` is the file-based login keychain; `protected` is the data-protection keychain that

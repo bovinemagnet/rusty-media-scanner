@@ -22,8 +22,10 @@ cargo run --release -- ../.. "$S"
 
 ## Playback and device interruption (for a person to run)
 
-`src/bin/play.rs` plays a FLAC file through the default output, using `symphonia` and `cpal`. Every second it reports the position, the current default output device and any stream error. While it plays, unplug headphones or switch the output in Control Centre, then read what it reported. It plays audibly (at half volume), so it was built but not run for the record.
+`src/bin/play.rs` plays a FLAC file through the default output, using `symphonia` and `cpal`. Every second it reports the position, the current default output device and any stream error. While it plays, unplug headphones or switch the output in Control Centre, then read what it reported. It plays audibly (at half volume), so only the silent smoke run was done for the record.
 
 ```sh
 cargo run --release --bin play -- "$S/long.flac" 30
 ```
+
+A third argument sets the gain. `0` is a silent smoke run at the device's own sample rate; it ran for 3 s here and reported position each second. At other gains, cpal may switch the output device to the file's sample rate for the duration.

@@ -30,7 +30,7 @@ Findings:
 
 1. **The login keychain works with `security-framework` from safe Rust**: writing, reading, reading again after a relaunch, and deleting.
    - Its access list trusts only the code signature that created the item. With an ad-hoc signature, every rebuild is a new identity.
-   - With user interaction disabled, the rebuilt binary is refused (`-25293`). With interaction allowed, the user would be prompted.
+   - With user interaction disabled, the rebuilt binary is refused with `-25293` (errSecAuthFailed), not the `-25308` (errSecInteractionNotAllowed) the source comment anticipated. That interaction would bring up a prompt is inferred from the login keychain's access-list behaviour; it was deliberately not tried.
    - This is the problem the Flutter source works around for `rip_library_path`.
    - A stable Developer ID signature avoids it for released builds. Debug builds should use a separate service name or an in-memory store.
 2. **The data-protection keychain needs entitlements that ad-hoc signing cannot grant.**

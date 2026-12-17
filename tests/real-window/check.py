@@ -2,9 +2,10 @@
 """Drives the real desktop window through GPUI Kit's driver and checks each reply.
 
 Builds the debug app with `--features driver`, runs it with GPUI_KIT_DRIVER=stdin and sends one
-command per step. The driver posts events to the real platform window and reads the accessibility
-facts each element writes; it does not take focus or move the pointer. It does not exercise the
-OS input method, the system clipboard or VoiceOver, which stay manual checks.
+command per step. The driver runs the real platform window and renderer in the background, dispatches
+input through GPUI itself (not macOS events) and reads the accessibility facts each element writes;
+it does not take focus or move the pointer. macOS keyboard delivery, the OS input method, the system
+clipboard and VoiceOver stay manual checks.
 
 Usage: python3 tests/real-window/check.py [screenshot directory]
 """
@@ -47,6 +48,13 @@ STEPS = [
     ("wait 4000", None),
     ("find id:collection-status", {"label": "100000 items"}),
     ("screenshot {shots}/stress.png", None),
+    # Scroll far into the 100,000 rows; the window must keep rendering and answering.
+    ("scroll id:table 0 -400000", None),
+    ("wait 500", None),
+    ("scroll id:table 0 -400000", None),
+    ("wait 500", None),
+    ("find id:collection-status", {"label": "100000 items"}),
+    ("screenshot {shots}/stress-scrolled.png", None),
     ("click id:stress-mode", None),
     ("wait 2000", None),
     ("find id:collection-status", {"label": "10000 items"}),
