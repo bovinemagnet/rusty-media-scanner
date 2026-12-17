@@ -45,10 +45,10 @@ The reference machine is an Apple M4 Pro running macOS 27.2.1. It has no code-si
 
 ## Decision (proposed)
 
-The owner accepted decisions 1, 2 and 4 on 2026-12-18: `symphonia` under MPL-2.0, one platform crate allowed `unsafe`, and the sandbox. Decisions 3 and 5 wait for a signing identity and the camera check.
+The owner accepted decisions 1, 2 and 4 on 2026-12-18: `symphonia` under MPL-2.0, one platform crate allowed `unsafe`, and the sandbox. Decision 5 waits for the camera check. For decision 3 the owner deferred the signing identity and keychain choice to Phase 9 packaging; development uses the login keychain.
 
 1. **Audio:** `symphonia` is the leading candidate for decoding and seeking, because it is the only candidate that handles every fixture, MP3 and sample-exact seeking. `claxon` is the fallback if MPL-2.0 is not acceptable; it covers 16- and 24-bit FLAC but not MP3.
-   - Adopting `symphonia` requires recording MPL-2.0, a file-level copyleft licence, in decision record 0001 and `deny.toml`.
+   - MPL-2.0, a file-level copyleft licence, is accepted (record 0001); add `symphonia` to `deny.toml`'s MPL exceptions when it joins the workspace.
    - MP3 seeks must use about two frames of pre-roll.
    - Tags come from `lofty`.
    - The output stream comes from `cpal`. This replaces `media_kit` (libmpv) with an in-process pipeline. CUE playback can then be sample-exact instead of Flutter's millisecond clipping, which is an improvement, not a parity break: the audible content is the same to within a millisecond.
@@ -64,7 +64,7 @@ The owner accepted decisions 1, 2 and 4 on 2026-12-18: `symphonia` under MPL-2.0
 | Folder grant after relaunch | User | Run `spikes/native-access/check.sh folder`, choose any folder, and report the two lines |
 | Camera frame capture | User | With a physical camera attached, or OBS's virtual camera running, run `spikes/native-access/check.sh camera` and approve the prompt |
 | Audio device removal | User | Run `cargo run --release --bin play -- <file.flac> 30` in `spikes/audio` with headphones or a USB device as the default output, unplug it while it plays, and report the lines and where the sound went. Expected from the source: playback moves to the new default with no error reported. Switching the default is already measured |
-| Packaged keychain access with a stable identity | User | An Apple Development or Developer ID certificate, and a choice between the login and data-protection keychains. The data-protection keychain needs a team ID and the `keychain-access-groups` entitlement |
+| Packaged keychain access with a stable identity | User (Phase 9) | An Apple Development or Developer ID certificate, and a choice between the login and data-protection keychains. The data-protection keychain needs a team ID and the `keychain-access-groups` entitlement. Deferred by the owner to Phase 9 packaging (2026-12-18) |
 | Japanese OCR | User | Optional. Flutter does not support it either |
 | Native audio libraries | Agent (Phase 8B) | PRD §10 asks the backend choice to compare Rust and native-library options. Only Rust crates were measured here; AVFoundation/AudioToolbox and libmpv (Flutter's `media_kit`) were not compared |
 
