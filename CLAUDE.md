@@ -53,6 +53,8 @@ The Cargo workspace (edition 2024, resolver 3) has two members:
   - `collection_table.rs`: `CollectionRows`, the `TableDelegate`. `request()` runs queries on the background executor using a **generation counter**, so stale results are discarded ("latest query wins"). Selection is preserved **by item ID**, not row index, across sort and filter changes.
   - `demo.rs`: a synthetic data generator. Demo data must stay visibly labelled and must never mix with real user data.
 
+`spikes/` holds throwaway Phase 0 spike packages (audio, Vision OCR, keychain, folder grant and camera). Each is its own Cargo workspace, outside the app's graph, lints and `deny.toml`; build them from their own directories. Results are in `docs/decisions/0003-phase-0-native-spikes.md`.
+
 `ARCHITECTURE.md` §2 plans more crates: `storage`, `integrations`, `media`, `platform` and `ui`. Create each one only when its owning phase starts; don't scaffold empty crates. Compile-time dependencies point inward to domain port traits.
 
 ### GPUI specifics

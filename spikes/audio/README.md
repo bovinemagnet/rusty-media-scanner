@@ -1,0 +1,21 @@
+# Audio backend spike (P0.4)
+
+This is throwaway code. It is a standalone Cargo package with its own `[workspace]`, so it never joins the app's dependency graph or `deny.toml`. It measures:
+
+- `claxon` 0.4.3 (Apache-2.0) and `symphonia` 0.6.1 (MPL-2.0) against the audio golden fixtures;
+- sample-accurate seeking at CUE positions;
+- MP3 decoding against `mpg123`;
+- ReplayGain tag reading with `lofty` 0.26.0 (MIT OR Apache-2.0);
+- output-device discovery with `cpal` 0.17.3 (Apache-2.0).
+
+To reproduce, with `flac`, `metaflac`, `lame` and `mpg123` on `PATH`:
+
+```sh
+S=$(mktemp -d)
+python3 make_source.py "$S/long.wav"
+flac -8 -f -s -o "$S/long.flac" "$S/long.wav"
+lame --quiet -V2 "$S/long.wav" "$S/long.mp3"
+cargo run --release -- ../.. "$S"
+```
+
+`REPORT.md` holds the output from the run recorded in decision record 0003.

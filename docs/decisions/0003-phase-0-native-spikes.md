@@ -1,0 +1,75 @@
+# 0003: Phase 0 native spikes (P0.4)
+
+Status: **proposed**. The automatable spikes are done. The folder grant, camera, packaged keychain and audio device interruption need a person or a signing identity (see Gap list).
+Date: 2026-12-18. Author: Paul Snow.
+
+## Context
+
+P0.4 asks for evidence that Rust can reach the native features MyMediaScanner uses on macOS:
+- packaged keychain access;
+- a persistent folder grant;
+- camera frame capture;
+- Vision OCR;
+- an audio backend covering FLAC/MP3, CUE seeking, ReplayGain and device interruption.
+
+The Phase 0 exit gate asks for "native feature results and an actionable gap list", so each spike records a result even where the capability could not be proven here.
+
+Each spike is a standalone Cargo package under `spikes/`, with its own `[workspace]`. None joins the app's dependency graph, its `unsafe_code` lint or `deny.toml`. Each has a README with the reproduction commands and a `REPORT.md` with the recorded output.
+
+The reference machine is an Apple M4 Pro running macOS 27.2.1. It has no code-signing identity (`security find-identity -v -p codesigning` reports 0), and its only cameras are virtual (Elgato, OBS).
+
+## Flutter baseline (MyMediaScanner `456c25d`)
+
+| Capability | Flutter implementation |
+| --- | --- |
+| Secrets | `flutter_secure_storage` 10.3.1 with `flutter_secure_storage_darwin` 0.3.2. Generic passwords in the data-protection keychain (`usesDataProtectionKeychain` defaults to true); service `flutter_secure_storage_service`; account = key |
+| Library folder | Sandboxed app (`app-sandbox`, `files.user-selected.read-write`). A security-scoped bookmark, base64-encoded in preferences under `rip_library_bookmark`, created and resolved with `.withSecurityScope` in `MainFlutterWindow.swift` |
+| OCR | `VNRecognizeTextRequest`, `.accurate`, language correction on, no `recognitionLanguages`. The image is loaded through `NSImage`. Observations are sorted by bounding-box area |
+| Camera and barcodes | `camera` 0.11.4 and `mobile_scanner` 7.5.1 |
+| Playback | `just_audio` 0.9.46 on the `media_kit` 1.2.6 (libmpv) backend. CUE tracks use `ClippingAudioSource` with millisecond start and end. ReplayGain is applied as player volume, `clamp(userVolume × 10^((gain + preamp)/20), 0, 1)`, limited by the peak when clipping prevention is on |
+
+## Results
+
+| Capability | How it was tested | Result | Unsafe in Rust | Crates (licence) |
+| --- | --- | --- | --- | --- |
+| FLAC decoding | `spikes/audio`. 12 golden fixture files, plus a 60 s CD-format file encoded by `flac -8` | Both crates match every golden hash and size, and the 60 s source byte for byte. `claxon` cannot decode the 32-bit fixture; `symphonia` can. Decoding 60 s took 65 ms (`claxon`) and 45 ms (`symphonia`) | None | `claxon` 0.4.3 (Apache-2.0), `symphonia` 0.6.1 (MPL-2.0) |
+| MP3 decoding | `spikes/audio`. A 60 s LAME `-V2` encode, compared with `mpg123` | Same frame count, after gapless trimming. At most 1 LSB (16-bit) apart over 5.3 million samples | None | `symphonia` |
+| CUE seeking | `spikes/audio`. Accurate seeks to nine positions (CD-sector INDEX positions, packet edges, odd frames), compared with a full decode | FLAC is sample-exact at every position. MP3 differs by up to 8,863 LSB for the first 310–648 frames after a seek, because the decoder has no pre-roll. Seeking 2,304 frames (two MP3 frames) early and discarding them makes all nine sample-exact. The output start is `pts + trim_start` | None | `symphonia` |
+| ReplayGain tags | `spikes/audio`. `metaflac --add-replay-gain`, then read back | `lofty` and `claxon` return exactly what `metaflac` wrote. The gain arithmetic is a pure function to port with Flutter's tests | None | `lofty` 0.26.0 (MIT OR Apache-2.0) |
+| Output device | `spikes/audio`, through `cpal`; nothing is played | Finds the CoreAudio host, 7 output devices and the default device's configuration (48 kHz, 2 channels, f32) | None | `cpal` 0.17.3 (Apache-2.0) |
+| Vision OCR | `spikes/vision-ocr`. Four generated samples (a cover; a rotated, blurred and noisy cover; an ISBN label; Unicode text), compared with `reference.swift`, which is Flutter's request path | The Rust output is **byte-identical** to Flutter's path. Latin text, the ISBN, `£` and `ö` are read exactly. The em dash becomes a hyphen. Japanese is not returned, as in Flutter | 2 blocks (`initWithURL:options:`, `boundingBox`) | `objc2-vision` 0.3.2 (Zlib OR Apache-2.0 OR MIT) |
+| Keychain | `spikes/keychain`. A CLI and a packaged `.app`, both ad-hoc signed, with user interaction disabled | **Login keychain:** works across relaunches; a rebuilt binary (new ad-hoc identity) is refused with `-25293` (a prompt, if interaction were allowed). **Data-protection keychain:** `-34018`, missing entitlement, from both | None | `security-framework` 3.7.0 (MIT OR Apache-2.0) |
+| Folder grant | `spikes/native-access`. A sandboxed, ad-hoc-signed app with `files.user-selected.read-only` and `files.bookmarks.app-scope` | Built. Verified that it launches sandboxed (its container is created). Picking a folder and restoring the bookmark after a relaunch needs a person: `./check.sh folder` | 3 blocks (bookmark resolution, start and stop access) | `objc2-app-kit`, `objc2-foundation` 0.3.2 (Zlib OR Apache-2.0 OR MIT) |
+| Camera | `spikes/native-access`, `./check.sh camera` | Built, not run. It needs approval of the camera prompt, and this Mac has only virtual cameras | None in the spike (`nokhwa` wraps it) | `nokhwa` 0.10.11 (Apache-2.0). It pulls in `block` 0.1.6, which Cargo warns a future Rust will reject |
+| Audio device interruption | Not automatable: it needs a device to be unplugged or switched during playback | Not run | — | — |
+
+## Decision (proposed)
+
+1. **Audio:** `symphonia` is the leading candidate for decoding and seeking, because it is the only candidate that handles every fixture, MP3 and sample-exact seeking. `claxon` is the fallback if MPL-2.0 is not acceptable; it covers 16- and 24-bit FLAC but not MP3.
+   - Adopting `symphonia` requires recording MPL-2.0, a file-level copyleft licence, in decision record 0001 and `deny.toml`.
+   - MP3 seeks must use about two frames of pre-roll.
+   - Tags come from `lofty`.
+   - The output stream comes from `cpal`. This replaces `media_kit` (libmpv) with an in-process pipeline. CUE playback can then be sample-exact instead of Flutter's millisecond clipping, which is an improvement, not a parity break: the audible content is the same to within a millisecond.
+2. **OCR:** use Vision through `objc2-vision`, in a macOS-only platform crate that is the one place allowed `unsafe` (two calls), with a recorded lint exception.
+3. **Keychain:** use `security-framework`, which needs no `unsafe`. Keep only secrets in the keychain (source audit §3a). Debug builds use a separate service name, because each ad-hoc rebuild loses access. Which keychain to use waits for a signing identity (see Gap list).
+4. **Folder grant:** keep Flutter's model, a sandbox plus a security-scoped bookmark, unless the owner decides the app should not be sandboxed. The bookmark calls go into the same platform crate.
+5. **Camera:** prefer `objc2-av-foundation` in the platform crate over `nokhwa`, because of the `block` 0.1.6 warning. Decide after `./check.sh camera` has been run.
+
+## Gap list
+
+| Gap | Owner | What closes it |
+| --- | --- | --- |
+| Folder grant after relaunch | User | Run `spikes/native-access/check.sh folder`, choose any folder, and report the two lines |
+| Camera frame capture | User | With a physical camera attached, or OBS's virtual camera running, run `spikes/native-access/check.sh camera` and approve the prompt |
+| Audio device interruption | User | A playback spike that a person interrupts (unplug headphones, switch output). Build it once the backend is chosen |
+| Packaged keychain access with a stable identity | User | An Apple Development or Developer ID certificate, and a choice between the login and data-protection keychains. The data-protection keychain needs a team ID and the `keychain-access-groups` entitlement |
+| Sandbox or not | User | A product decision. Flutter is sandboxed; Developer ID distribution does not require it |
+| MPL-2.0 for `symphonia` | User | Accept MPL-2.0 (file-level copyleft; unmodified use only obliges making its source available), or choose `claxon` and give up MP3 |
+| `unsafe` for macOS bindings | User / agent | Accept one platform crate with a scoped `unsafe_code` exception, or wait for safe upstream wrappers |
+| Japanese OCR | User | Optional. Flutter does not support it either |
+
+## Consequences
+
+- Phase 1 and later can rely on symphonia/claxon decoding being checked against the golden hashes. The audio spike becomes a regression check for whichever backend is adopted.
+- The workspace keeps `unsafe_code` forbidden. The first native feature will create the platform crate and its documented exception.
+- Credentials are re-entered on migration, not copied, as source audit §3a recommends.

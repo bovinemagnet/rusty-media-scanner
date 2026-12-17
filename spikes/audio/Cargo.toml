@@ -1,0 +1,17 @@
+[package]
+name = "spike-audio"
+version = "0.0.0"
+edition = "2024"
+publish = false
+authors = ["Paul Snow"]
+
+# A throwaway Phase 0 spike. It is its own workspace, so it never joins the app's dependency graph.
+[workspace]
+
+[dependencies]
+claxon = "0.4.3"
+symphonia = { version = "0.6.1", default-features = false, features = ["flac", "mp3"] }
+lofty = "0.26.0"
+sha2 = "0.10"
+serde_json = "1"
+cpal = "0.17.3"
