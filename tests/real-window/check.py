@@ -74,6 +74,12 @@ STEPS = [
     ("find id:detail-title", {"value": "Test Pressing"}),
     ("find id:detail-meta", {"value": "Book · Demo entry"}),
     ("screenshot {shots}/added.png", None),
+    # Text size at Flutter's maximum (1.6): the window must stay usable.
+    *[("click id:text-larger", None)] * 6,
+    ("wait 300", None),
+    ("find id:text-size", {"label": "Text size 160%"}),
+    ("find id:add-item", {"visible": True}),
+    ("screenshot {shots}/text-160.png", None),
     ("quit", None),
 ]
 

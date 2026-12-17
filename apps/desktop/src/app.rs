@@ -2,7 +2,7 @@ use std::{rc::Rc, sync::Arc};
 use gpui_kit::{AppContext, Context, InteractiveElement as _, Action, FocusHandle, Focusable, KeyBinding, KeyBindingContextPredicate, actions, Entity, Image, ImageFormat, IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, img, px};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
-    ActiveTheme, Selectable, WindowExt as _, Sizable, Theme, ThemeMode, h_flex, v_flex, h_resizable, resizable_panel,
+    ActiveTheme, Selectable, WindowExt as _, Sizable, Size, Theme, ThemeMode, h_flex, v_flex, h_resizable, resizable_panel,
     button::{Button, ButtonVariants}, input::{Input, InputEvent, InputState}, label::Label,
     table::{DataTable, TableState},
 };
@@ -39,6 +39,9 @@ pub struct CatalogueApp {
     add_barcode: Entity<InputState>,
     add_error: Option<SharedString>,
     session_added: usize,
+    /// The in-app text scale, as Flutter's `text_scale_factor` (1.0–1.6). Session only for now.
+    text_scale: f32,
+    base_font_size: gpui_kit::Pixels,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -66,6 +69,7 @@ impl CatalogueApp {
             focus, demo_rows: count, search, table,
             demo_cover: Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../assets/demo-cover.svg").to_vec())),
             add_title, add_barcode, add_error: None, session_added: 0,
+            text_scale: 1.0, base_font_size: cx.theme().font_size,
             _subscriptions: vec![search_events, table_updates],
         }
     }
@@ -92,6 +96,15 @@ impl CatalogueApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.filter(Some(kind), cx)))
             }))
             .child(div().flex_1())
+            .child(div().id("text-size").role(Role::Status).test_support()
+                .aria_label(format!("Text size {}%", (self.text_scale * 100.).round()))
+                .text_xs().text_color(cx.theme().muted_foreground)
+                .child(Label::new(format!("Text size {}%", (self.text_scale * 100.).round()))))
+            .child(v_flex().gap_1()
+                .child(Button::new("text-smaller").ghost().small().w_full().label("Smaller text")
+                    .on_click(cx.listener(|this, _, window, cx| this.step_text_scale(-0.1, window, cx))))
+                .child(Button::new("text-larger").ghost().small().w_full().label("Larger text")
+                    .on_click(cx.listener(|this, _, window, cx| this.step_text_scale(0.1, window, cx)))))
             .child(Label::new("Demo workspace").text_sm())
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(Label::new("Synthetic data · session only")))
             .child(Button::new("stress-mode").ghost().small().w_full()
@@ -107,7 +120,8 @@ impl CatalogueApp {
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(Label::new("ITEM DETAILS")));
         if let Some(item) = item {
             panel
-                .child(img(self.demo_cover.clone()).w(px(176.)).h(px(176.)).rounded_lg())
+                .child(div().id("detail-cover").test_support().flex_shrink_0().w(px(176.)).h(px(176.))
+                    .child(img(self.demo_cover.clone()).size_full().rounded_lg()))
                 .child(Label::new("Demo artwork").text_xs())
                 .child(Label::new(item.title.clone()).id("detail-title").text_xl())
                 .child(Label::new(item.creator.clone()).text_sm())
@@ -136,6 +150,18 @@ impl CatalogueApp {
             }
         });
         window.focus(&self.table.focus_handle(cx), cx);
+    }
+
+    /// Steps the text scale by `delta` within Flutter's range. Kit's root sets the window's rem size
+    /// from the theme font size, so every rem-based size follows.
+    fn step_text_scale(&mut self, delta: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.text_scale = ((self.text_scale + delta) * 10.).round().clamp(10., 16.) / 10.;
+        self.apply_text_scale(cx);
+        window.refresh();
+    }
+
+    fn apply_text_scale(&self, cx: &mut Context<Self>) {
+        Theme::global_mut(cx).font_size = self.base_font_size * self.text_scale;
     }
 
     fn toggle_stress_mode(&mut self, cx: &mut Context<Self>) {
@@ -258,10 +284,12 @@ impl Render for CatalogueApp {
                         .child(Button::new("help").label("Help").small()
                             .on_click(cx.listener(|this, _, window, cx| this.show_help(window, cx))))
                         .child(Button::new("toggle-theme").label("Light / dark").small()
-                        .on_click(|_, window, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             let mode = if cx.theme().is_dark() { ThemeMode::Light } else { ThemeMode::Dark };
                             Theme::change(mode, Some(window), cx);
-                        }))))
+                            // A theme whose config names a font size would reset it on a change.
+                            this.apply_text_scale(cx);
+                        })))))
                 .child(h_flex().px_5().pb_4().gap_2()
                     .child(div().flex_1().child(Input::new(&self.search).id("search").aria_label("Search collection")))
                     .child(Button::new("clear-search").label("Clear search")
@@ -273,7 +301,9 @@ impl Render for CatalogueApp {
                             });
                         }))))
                 .child(div().flex_1().min_h_0().child(h_resizable("collection-split")
-                    .child(resizable_panel().size_range(px(300.)..px(3000.)).child(div().size_full().px_5().child(DataTable::new(&self.table).stripe(true))))
+                    .child(resizable_panel().size_range(px(300.)..px(3000.)).child(div().size_full().px_5().child(DataTable::new(&self.table).stripe(true)
+                        // Kit's rows are a fixed 32 px; scale them with the text so descenders are not clipped.
+                        .with_size(Size::Size(px(32.) * self.text_scale)))))
                     .child(resizable_panel().size(px(300.)).size_range(px(240.)..px(600.)).child(self.detail(cx)))))
                 .child(h_flex().p_4().justify_between().border_t_1().border_color(cx.theme().border)
                     .child(div().id("collection-status").role(Role::Status).test_support().aria_label(status.clone()).child(Label::new(status)))
@@ -662,6 +692,54 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn text_size_steps_within_flutters_range_and_keeps_the_window_usable(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("text-size").label(), Some("Text size 100%"));
+            window.click("text-smaller", cx);
+            assert_eq!(window.find("text-size").label(), Some("Text size 100%"));
+            // Flutter's text_scale_factor runs from 1.0 to 1.6; extra presses stay at the limit.
+            for _ in 0..8 { window.click("text-larger", cx); }
+            window.render_frame(cx);
+            assert_eq!(window.find("text-size").label(), Some("Text size 160%"));
+            assert_eq!(window.rem_size(), px(25.6));
+            window.click("toggle-theme", cx);
+            window.render_frame(cx);
+            assert_eq!(window.rem_size(), px(25.6), "a theme change must keep the text scale");
+            let bounds = window.bounds();
+            for id in ["search", "collection-status", "filter-Unknown", "add-item", "text-smaller"] {
+                let element = window.find(id);
+                assert!(element.visible(), "{id} hidden at 160%");
+                assert!(element.bounds().bottom() <= bounds.size.height && element.bounds().right() <= bounds.size.width, "{id} outside the window at 160%");
+            }
+            // Found in the real window at 160%: rows clipped descenders, the cover collapsed and the
+            // Larger button overflowed the sidebar.
+            let row = window.find(("row", 0usize)).bounds().size.height;
+            assert!(row >= window.rem_size() * 1.5, "table rows must grow with the text ({row:?})");
+            assert!(window.find(("col-header", 0usize)).bounds().size.height >= window.rem_size() * 1.5, "the header must grow with the text");
+            window.click("filter-all", cx);
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("detail-cover").bounds().size.height, px(176.), "the cover must keep its size");
+            assert!(window.find("text-larger").bounds().right() <= px(200.), "Larger must stay inside the sidebar");
+            window.click("add-item", cx);
+            for id in ["add-title", "add-barcode", "add-save", "add-cancel"] {
+                let element = window.find(id);
+                assert!(element.visible(), "{id} hidden at 160%");
+                assert!(element.bounds().bottom() <= bounds.size.height, "{id} below the window at 160%");
+            }
+            window.press("escape", cx);
+            for _ in 0..8 { window.click("text-smaller", cx); }
+            window.render_frame(cx);
+            assert_eq!(window.find("text-size").label(), Some("Text size 100%"));
+            assert_eq!(window.rem_size(), px(16.));
         }).unwrap();
     }
 
