@@ -36,6 +36,7 @@ The `gpui-pre` feature name does not match the name of the crate it resolves to.
   - Tab moves to Barcode, and Enter adds the item, selects it and shows it.
 
   The driver runs the real platform window and Metal renderer, in the background. It dispatches input through GPUI itself (`Window::dispatch_event` and `dispatch_keystroke`, with GPUI's simulated IME), not through macOS events, and it reads the accessibility facts each element writes. So it does not exercise macOS keyboard delivery, the OS input method, the system clipboard or VoiceOver. A short manual ⌘F/F1/Down pass in a visible, focused window remains. Screenshots at 2× rendered correctly in light mode. A visual check found the detail line showing a year of "0" for an item without one, which is now fixed under test. It also found the stress-toggle label truncated in the 200 px sidebar.
+- **The real-window check also runs in CI.** It passed on GitHub's hosted Apple Silicon runner in run 50160933659 (2026-12-18, 45 steps at that commit). It stays non-blocking until a few more runs show it is not flaky.
 - **Platform accessibility adapter.** `gpui_platform_macos` 0.3.0 depends on `accesskit_macos` 0.26.3 and attaches a `SubclassingAdapter` to each window (`window.rs:2616`). The tree the elements write is therefore exposed to macOS; what VoiceOver makes of it is the manual check.
 - 15 GPUI interaction tests pass, including 4 for the accessible add-item form. Their role and label assertions read the same accessibility facts the elements write to the AccessKit node.
 
