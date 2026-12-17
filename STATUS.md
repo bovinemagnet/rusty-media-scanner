@@ -49,7 +49,7 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The cu
 
 ## Next steps, in order
 
-1. Real-window checks: ⌘F, F1, Down into results, arrow navigation, panel resizing, the stress toggle, a real IME (Japanese candidate window plus Down), the system clipboard, text size and VoiceOver table/dialog navigation. Record the results in decision record 0001.
+1. Done for the scriptable parts (`tests/real-window/check.py`, 2026-12-18). Still manual: ⌘F, F1, Down into results, arrow navigation, panel resizing, the stress toggle, a real IME (Japanese candidate window plus Down), the system clipboard, text size and VoiceOver table/dialog navigation. Record the results in decision record 0001.
    - Kit's `driver` feature (`GPUI_KIT_DRIVER=stdin`; see `src/driver/command.rs` and `tests/driver_native.rs`) drives a real debug build without taking focus, so it may script the keyboard checks. A real IME and VoiceOver still need manual checks.
 2. Don't add persistence to the prototype; window and view settings arrive with Phase 1 storage.
 3. P0.5 is done apart from one confirmation. The audio fixtures are in `tests/fixtures/flutter-golden/audio/` and the inventory is [decision record 0002](docs/decisions/0002-audio-and-cue-algorithm-inventory.md). The owner must confirm that the Rust AccurateRip port can be Apache-2.0 (the Dart source is GPL-3.0 and was written by consulting whipper). Four app bugs in `AnalyseRipQualityUseCase` are listed in the audio fixture README but not filed; add them to the final ask. Confirm the probable sync bug (MyMediaScanner#157) against a real Postgres. Keep any SQLite crate out until Phase 1.
@@ -68,17 +68,17 @@ The user set the goal "finish Phase 0" (2026-12-18). Each clause of P0.1–P0.6 
 | P0.1 preference and secure-storage keys | Done: source audit §3a (31 preference keys, 22 secure keys, migration consequences, four defects not filed) | — |
 | P0.1 run Flutter tests, record failures | Done: at `456c25d` with Flutter 3.50.1, 1,892 passed, 0 failed, 3 skipped (the live Postgres cursor tests in `postgres_change_cursor_live_test.dart`, which need `MMS_TEST_PG_PORT`) | — |
 | P0.2 window, sidebar, inputs, table, detail, dialog, image thumbnail, keys | Done in the prototype (thumbnail is the demo SVG cover); 15 UI tests | — |
-| P0.2 10,000 and 100,000 rows | Harness and query baseline done; real-window scroll check open | agent (Kit driver) |
-| P0.2 text scaling, Unicode/IME, clipboard, focus | Harness done; real IME, system text size and system clipboard open | **user** (IME, text size), agent (clipboard via driver) |
+| P0.2 10,000 and 100,000 rows | Done: harness tests, query baseline, and the real window via Kit's driver (`tests/real-window/check.py`) | — |
+| P0.2 text scaling, Unicode/IME, clipboard, focus | Harness done; real-window Unicode typing and focus checked through the driver. A real IME, the system text size and the system clipboard need a person | **user** |
 | Exit gate: one accessible form | Done: the add-item dialog has labelled fields and announces validation errors with the `Alert` role (four UI tests assert the AccessKit roles and labels the elements write, keyboard-only completion (Tab through fields and buttons, Enter to submit or to show the error), focus return after closing, and that a search or filter hiding the new item is cleared). Whether VoiceOver speaks them is part of the VoiceOver check | — |
 | Exit gate: VoiceOver navigation | Open | **user** |
-| P0.3 dependency decision | Done apart from real-window evidence | agent |
+| P0.3 dependency decision | Record 0001 proposed with the real-window evidence; accept after the manual checks | **user** (manual checks) |
 | P0.4 keychain | Spike done (record 0003): the login keychain works from safe Rust; the data-protection keychain (Flutter's) needs team-signed entitlements. Packaged access needs a signing identity | **user** (certificate, keychain choice) |
 | P0.4 persistent macOS folder grant | Sandboxed spike built and launches; `spikes/native-access/check.sh folder` needs a person to choose a folder | **user** (run the check; sandbox decision) |
 | P0.4 camera frame capture | Spike built; `check.sh camera` needs prompt approval and a real camera (only virtual cameras here) | **user** |
 | P0.4 Vision OCR on a sample | Done: Rust output byte-identical to Flutter's Swift path on four samples | — |
 | P0.4 audio backends: FLAC/MP3, CUE seeking, ReplayGain | Done: claxon and symphonia match the golden hashes; symphonia seeks sample-exactly (MP3 with two frames of pre-roll); MP3 within 1 LSB of mpg123; tags read correctly. Adopting symphonia needs an MPL-2.0 decision | **user** (MPL-2.0) |
-| P0.4 audio device interruption | Not run; needs a person to unplug or switch the output during playback, once the backend is chosen | **user** |
+| P0.4 audio device interruption | Playback check built (`spikes/audio`, `--bin play`); needs a person to unplug or switch the output while it plays | **user** |
 | P0.5 | Done; one licence confirmation | **user** (AccurateRip licence) |
 | P0.6 platform order, OS/architecture matrix, audio scope | Done (PRD §10) | — |
 | P0.6 reference hardware | Recorded as provisional in PRD §10 (Apple M4 Pro, macOS 27.2.1) | **user** (confirm) |

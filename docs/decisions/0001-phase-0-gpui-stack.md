@@ -1,6 +1,6 @@
 # 0001: Phase 0 GPUI component stack
 
-Status: **in progress**. Evidence is being gathered for work package P0.3, and the decision is not final.
+Status: **proposed**. The automated evidence for P0.2 and P0.3 is complete. Acceptance waits on the manual checks listed at the end (real IME, system clipboard, text size, VoiceOver).
 Date: 2026-12-17. Author: Paul Snow.
 
 ## Context
@@ -25,6 +25,18 @@ The `gpui-pre` feature name does not match the name of the crate it resolves to.
 - Eleven GPUI interaction tests pass. They cover Unicode search, input retained across a theme change, category filters with empty and recovery states, selection identity across sort and filter, latest-query-wins, the ⌘F/Ctrl+F and F1 shortcuts, help-dialog focus restoration, Down from search into the results with arrow navigation, the 100,000-row stress toggle, IME composition through Kit's `TestInput`, clipboard shortcuts, and a small window at 2× display scale. They run in under 0.3 s. The last three are harness evidence; they don't involve the OS IME, system clipboard or a real display.
 - CI run 50126523353 (2026-12-18) passed: macOS (Apple Silicon) clippy with `-D warnings`, 4 domain tests and 11 GPUI tests. On `windows-latest` and `ubuntu-latest`, `cargo check --workspace --all-targets --locked` compiled the full graph without warnings. On Linux, the workflow installs the xkbcommon, Wayland, Vulkan, fontconfig, freetype, XCB and OpenSSL development packages first. Whether every one of them is needed has not been tested.
 - Prototype query baseline from a release build on an Apple M4 Pro, timing the in-memory `query()`: 10,000 items p95 1.2 ms, 100,000 items p95 12.7 ms. That's well within N03's 150 ms, but N03 applies to the SQLite/FTS5 path in Phase 2.
+
+- **Real window, scripted (2026-12-18).** `python3 tests/real-window/check.py` drives the debug build through Kit's driver (`--features driver`, `GPUI_KIT_DRIVER=stdin`) and checks 45 steps in the real macOS window:
+  - ⌘F focuses search;
+  - typing 千 filters 10,000 rows to 1,250;
+  - Down moves into the results, and the next Down changes the detail panel;
+  - F1 opens help and Esc closes it, keeping the search text;
+  - the 100,000-row stress toggle goes there and back;
+  - the add-item dialog opens with focus in Title, and Enter on an empty form shows the alert-role error;
+  - Tab moves to Barcode, and Enter adds the item, selects it and shows it.
+
+  The driver posts events to the platform window and reads the accessibility facts each element writes, so it does not use the OS input method, the system clipboard or VoiceOver. Screenshots at 2× rendered correctly in light mode. A visual check found the detail line showing a year of "0" for an item without one, which is now fixed under test. It also found the stress-toggle label truncated in the 200 px sidebar.
+- 15 GPUI interaction tests pass, including 4 for the accessible add-item form. Their role and label assertions read the same accessibility facts the elements write to the AccessKit node.
 
 ## Licence inventory (P0.3, 2026-12-18)
 
@@ -64,6 +76,14 @@ Consequences:
 8. **Element-ID test lookups read the last rendered frame.** `window.find(...)` reads the last frame, so call `render_frame` before asserting on state changed by an earlier step.
 9. **GitHub Actions cannot check out SHA-256 repositories.** On a SHA-256 GitHub repository, `actions/checkout@v4` fails in every job with `couldn't find remote ref <64-hex id>`, so this repository uses SHA-1 object IDs.
 
+10. **Kit dialogs restore focus after their closing animation.** Until the animation timer fires, nothing is focused. Tests must advance the clock (`cx.executor().advance_clock(...)`) before asserting on focus or pressing shortcuts.
+11. **A `Dialog` with a custom footer still confirms on Enter.** Enter closes the dialog through its `Confirm` action, so a form must install `on_ok` and return `false` on a validation error. Otherwise Enter closes the dialog without validating.
+12. **Kit's driver gives a scripted real-window check for free.** It is debug-only, does not take focus, and needs only the `gpui-kit/driver` feature, here behind the desktop crate's `driver` feature.
+
 ## Still required before this record can be accepted
 
-- Real-window checks of shortcuts, a real IME, the system clipboard, text size and VoiceOver (P0.2).
+These are manual checks for the owner (P0.2):
+- a real IME (Japanese candidate window, then Down);
+- the system clipboard (⌘C/⌘V with another app);
+- the system text size;
+- VoiceOver navigation of the table, the help dialog and the add-item dialog, including whether the validation alert is announced.

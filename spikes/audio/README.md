@@ -19,3 +19,11 @@ cargo run --release -- ../.. "$S"
 ```
 
 `REPORT.md` holds the output from the run recorded in decision record 0003.
+
+## Playback and device interruption (for a person to run)
+
+`src/bin/play.rs` plays a FLAC file through the default output, using `symphonia` and `cpal`. Every second it reports the position, the current default output device and any stream error. While it plays, unplug headphones or switch the output in Control Centre, then read what it reported. It plays audibly (at half volume), so it was built but not run for the record.
+
+```sh
+cargo run --release --bin play -- "$S/long.flac" 30
+```
