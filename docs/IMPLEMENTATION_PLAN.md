@@ -1,0 +1,261 @@
+# Phased implementation plan
+
+Date: 2026-12-17. Status: Phase 0 in progress; no phases are complete. Current position: [STATUS.md](../STATUS.md). This plan implements the [PRD](PRD.md) using the [architecture and migration plan](ARCHITECTURE.md) and [source inventory](SOURCE_AUDIT.md).
+
+## 1. Delivery strategy
+
+Build vertical slices that can be demonstrated with real persisted data. Resolve the GPUI, migration and audio uncertainties early, then deliver an offline catalogue before integrations and specialist media work. Preserve full desktop parity as the destination; label intermediate releases by their actual scope.
+
+The phase ordering assumes macOS first. Keep Windows/Linux compilation and adapter boundaries visible early, with full platform validation before those releases. Mobile remains on Flutter unless a later product decision changes the scope.
+
+```mermaid
+flowchart LR
+  P0[0 Feasibility] --> P1[1 Foundation and data]
+  P1 --> P2[2 Offline catalogue]
+  P2 --> P3[3 Scanning and metadata]
+  P3 --> P4[4 Organisation and interchange]
+  P4 --> P5[5 Enrichment and insights]
+  P4 --> P6[6 Sync compatibility]
+  P3 --> P7[7 Camera and OCR]
+  P4 --> P8A[8A Rip library]
+  P8A --> P8B[8B Playback]
+  P8A --> P8C[8C Quality analysis]
+  P5 --> P9[9 Release and platform rollout]
+  P6 --> P9
+  P7 --> P9
+  P8B --> P9
+  P8C --> P9
+```
+
+Independent branches may proceed concurrently if staffing permits; this is a dependency map, not a requirement for parallel agents. Backend interfaces and fixtures must be agreed before splitting work.
+
+| Phase | Principal output | Relative uncertainty | Milestone |
+| --- | --- | --- | --- |
+| 0 | Proven GPUI/native stack and compatibility corpus plan | High | Feasibility |
+| 1 | Workspace, storage, migrations and safe importer | High | Foundation |
+| 2 | Usable offline collection UI | Medium | Internal catalogue |
+| 3 | Manual/USB scan-to-save and batch review | Medium | Catalogue alpha |
+| 4 | Organisation, lending, imports and exports | Medium | Daily-use expansion |
+| 5 | Remaining enrichment, discovery and reporting | Medium | Feature expansion |
+| 6 | Flutter-compatible PostgreSQL and TMDB workflows | High | Connected beta |
+| 7 | Camera and OCR adapters | High | Desktop capture |
+| 8A–8C | Rip library, playback and verified analysis | High | Full desktop beta |
+| 9 | Accessibility/performance hardening and packages | Medium/high by OS | macOS 1.0, then other desktops |
+
+Do not assign firm dates from file count. Phase 0 should produce estimates per work package using prototype results, fixture coverage and available staffing. Track migrations, sync and audio as separate schedule risks; re-estimate after Phases 2 and 6.
+
+## 2. Phase 0 — feasibility and executable baseline
+
+**Depends on:** this planning baseline. **Requirements:** F17, N02–N06, N09; risk reduction for F03/F13/F15/F16.
+
+### Work packages
+
+- **P0.1 Source baseline:** preserve the inspected commit reference; inventory routes, all schema fields, preference/secure-storage keys and tests. Run relevant Flutter tests in a controlled checkout and capture representative workflows. Record existing failures rather than inheriting them as requirements.
+- **P0.2 GPUI prototype:** open a macOS window with sidebar, retained text inputs, sortable/resizable virtual table, detail panel, dialog, image thumbnail and keyboard actions. Exercise 10,000 rows and 100,000-row stress data. Test text scaling, Unicode/IME, clipboard and focus after redraw/navigation.
+- **P0.3 Dependency decision:** resolve GPUI/Kit as one graph; pin toolchain and lockfile. Record selected crates/revisions, feature flags, license obligations, build commands and component gaps. Prove minimal Windows/Linux builds on available runners, or record the blocker and owner before promising those platforms.
+- **P0.4 Native spikes:** exercise packaged keychain access and a persistent macOS folder grant; prove camera frame capture and Vision OCR on a sample; compare candidate audio backends on FLAC/MP3, CUE seeking, ReplayGain and device interruption.
+- **P0.5 Migration/algorithm reconnaissance:** create a synthetic schema-26 snapshot covering 19 tables. Extract wire-format, merge, CUE and audio verification fixtures; identify algorithms needing a Rust port or native dependency.
+- **P0.6 Product decisions:** confirm platform order, minimum OS/architecture matrix and audio acceptance scope. Record reference hardware and performance budgets.
+
+### Phase 0 progress
+
+| Package | Status | Evidence / remaining |
+| --- | --- | --- |
+| P0.1 | Partial | Commit, schema 26, 19 tables, sync migrations 001–008 and 17 router branches verified; Flutter tests not yet run |
+| P0.2 | In progress | Prototype window and 11 interaction tests (keyboard navigation, 100,000-row toggle, IME composition, clipboard and display scale in the harness); in-memory query baseline recorded. Real-window, real-IME, text-size and VoiceOver checks remaining |
+| P0.3 | In progress | Toolchain, Kit 1.0.0 → gpui 0.3.0 and lockfile pinned; [decision record 0001](decisions/0001-phase-0-gpui-stack.md); Windows/Linux builds and licences remaining |
+| P0.4 | Not started | Needs native spikes (keychain, folder grant, camera, OCR, audio) |
+| P0.5 | In progress | Barcode normalisation ported with tests; exact schema-26 DDL generated by Drift in `tests/fixtures/flutter-schema-26/` (19 tables, FTS5, verified rebuild). Populated synthetic snapshot, wire-format, CUE and audio fixtures remaining |
+| P0.6 | Mostly done | Platform order, macOS scope (current release, Apple Silicon), app name, audio parity goal and docs policy decided 2026-12-17 (see PRD §10); bundle ID, reference hardware and performance budgets remaining |
+
+**Exit gate:** a runnable prototype and written decision record with demonstrated text input, table performance, one accessible form, native feature results and an actionable gap list. No unproven critical GPUI capability is silently assumed. Prototype code may be replaced once the dependency decision is made.
+
+## 3. Phase 1 — Rust foundation and data safety
+
+**Depends on:** Phase 0 dependency and platform decisions. **Requirements:** F03/F17, N01/N07–N09.
+
+### Work packages
+
+- **P1.1 Workspace:** desktop composition root, domain/storage/UI crates, formatting/lints and locked CI builds. Establish typed errors, redacted logging, configuration paths and application identity separate from Flutter.
+- **P1.2 Domain/schema:** model media items and all dependent entity IDs; document exact enums, nullable values, JSON fields and units. Add the initial Rust schema, explicit version ledger, FTS5, indexes and transaction helpers.
+- **P1.3 Repositories/jobs:** database worker and typed commands/queries; atomic record-and-outbound-log writes; job cancellation, bounded progress and runtime shutdown.
+- **P1.4 Importer:** implement schema-26 read-only snapshot inspection, staging conversion, canonical comparisons and migration report. Preserve all 19 tables even where UI arrives later. Keep outbound sync paused.
+- **P1.5 Recovery:** consistent backup, validated staged restore, activation journal and rollback. Implement unsupported-version, damaged input, disk-full and crash paths before enabling routine import.
+- **P1.6 Preferences/secrets:** versioned non-secret settings; secure-storage adapter; inventory what can migrate and what needs re-entry/reselection.
+
+**Validation:** fixture round trips, foreign-key/relationship checks, FTS deletion regressions, pending state preservation, repeat import, failed activation and interrupted migration. Verify the source snapshot checksum remains unchanged.
+
+**Exit gate:** a command-driven test harness can import, query, mutate, back up, restore and restart a complete fixture without unexplained differences. No user data is opened for in-place conversion.
+
+## 4. Phase 2 — offline collection vertical slice
+
+**Depends on:** Phase 1. **Requirements:** F01/F02/F03/F17, N02–N07.
+
+### Work packages
+
+- **P2.1 Shell/design system:** themed sidebar, typed navigation, menus/actions, error/empty/loading states, dialogs and retained input wrappers.
+- **P2.2 Browse/search:** table and cover grid, indexed search/facets/sort, paged query model, selection, master/detail resizing and keyboard navigation.
+- **P2.3 CRUD/detail:** manual add, metadata form, ratings/reviews, source metadata display, edit, soft delete and restore. Persist the complete media-item model; advanced field workflows can arrive in Phase 4.
+- **P2.4 Onboarding/data UI:** import preview/report and activation, backup/restore controls, settings and recovery messages.
+- **P2.5 State/scale:** persist window/view settings, bound image caches, discard stale queries and measure startup/search/scrolling.
+
+**Validation:** import → find → edit → delete/restore → restart; keyboard-only forms; Unicode and scaled text; offline operation; data/FTS equality after mutations. Test cold and warm cover-cache states.
+
+**Exit gate:** a user can maintain an imported collection entirely offline without a developer console. F01–F03 and catalogue performance targets have recorded results.
+
+## 5. Phase 3 — acquisition, metadata and batch workflow
+
+**Depends on:** Phase 2. **Requirements:** F04–F06; first part of F05 provider coverage.
+
+### Work packages
+
+- **P3.1 Barcode intake:** port normalisation/validation and duplicate rules; implement manual and USB scanner targets with terminator/debounce handling and explicit focus.
+- **P3.2 Provider framework:** transport timeouts/cancellation, credential access, cache, rate limits, backoff, circuit breaking, candidate/result types and provenance. Implement initial TMDB, MusicBrainz/Cover Art Archive, Discogs, Google Books/Open Library and UPCitemdb flows in source routing order.
+- **P3.3 Review/save:** title search, candidate disambiguation, editable confirmation, ownership target, cached/offline/no-result states and duplicate decision. No remote-first option until Phase 6 supplies its real implementation.
+- **P3.4 Batch:** persistent queue, statuses, within-batch duplicates, undo/redo, candidate review, bulk save, partial failure and session history.
+- **P3.5 Missing artwork:** individual/batch missing-cover recovery with progress and preservation of explicit user choices.
+
+**Validation:** barcode/mapper fixtures; hardware scanner input; 429, timeout and offline tests; late lookup after changed selection; repeated scan; quit/restart with unresolved queue; bulk save interruption. Provider tests default to fixtures, with a small isolated live smoke test.
+
+**Exit gate / catalogue alpha:** import, manual/USB scan, candidate review, collection save and batch recovery are useful end to end. Publish a precise list of incomplete parity features with the alpha.
+
+## 6. Phase 4 — organisation, lending and interchange
+
+**Depends on:** Phase 3. **Requirements:** F07/F08, local portions of F09/F10.
+
+### Work packages
+
+- **P4.1 Organisation:** tags, ordered shelves, locations, series and their relationships; multi-selection/bulk editing, saved searches and stable reorder behaviour.
+- **P4.2 Personal tracking:** wishlist/owned conversion, purchase/condition fields, progress/completion and relevant filters.
+- **P4.3 Lending:** borrower management, lending/return history, due dates, overdue badges and notification permission handling.
+- **P4.4 Maintenance:** dedupe review, trash retention/purge with explicit confirmation and relationship-safe deletion; no merging solely because titles match.
+- **P4.5 Interchange:** source-compatible native collection import/export plus Discogs CSV, Goodreads CSV, Letterboxd CSV and Trakt JSON import. Preview, duplicate policy, row errors and cancellation precede committing changes.
+- **P4.6 Local dashboard:** counts, random selection and basic collection/lending summaries using query services.
+
+**Validation:** relationship and ordering fixtures; loan lifecycle across restart; trash/restore with joins; malformed/quoted/Unicode CSV; partial import recovery; round-trip loss report for formats that cannot represent every field.
+
+**Exit gate:** collection organisation, lending and the listed interchange formats work on real persisted data, with no silent record drops.
+
+## 7. Phase 5 — provider parity, recommendations and reporting
+
+**Depends on:** Phase 4 and Phase 3 provider framework. **Requirements:** remaining F05, F09/F10.
+
+### Work packages
+
+- **P5.1 Remaining providers:** TVDB, IGDB/Twitch token lifecycle, TheAudioDB, fanart.tv and existing valuation adapters; source-compatible merge precedence and user-edit protection.
+- **P5.2 Discovery:** recommendations/taste profiles, wishlist suggestions, current value/history semantics and valuation reports. Preserve source explanations and unknown/unavailable values.
+- **P5.3 Insights:** collection growth, media distribution, loan statistics and export; connect rip coverage after Phase 8A.
+- **P5.4 Sharing/printing:** static HTML export with assets and escaped user content; PDF labels, print/open/save integration and CSV/JSON reporting.
+
+**Validation:** provider response/auth/error fixtures, scoring/ranking golden cases, currency/unknown-value behaviour, deterministic exports, hostile markup escaping, PDF page/label dimensions and physical barcode readability.
+
+**Exit gate:** every source provider and report has a tested adapter or an explicitly recorded upstream availability issue; charts match underlying query totals. The rip coverage chart remains gated on Phase 8A.
+
+## 8. Phase 6 — PostgreSQL and TMDB interoperability
+
+**Depends on:** Phase 4 entity coverage and Phase 3 provider framework. **Requirements:** F11/F12, N01/N08.
+
+### Work packages
+
+- **P6.1 Protocol specification:** extract table/column allow-lists, key mapping, JSON casing, timestamps, tombstones, merge/tie rules, cursor/horizon and schema requirements into fixtures and a decision record.
+- **P6.2 PostgreSQL transport:** TLS, connection health, migrations/version detection, safe queries and retries. Apply test-server migrations 001–008; production server changes remain an explicit setup operation.
+- **P6.3 Sync engine:** nine-table push/pull, relationship ordering, transactional logs, inclusive cursor overlap, durable conflicts and blocked pushes. Preserve unsent local work through crash/retry.
+- **P6.4 Sync UI:** configuration/test connection, status/progress, actionable errors, logs, conflict review and safe retry.
+- **P6.5 TMDB:** connect/disconnect, account import, bridge records and buckets, list operations, local/remote-first saves, watchlist/favourites/ratings, ownership mirroring, pending write retries and conflict handling.
+- **P6.6 Migration resumption:** verify account/server identity, create Rust device identity, reconcile missing cursors and preserve pending intent. Test re-authentication and account switching without replay into the wrong account.
+
+**Validation matrix:** Flutter→Rust and Rust→Flutter create/edit/delete; tag/shelf joins; concurrent edit within/outside threshold and equal timestamp; unresolved conflict across restart; invalid payload; no permission; clock skew; out-of-order transaction commits; disconnect during push/pull; idempotent replay. TMDB uses fixtures and an isolated live account for authentication/write confirmation.
+
+**Exit gate:** both clients converge on the same expected state against a disposable PostgreSQL instance. No cursor advancement loses rows/conflicts and no failed remote operation is shown as successful. TMDB local and remote state remain distinguishable.
+
+## 9. Phase 7 — camera and OCR
+
+**Depends on:** Phase 3 and Phase 0 native spikes. **Requirements:** F13/F17.
+
+### Work packages
+
+- **P7.1 Camera service:** enumerate/select devices, acquire/release capture, permission UX and bounded preview frames. Stop capture when leaving the screen.
+- **P7.2 Barcode recognition:** decode frames off the UI thread; throttle repeats; feed the existing scan state machine and confirmation flow.
+- **P7.3 Cover OCR:** file input and camera capture, macOS Vision adapter, recognition confidence/text review and metadata search handoff.
+- **P7.4 Other desktops:** implement/test the chosen camera and Tesseract adapters with packaged native dependencies and language data.
+
+**Validation:** real cameras, denied/revoked permission, no device, unplug/reconnect, low light, multiple visible barcodes, duplicate frames, rotated covers, low confidence and oversized images. UI remains responsive throughout.
+
+**Exit gate:** each shipping platform has demonstrated camera and OCR workflows; missing platform adapters cannot be hidden by the presence of manual entry.
+
+## 10. Phase 8 — rip library and music
+
+### Phase 8A: library, artwork and safe metadata editing
+
+**Depends on:** Phase 4 and Phase 0 folder/audio decisions. **Requirements:** F14 and rip portion of F10.
+
+- **P8A.1 Discovery:** persistent roots and access grants; incremental scanning; albums/tracks/metadata/artwork; handling corrupt, moved, duplicate and missing files.
+- **P8A.2 Matching/UI:** album grid/table/detail, filters/health, match/unmatch to physical collection and coverage metrics; connect the Phase 5 coverage chart.
+- **P8A.3 Metadata:** port CUE planning, CDDB IDs, GNUDB parsing/cache/candidate review and single/batch tag editing with previews and recoverable writes.
+
+**Gate:** repeated scans do not create duplicates; unavailable roots do not erase library state; matching is reproducible; tag edits preserve unrelated metadata and audio content. CUE/GNUDB fixtures agree with the accepted source outputs.
+
+### Phase 8B: playback, queue and playlists
+
+**Depends on:** 8A and the Phase 0 backend decision. **Requirements:** F15.
+
+- **P8B.1 Player:** managed backend lifecycle, play/pause/seek, output events and meaningful errors; preserve responsiveness during scanning.
+- **P8B.2 UX/state:** mini-player, queue operations, playlists/order, shuffle/repeat, next/previous, volume and speed. Define what playback/queue state resumes after restart.
+- **P8B.3 Correctness:** CUE segment seeking/end transition, gapless target from Phase 0, ReplayGain modes/headroom and output-device change handling.
+
+**Gate:** hardware listening tests and automated timeline/queue assertions pass for the codec/CUE corpus. Analysis cannot starve playback. Package and license the selected native dependencies.
+
+### Phase 8C: rip verification and audio defect analysis
+
+**Depends on:** 8A and Phase 0 algorithm fixtures; independent of the playback UI. **Requirements:** F16.
+
+- **P8C.1 Log analysis:** port supported rip-log parsers and preserve verification evidence, track association and source labels.
+- **P8C.2 AccurateRip:** exact PCM decoding, offset/checksum/disc-ID logic, lookup/cache and status classification. Use known-answer fixtures for v1/v2 results and confidence.
+- **P8C.3 Defect detection:** port or replace click/pop/clipping/dropout logic with documented numerical tolerances and a labelled sample corpus. The goal is to match the Dart results as closely as possible; track every unavoidable difference with evidence.
+- **P8C.4 Jobs/UI:** bounded parallel analysis, persisted partial results, cancellation/resume, batch progress and distinct verified/failed/unavailable/unanalysed states.
+
+**Gate:** checksum results match known answers exactly; heuristic changes have measured evidence; unavailable tools/network never yield a false verified result. Interrupted jobs resume safely and memory remains bounded.
+
+## 11. Phase 9 — release hardening and platform rollout
+
+**Depends on:** Phases 5–8 and all earlier gates. **Requirements:** all F/N requirements on the shipping platform.
+
+### Work packages
+
+- **P9.1 Parity audit:** walk every route/workflow in the pinned source and reconcile it with F01–F17. Record intentional differences. Close missing/error-state and keyboard workflows.
+- **P9.2 Reliability:** crash recovery, large imports/libraries, slow disks, offline mode, unavailable roots, invalid credentials and concurrent long jobs. Re-run only relevant suites after fixes.
+- **P9.3 Accessibility/performance:** native assistive technology, focus/text scale/contrast; publish reproducible startup/search/scroll/RSS/cancellation results against N02–N06.
+- **P9.4 macOS package:** stable app/bundle identity, icons/assets/notices, entitlements, camera usage text, native library paths, Developer ID signing/notarisation/stapling and clean-machine install/update tests.
+- **P9.5 Windows/Linux packages:** declared Windows architecture/toolchain/installer; Linux distribution and Wayland/X11 coverage; secret-store availability, fonts, native media/OCR dependencies and device permissions. Run the same parity matrix per OS.
+- **P9.6 Documentation/release:** setup, API/server configuration, migration/rollback, backups, supported media formats, known limitations and diagnostic collection without secrets.
+
+**Exit gate:** PRD release acceptance passes with linked evidence, reproducible artifacts and no critical unresolved data-loss/startup issue. Release macOS first under the default plan; release each additional desktop when its own gates pass. Development completion alone is not distribution readiness.
+
+## 12. Cross-phase controls
+
+| Risk | Early detection | Required response |
+| --- | --- | --- |
+| GPUI/component incompatibility | P0.2/P0.3 compile and interaction prototype | Pin one graph, isolate wrappers, document replacement controls |
+| Lost migration data | P1.4 canonical fixture comparisons | Block activation and fix converter; retain source and previous Rust data |
+| Divergent sync semantics | P6 protocol and two-client tests | Preserve baseline protocol; version intentional future changes separately |
+| Specialised Dart audio dependency | P0.5 fixture/algorithm audit | Implement or validate equivalent algorithms; do not omit quality work from parity |
+| Incorrect audio-file mutation | P8A.3 preservation/failed-write cases | Preview, verify and retain recoverable originals |
+| Native permissions differ after packaging | P0.4 and P9 clean-machine tests | Re-authorisation UX and corrected manifests/identity |
+| Scope drift from Flutter development | Commit-pinned inventory and periodic delta review | Choose explicit added scope; do not silently chase a moving branch |
+| Provider drift | Fixture tests plus phase-specific live smoke checks | Update isolated adapters, preserve manual/offline workflows |
+
+For each work package, record status, implementation PR/commit, acceptance evidence and known gaps. A phase exits only when its gate is satisfied; a merged PR is not sufficient evidence by itself.
+
+## 13. First executable backlog
+
+The next implementation session should start here:
+
+1. Create the Phase 0 decision log and capture the source/schema/preferences inventory.
+2. Resolve and pin a GPUI component stack; build the table/input/dialog prototype.
+3. Measure input/focus/accessibility and table behaviour with representative data.
+4. Create the all-table schema-26 fixture and a manifest of expected values/relationships.
+5. Run the folder-grant, keychain, camera/OCR and audio backend spikes.
+6. Finalise platform/dependency decisions and estimate the remaining work packages.
+7. Begin Phase 1's persistent data foundation; do not grow the prototype into a full app before migration and transaction rules are established.
+
+The Rust workspace and prototype now exist (items 2–3 are under way; see the Phase 0 progress table). No step so far modifies the Flutter application or migrates real user data.
