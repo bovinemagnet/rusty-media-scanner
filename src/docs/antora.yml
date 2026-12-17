@@ -1,0 +1,11 @@
+name: rusty-media-scanner
+title: Rusty Media Scanner
+version: ~
+# The release the site describes, shown in place of a version.
+display_version: '0.0.0'
+nav:
+  - modules/ROOT/nav.adoc
+  - modules/developer/nav.adoc
+asciidoc:
+  attributes:
+    author: Paul Snow

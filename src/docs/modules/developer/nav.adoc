@@ -1,0 +1,5 @@
+.Developer guide
+* xref:developer:index.adoc[Developer overview]
+** xref:developer:building-and-testing.adoc[Building and testing]
+** xref:developer:architecture.adoc[Architecture]
+** xref:developer:working-practices.adoc[Working practices]

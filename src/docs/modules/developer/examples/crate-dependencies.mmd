@@ -1,0 +1,19 @@
+flowchart TD
+    subgraph current["Present in Phase 0"]
+        desktop["apps/desktop<br/>(rusty-media-scanner)<br/>GPUI composition root and UI"]
+        domain["crates/domain<br/>(scanner-domain)<br/>framework-independent rules"]
+    end
+    subgraph planned["Planned, created when their phase starts"]
+        ui["crates/ui"]
+        storage["crates/storage"]
+        integrations["crates/integrations"]
+        media["crates/media"]
+        platform["crates/platform"]
+    end
+
+    desktop --> domain
+    ui -.-> domain
+    storage -.-> domain
+    integrations -.-> domain
+    media -.-> domain
+    platform -.-> domain

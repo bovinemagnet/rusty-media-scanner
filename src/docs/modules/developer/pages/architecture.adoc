@@ -1,0 +1,70 @@
+= Architecture
+Paul Snow
+:revnumber: 0.0.0
+:description: The crates, the query model and the planned workspace layout.
+
+This page describes the code as it is in Phase 0, then the crates that are planned.
+The target design is in `docs/ARCHITECTURE.md`.
+
+== Crates today
+
+The Cargo workspace has two members.
+
+`scanner-domain` (`crates/domain`)::
+Framework-independent read models and rules.
+`barcode.rs` ports the Flutter barcode normalisation and shape-based type detection; it does not validate checksums.
+`catalogue.rs` holds `MediaSummary`, `MediaType`, `CollectionQuery` and the `query` and `selected_row` functions.
+This crate must never depend on GPUI, a database driver, HTTP clients or platform SDKs.
+
+`rusty-media-scanner` (`apps/desktop`)::
+The GPUI composition root and user interface.
+`app.rs` holds `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), and the UI tests.
+`collection_table.rs` holds `CollectionRows`, the table delegate.
+`demo.rs` generates synthetic data.
+
+.Crate dependencies
+[mermaid]
+----
+include::example$crate-dependencies.mmd[]
+----
+
+Solid arrows are dependencies that exist now.
+Dashed arrows show the planned crates, which are not yet created.
+
+== GPUI
+
+GPUI comes only through `gpui-kit`, pinned to 1.0.0, which re-exports GPUI and its components.
+Never add a second, separate `gpui` dependency.
+`docs/decisions/0001-phase-0-gpui-stack.md` records the stack findings, including that `secondary-` shortcuts need `KeyBinding::load` and that shortcuts fire only when focus is inside their key context.
+
+Do no I/O, database queries or heavy computation in `render`.
+Keep input entities alive across renders and subscribe to them once.
+
+== Background queries
+
+`CollectionRows::request()` runs each query on the background executor.
+It uses a generation counter: every request takes a new generation number, and a result is applied only if its generation is still the latest.
+Stale results are discarded, so the latest query wins.
+
+== Selection by item ID
+
+The table keeps the selection by item ID, not by row index.
+The selected item therefore stays selected across sort and filter changes, wherever it lands in the new row order.
+
+== Demo data
+
+`demo.rs` generates the synthetic catalogue.
+It is kept separate from real application data and must stay visibly labelled as demo data.
+
+== Planned crates
+
+`docs/ARCHITECTURE.md` section 2 plans these further crates:
+
+* `crates/storage` -- SQLite worker, repositories, migrations, backup and import.
+* `crates/integrations` -- metadata providers, PostgreSQL and TMDB adapters.
+* `crates/media` -- filesystem scanning, tags, CUE, audio and verification.
+* `crates/platform` -- keychain, dialogs and grants, notifications, camera and OCR.
+* `crates/ui` -- the GPUI shell, feature views and shared controls and theme.
+
+Create each crate only when its owning phase starts; do not scaffold empty crates.
+Compile-time dependencies point inward to the port traits in the domain crate, and the composition root passes service handles to the interface.

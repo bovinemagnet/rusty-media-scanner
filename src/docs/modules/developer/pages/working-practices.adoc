@@ -1,0 +1,28 @@
+= Working practices
+Paul Snow
+:revnumber: 0.0.0
+:description: Test-driven development, safety rules and documentation conventions.
+
+== Test-driven development
+
+New behaviour follows red, green, refactor: write a failing test, make it pass, then tidy.
+For user-interface behaviour, start with a failing `#[gpui_kit::test]`.
+
+UI tests find elements by element ID (for example `search`, `collection-status` and `detail-title`), so keep those IDs stable.
+Call `render_frame` before asserting with `window.find(...)`.
+See xref:building-and-testing.adoc[Building and testing] for how to run the tests.
+
+== Safety rules
+
+* `unsafe_code` is forbidden across the workspace, and `clippy::all` warns.
+* Never open the Flutter app's database or source for writes.
+The migration plan imports a snapshot copy into a separate data directory.
+* Demo data stays visibly labelled and never mixes with real user data.
+* Do not claim persistence, import compatibility, parity or phase completion on the strength of a demo window.
+A phase exit needs the evidence listed in `docs/IMPLEMENTATION_PLAN.md`.
+
+== Where documents live
+
+* Design, planning and decision documents are Markdown files in `docs/`.
+* User and developer documentation is Antora AsciiDoc in `src/docs`, which is this site.
+* `STATUS.md` is the progress checkpoint. Update it after meaningful checkpoints and before ending a session.
