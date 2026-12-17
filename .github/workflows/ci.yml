@@ -84,6 +84,9 @@ jobs:
       - name: Check the sync golden fixtures
         run: python3 tests/fixtures/flutter-golden/sync/check.py
 
+      - name: Check the CUE golden fixtures
+        run: python3 tests/fixtures/flutter-golden/cue/check.py
+
   platform-probe:
     # Phase 0 (P0.3) evidence only: shows whether the GPUI graph compiles on the
     # later platforms. Failures are recorded as blockers, not treated as CI failures.

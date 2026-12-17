@@ -1,0 +1,1193 @@
+{
+ "description": "Inputs for dart_cue 0.1.1 and MyMediaScanner's CUE code (planCueTracks, CueFrameOffsetsParser, CddbDiscIdCalculator, LookupGnudbForRipUseCase), with expectations derived by hand from the Dart source before the generator ran. golden.json records what Flutter returned; check.py requires the expected fields to match exactly.",
+ "cue_directory": "/music/album",
+ "inputs": {
+  "app-sample.cue": {
+   "source": "MyMediaScanner test/fixtures/gnudb/sample.cue",
+   "plan": [
+    {
+     "file": "/music/album/album.flac",
+     "disc": 1,
+     "track": 1,
+     "title": "First Song",
+     "start_ms": 0,
+     "end_ms": 200000
+    },
+    {
+     "file": "/music/album/album.flac",
+     "disc": 1,
+     "track": 2,
+     "title": "Second Song",
+     "start_ms": 200000,
+     "end_ms": 400000
+    },
+    {
+     "file": "/music/album/album.flac",
+     "disc": 1,
+     "track": 3,
+     "title": "Third Song",
+     "start_ms": 400000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "album.flac",
+     0
+    ],
+    [
+     2,
+     "album.flac",
+     15000
+    ],
+    [
+     3,
+     "album.flac",
+     30000
+    ]
+   ],
+   "issues": [],
+   "roundtrip": true,
+   "sha256": "ff51ece68e2553f7b2471d89c1cf1b1c291831e23cea7aef24cde7b31be2a60f"
+  },
+  "cdrdao.cue": {
+   "source": "dart_cue test/fixtures/cdrdao.cue",
+   "plan": [
+    {
+     "file": "/music/album/image.bin",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": 630000
+    },
+    {
+     "file": "/music/album/image.bin",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": 630000,
+     "end_ms": 900000
+    },
+    {
+     "file": "/music/album/image.bin",
+     "disc": 1,
+     "track": 3,
+     "title": null,
+     "start_ms": 900000,
+     "end_ms": 1185000
+    },
+    {
+     "file": "/music/album/image.bin",
+     "disc": 1,
+     "track": 4,
+     "title": null,
+     "start_ms": 1185000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     3,
+     "image.bin",
+     67500
+    ],
+    [
+     4,
+     "image.bin",
+     88875
+    ]
+   ],
+   "issues": [],
+   "roundtrip": true,
+   "note": "planCueTracks keeps the two MODE1 data tracks; the GnuDB offsets parser drops them.",
+   "sha256": "dc8869e44099f4c8d79f90fd0eae2f46aa38a63ec29e4d7c6a9e08dce0dfdad9"
+  },
+  "eac.cue": {
+   "source": "dart_cue test/fixtures/eac.cue",
+   "plan": [
+    {
+     "file": "/music/album/Fictional Band - Imaginary Album.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Opening",
+     "start_ms": 0,
+     "end_ms": 240000
+    },
+    {
+     "file": "/music/album/Fictional Band - Imaginary Album.wav",
+     "disc": 1,
+     "track": 2,
+     "title": "Second Chance",
+     "start_ms": 240000,
+     "end_ms": 445000
+    },
+    {
+     "file": "/music/album/Fictional Band - Imaginary Album.wav",
+     "disc": 1,
+     "track": 3,
+     "title": "Middle Eight",
+     "start_ms": 445000,
+     "end_ms": 672000
+    },
+    {
+     "file": "/music/album/Fictional Band - Imaginary Album.wav",
+     "disc": 1,
+     "track": 4,
+     "title": "Closer",
+     "start_ms": 672000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "Fictional Band - Imaginary Album.wav",
+     0
+    ],
+    [
+     2,
+     "Fictional Band - Imaginary Album.wav",
+     18000
+    ],
+    [
+     3,
+     "Fictional Band - Imaginary Album.wav",
+     33375
+    ],
+    [
+     4,
+     "Fictional Band - Imaginary Album.wav",
+     50400
+    ]
+   ],
+   "issues": [],
+   "roundtrip": true,
+   "sha256": "e5332497933f7fab0d3e4b564622c96e7e294f64ca7a4708acd39074b5cf4829"
+  },
+  "hidden_track.cue": {
+   "source": "dart_cue test/fixtures/hidden_track.cue",
+   "plan": [
+    {
+     "file": "/music/album/hidden.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Visible Opener",
+     "start_ms": 30000,
+     "end_ms": 252493
+    },
+    {
+     "file": "/music/album/hidden.wav",
+     "disc": 1,
+     "track": 2,
+     "title": "Second",
+     "start_ms": 252493,
+     "end_ms": 480000
+    },
+    {
+     "file": "/music/album/hidden.wav",
+     "disc": 1,
+     "track": 3,
+     "title": "Third",
+     "start_ms": 480000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "hidden.wav",
+     2250
+    ],
+    [
+     2,
+     "hidden.wav",
+     18937
+    ],
+    [
+     3,
+     "hidden.wav",
+     36000
+    ]
+   ],
+   "issues": [],
+   "roundtrip": true,
+   "note": "04:12:37 is 252493 ms (37 frames = 493.33 ms, truncated) but 18937 frames exactly. The 30 s hidden track before INDEX 01 of track 1 is in no plan.",
+   "sha256": "d8187d1cafd9b09baf0fe6e3756f74e0ae54066b15283775200c6d3823288b78"
+  },
+  "multi_file.cue": {
+   "source": "dart_cue test/fixtures/multi_file.cue",
+   "plan": [
+    {
+     "file": "/music/album/01 - Prelude.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Prelude",
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/02 - Allegro.wav",
+     "disc": 1,
+     "track": 2,
+     "title": "Allegro",
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/03 - Finale.wav",
+     "disc": 1,
+     "track": 3,
+     "title": "Finale",
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "01 - Prelude.wav",
+     0
+    ],
+    [
+     2,
+     "02 - Allegro.wav",
+     0
+    ],
+    [
+     3,
+     "03 - Finale.wav",
+     0
+    ]
+   ],
+   "issues": [],
+   "roundtrip": true,
+   "sha256": "12265741b356c78569e02c3cdf2d8232cd612fe622491a0af7af3540a68819f5"
+  },
+  "eac-noncompliant-gaps.cue": {
+   "source": "hand-written: EAC 'multiple WAV files with gaps (noncompliant)' layout",
+   "plan": [
+    {
+     "file": "/music/album/01 - One.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "One",
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/01 - One.wav",
+     "disc": 1,
+     "track": 2,
+     "title": "Two",
+     "start_ms": null,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/02 - Two.wav",
+     "disc": 1,
+     "track": 3,
+     "title": "Three",
+     "start_ms": null,
+     "end_ms": null
+    }
+   ],
+   "offsets": {
+    "error": "FormatException: Track 2 has no INDEX 01 entry"
+   },
+   "issues": [
+    [
+     12,
+     "warning",
+     "INDEX outside any TRACK block"
+    ],
+    [
+     17,
+     "warning",
+     "INDEX outside any TRACK block"
+    ],
+    [
+     null,
+     "warning",
+     "TRACK 02: missing INDEX 01"
+    ],
+    [
+     null,
+     "warning",
+     "TRACK 03: missing INDEX 01"
+    ],
+    [
+     null,
+     "warning",
+     "FILE \"03 - Three.wav\" has no tracks"
+    ]
+   ],
+   "roundtrip": true,
+   "note": "Both parsers mishandle this common EAC layout. A FILE line ends the open track, so each INDEX 01 that follows a FILE is dropped. Track 2 really starts at 0 in 02 - Two.wav and track 3 at 0 in 03 - Three.wav.",
+   "sha256": "af7efc6d9a9ce6690707bafe12fd6f5ddd11fed2a34e4dc4b4b3d398470d4b7b"
+  },
+  "lowercase.cue": {
+   "source": "hand-written",
+   "plan": [
+    {
+     "file": "/music/album/lower.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "First",
+     "start_ms": 0,
+     "end_ms": 120000
+    },
+    {
+     "file": "/music/album/lower.wav",
+     "disc": 1,
+     "track": 2,
+     "title": "Second",
+     "start_ms": 120000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [],
+   "issues": [],
+   "roundtrip": true,
+   "note": "dart_cue keywords are case-insensitive; the GnuDB offsets parser's are not, so it finds no tracks.",
+   "sha256": "7e6f97360f3f20b12bf4a865ee929568a5befa94092979b41828cd7a66c74053"
+  },
+  "cr-only.cue": {
+   "source": "hand-written, CR line endings",
+   "plan": [
+    {
+     "file": "/music/album/mac.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": 60000
+    },
+    {
+     "file": "/music/album/mac.wav",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": 60000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [],
+   "issues": [],
+   "roundtrip": true,
+   "note": "dart_cue accepts CR-only line endings; the GnuDB offsets parser splits on \\r?\\n only, sees one line and finds no tracks.",
+   "sha256": "733d7dfd8f999bc00315ccf4911dcc97fed6afda3f2dd4e8528b06e1f0657d7b"
+  },
+  "crlf.cue": {
+   "source": "hand-written, CRLF line endings",
+   "plan": [
+    {
+     "file": "/music/album/win.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": 90000
+    },
+    {
+     "file": "/music/album/win.wav",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": 90000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "win.wav",
+     0
+    ],
+    [
+     2,
+     "win.wav",
+     6750
+    ]
+   ],
+   "issues": [],
+   "roundtrip": true,
+   "sha256": "57210b7c95a3c9372128932e9d6cbdf8689c871d8d2c3784c293cce41e8736ee"
+  },
+  "bad-msf.cue": {
+   "source": "hand-written",
+   "plan": [
+    {
+     "file": "/music/album/range.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/range.wav",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": null,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/range.wav",
+     "disc": 1,
+     "track": 3,
+     "title": null,
+     "start_ms": null,
+     "end_ms": 540986
+    },
+    {
+     "file": "/music/album/range.wav",
+     "disc": 1,
+     "track": 4,
+     "title": null,
+     "start_ms": 540986,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "range.wav",
+     0
+    ],
+    [
+     2,
+     "range.wav",
+     18000
+    ],
+    [
+     3,
+     "range.wav",
+     31575
+    ],
+    [
+     4,
+     "range.wav",
+     40574
+    ]
+   ],
+   "issues": [
+    [
+     6,
+     "warning",
+     "malformed INDEX timestamp \"03:60:00\""
+    ],
+    [
+     8,
+     "warning",
+     "malformed INDEX timestamp \"07:00:75\""
+    ],
+    [
+     null,
+     "warning",
+     "TRACK 02: missing INDEX 01"
+    ],
+    [
+     null,
+     "warning",
+     "TRACK 03: missing INDEX 01"
+    ]
+   ],
+   "roundtrip": true,
+   "note": "dart_cue drops out-of-range seconds and frames, so track 1 loses its end and track 3 keeps an end with no start. The GnuDB offsets parser does no range check: 03:60:00 becomes 04:00:00.",
+   "sha256": "a3b0051cb42fb90e74fb4c2020e51cf66ec5b4e1c88bd2b3608b282b360a5941"
+  },
+  "malformed.cue": {
+   "source": "hand-written",
+   "plan": [
+    {
+     "file": "/music/album/m.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 133,
+     "end_ms": 60000
+    },
+    {
+     "file": "/music/album/m.wav",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": 60000,
+     "end_ms": 30000
+    },
+    {
+     "file": "/music/album/m.wav",
+     "disc": 1,
+     "track": 3,
+     "title": null,
+     "start_ms": 30000,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "m.wav",
+     10
+    ],
+    [
+     2,
+     "m.wav",
+     4500
+    ],
+    [
+     3,
+     "m.wav",
+     2250
+    ]
+   ],
+   "issues": [
+    [
+     2,
+     "warning",
+     "INDEX outside any TRACK block"
+    ],
+    [
+     5,
+     "warning",
+     "unknown FLAGS token \"BOGUS\""
+    ],
+    [
+     7,
+     "warning",
+     "duplicate INDEX 01 (later value wins)"
+    ],
+    [
+     8,
+     "warning",
+     "malformed TRACK command (track number must be numeric)"
+    ],
+    [
+     12,
+     "warning",
+     "unrecognised line (ignored)"
+    ],
+    [
+     null,
+     "warning",
+     "TRACK 03: INDEX 01 does not increase monotonically"
+    ]
+   ],
+   "roundtrip": true,
+   "note": "Track 2's end is before its start, so its duration is negative. ISRC is upper-cased (abcde1234567 becomes valid).",
+   "sha256": "73353bc4721e035407188ff7454db60c115aeb4d97c1237d234286463563bebc"
+  },
+  "file-quoted-no-type.cue": {
+   "source": "hand-written",
+   "plan": [
+    {
+     "file": "/music/album/\"a",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "a b.wav",
+     0
+    ]
+   ],
+   "issues": [
+    [
+     2,
+     "warning",
+     "unknown FILE type \"B.WAV\"\" (defaulting to WAVE)"
+    ]
+   ],
+   "roundtrip": true,
+   "note": "dart_cue's FILE pattern requires a type token, so a quoted name with a space and no type splits inside the quotes: the filename becomes '\"a'. The GnuDB offsets parser reads 'a b.wav'.",
+   "sha256": "00d403789a42e759abb5f3a8b3251ebd413333a8ccf4696d3149292909ec185c"
+  },
+  "file-unquoted-no-type.cue": {
+   "source": "hand-written",
+   "plan": [
+    {
+     "file": "/music/album",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "bare.wav",
+     0
+    ]
+   ],
+   "issues": [
+    [
+     2,
+     "warning",
+     "unrecognised line (ignored)"
+    ],
+    [
+     null,
+     "warning",
+     "FILE entry has empty filename"
+    ]
+   ],
+   "roundtrip": true,
+   "note": "dart_cue ignores 'FILE bare.wav', so the track lands in a FILE with an empty name and planCueTracks points it at the CUE directory itself.",
+   "sha256": "4490ba71bcf7e10aa87e62fcd128abeb8de6db356039663d25d30a60fe6f60ce"
+  },
+  "track-before-file.cue": {
+   "source": "hand-written",
+   "plan": [
+    {
+     "file": "/music/album",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": {
+    "error": "FormatException: Track 1 declared before any FILE"
+   },
+   "issues": [
+    [
+     null,
+     "warning",
+     "FILE entry has empty filename"
+    ]
+   ],
+   "roundtrip": true,
+   "sha256": "c3279b6e626d100372230d421666276277ecbfa4558e033af88a74e0fbcc502f"
+  },
+  "index00-only.cue": {
+   "source": "hand-written",
+   "plan": [
+    {
+     "file": "/music/album/z.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/z.wav",
+     "disc": 1,
+     "track": 2,
+     "title": null,
+     "start_ms": null,
+     "end_ms": null
+    }
+   ],
+   "offsets": {
+    "error": "FormatException: Track 2 has no INDEX 01 entry"
+   },
+   "issues": [
+    [
+     null,
+     "warning",
+     "TRACK 02: missing INDEX 01"
+    ]
+   ],
+   "roundtrip": true,
+   "sha256": "2c90872691b837c1df0157c90248f587a42a7062eb36b0e79c7bcd1d9a85d382"
+  },
+  "paths-disc2.cue": {
+   "source": "hand-written",
+   "plan": [
+    {
+     "file": "/music/shared/a.wav",
+     "disc": 2,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    },
+    {
+     "file": "/music/album/sub\\b.wav",
+     "disc": 2,
+     "track": 2,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "../shared/a.wav",
+     0
+    ],
+    [
+     2,
+     "sub\\b.wav",
+     0
+    ]
+   ],
+   "issues": [],
+   "roundtrip": true,
+   "note": "POSIX path rules: '..' is normalised away and a backslash is an ordinary character. Windows behaviour is not covered.",
+   "sha256": "114ca4754bd0ea162945daf04e18f8dd65f43db8496c1486ba960b7f6047716a"
+  },
+  "discnumber-slash.cue": {
+   "source": "hand-written",
+   "plan": [
+    {
+     "file": "/music/album/s.wav",
+     "disc": 1,
+     "track": 1,
+     "title": null,
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "offsets": [
+    [
+     1,
+     "s.wav",
+     0
+    ]
+   ],
+   "issues": [],
+   "roundtrip": true,
+   "note": "REM DISCNUMBER 1/2 does not parse as an int, so the disc defaults to 1.",
+   "sha256": "00cbe11e82788ffabda0d2c51e5746d4a0fda78378a00a32a4d4601f7dc68814"
+  },
+  "latin1.cue": {
+   "source": "hand-written, ISO-8859-1 without BOM",
+   "plan": [
+    {
+     "file": "/music/album/café.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Façade",
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "sheet": {
+    "performer": "Björk",
+    "title": "Café quote"
+   },
+   "offsets": {
+    "error": "FileSystemException: Failed to decode data using encoding 'utf-8'"
+   },
+   "issues": null,
+   "roundtrip": true,
+   "note": "Invalid UTF-8 falls back to Latin-1, not Windows-1252: byte 0x92 becomes the C1 control U+0092, not a curly quote. The GnuDB offsets parser reads strict UTF-8 and fails.",
+   "sha256": "d65f0a8b447648bf35d3de07a2fc5665b72482ad737e4dbccacb605fcac276cf"
+  },
+  "utf8-bom.cue": {
+   "source": "hand-written, UTF-8 with BOM",
+   "plan": [
+    {
+     "file": "/music/album/café.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Façade",
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "sheet": {
+    "performer": "Björk",
+    "title": "日本 ’quote’"
+   },
+   "offsets": [
+    [
+     1,
+     "café.wav",
+     0
+    ]
+   ],
+   "issues": [],
+   "roundtrip": true,
+   "note": "The issues come from parsing the text with the BOM still in it. Dart's String.trim removes U+FEFF; Rust's str::trim does not.",
+   "sha256": "eeff508d88f95a77c71b45ee36f4c242a73579d2246934c74e7a76cfca5280b7"
+  },
+  "utf16le-bom.cue": {
+   "source": "hand-written, UTF-16 LE with BOM and CRLF",
+   "plan": [
+    {
+     "file": "/music/album/café.wav",
+     "disc": 1,
+     "track": 1,
+     "title": "Façade",
+     "start_ms": 0,
+     "end_ms": null
+    }
+   ],
+   "sheet": {
+    "performer": "Björk",
+    "title": "日本 ’quote’"
+   },
+   "offsets": {
+    "error": "FileSystemException: Failed to decode data using encoding 'utf-8'"
+   },
+   "issues": null,
+   "roundtrip": true,
+   "sha256": "beaea695668ff46697937f351d1ad07adc159999d61f5e823e3764aee3253166"
+  }
+ },
+ "msf_parse": {
+  "00:00:00": 0,
+  "00:00:01": 13,
+  "00:00:02": 26,
+  "00:00:03": 40,
+  "00:00:04": 53,
+  "00:00:05": 66,
+  "00:00:06": 80,
+  "00:00:07": 93,
+  "00:00:08": 106,
+  "00:00:09": 120,
+  "00:00:10": 133,
+  "00:00:11": 146,
+  "00:00:12": 160,
+  "00:00:13": 173,
+  "00:00:14": 186,
+  "00:00:15": 200,
+  "00:00:16": 213,
+  "00:00:17": 226,
+  "00:00:18": 240,
+  "00:00:19": 253,
+  "00:00:20": 266,
+  "00:00:21": 280,
+  "00:00:22": 293,
+  "00:00:23": 306,
+  "00:00:24": 320,
+  "00:00:25": 333,
+  "00:00:26": 346,
+  "00:00:27": 360,
+  "00:00:28": 373,
+  "00:00:29": 386,
+  "00:00:30": 400,
+  "00:00:31": 413,
+  "00:00:32": 426,
+  "00:00:33": 440,
+  "00:00:34": 453,
+  "00:00:35": 466,
+  "00:00:36": 480,
+  "00:00:37": 493,
+  "00:00:38": 506,
+  "00:00:39": 520,
+  "00:00:40": 533,
+  "00:00:41": 546,
+  "00:00:42": 560,
+  "00:00:43": 573,
+  "00:00:44": 586,
+  "00:00:45": 600,
+  "00:00:46": 613,
+  "00:00:47": 626,
+  "00:00:48": 640,
+  "00:00:49": 653,
+  "00:00:50": 666,
+  "00:00:51": 680,
+  "00:00:52": 693,
+  "00:00:53": 706,
+  "00:00:54": 720,
+  "00:00:55": 733,
+  "00:00:56": 746,
+  "00:00:57": 760,
+  "00:00:58": 773,
+  "00:00:59": 786,
+  "00:00:60": 800,
+  "00:00:61": 813,
+  "00:00:62": 826,
+  "00:00:63": 840,
+  "00:00:64": 853,
+  "00:00:65": 866,
+  "00:00:66": 880,
+  "00:00:67": 893,
+  "00:00:68": 906,
+  "00:00:69": 920,
+  "00:00:70": 933,
+  "00:00:71": 946,
+  "00:00:72": 960,
+  "00:00:73": 973,
+  "00:00:74": 986,
+  "00:60:00": null,
+  "00:00:75": null,
+  "-1:00:00": null,
+  "00:00:-1": null,
+  "1:2:3": 62040,
+  "100:00:00": 6000000,
+  "+1:00:00": 60000,
+  "00:00:0x10": 213,
+  " 1:00:00": 60000,
+  "00:00": null,
+  "aa:00:00": null,
+  "00:00:00:00": null,
+  "74:59:74": 4499986
+ },
+ "msf_format": {
+  "0": "00:00:00",
+  "6": "00:00:00",
+  "7": "00:00:01",
+  "999": "00:01:00",
+  "-6": "00:00:00",
+  "-1000": "-00:01:00",
+  "252493": "04:12:37",
+  "6000000": "100:00:00",
+  "13": "00:00:01",
+  "26": "00:00:02",
+  "40": "00:00:03",
+  "53": "00:00:04",
+  "66": "00:00:05",
+  "80": "00:00:06",
+  "93": "00:00:07",
+  "106": "00:00:08",
+  "120": "00:00:09",
+  "133": "00:00:10",
+  "146": "00:00:11",
+  "160": "00:00:12",
+  "173": "00:00:13",
+  "186": "00:00:14",
+  "200": "00:00:15",
+  "213": "00:00:16",
+  "226": "00:00:17",
+  "240": "00:00:18",
+  "253": "00:00:19",
+  "266": "00:00:20",
+  "280": "00:00:21",
+  "293": "00:00:22",
+  "306": "00:00:23",
+  "320": "00:00:24",
+  "333": "00:00:25",
+  "346": "00:00:26",
+  "360": "00:00:27",
+  "373": "00:00:28",
+  "386": "00:00:29",
+  "400": "00:00:30",
+  "413": "00:00:31",
+  "426": "00:00:32",
+  "440": "00:00:33",
+  "453": "00:00:34",
+  "466": "00:00:35",
+  "480": "00:00:36",
+  "493": "00:00:37",
+  "506": "00:00:38",
+  "520": "00:00:39",
+  "533": "00:00:40",
+  "546": "00:00:41",
+  "560": "00:00:42",
+  "573": "00:00:43",
+  "586": "00:00:44",
+  "600": "00:00:45",
+  "613": "00:00:46",
+  "626": "00:00:47",
+  "640": "00:00:48",
+  "653": "00:00:49",
+  "666": "00:00:50",
+  "680": "00:00:51",
+  "693": "00:00:52",
+  "706": "00:00:53",
+  "720": "00:00:54",
+  "733": "00:00:55",
+  "746": "00:00:56",
+  "760": "00:00:57",
+  "773": "00:00:58",
+  "786": "00:00:59",
+  "800": "00:00:60",
+  "813": "00:00:61",
+  "826": "00:00:62",
+  "840": "00:00:63",
+  "853": "00:00:64",
+  "866": "00:00:65",
+  "880": "00:00:66",
+  "893": "00:00:67",
+  "906": "00:00:68",
+  "920": "00:00:69",
+  "933": "00:00:70",
+  "946": "00:00:71",
+  "960": "00:00:72",
+  "973": "00:00:73",
+  "986": "00:00:74"
+ },
+ "cddb_lookup": [
+  {
+   "id": "single-image",
+   "cue": "app-sample.cue",
+   "durations_ms": [
+    200000,
+    200000,
+    180000
+   ],
+   "expected": {
+    "disc_id": "0c024403",
+    "frame_offsets": [
+     150,
+     15150,
+     30150
+    ],
+    "total_seconds": 582
+   }
+  },
+  {
+   "id": "eac-single-image",
+   "cue": "eac.cue",
+   "durations_ms": [
+    240000,
+    205000,
+    227000,
+    250000
+   ],
+   "expected": {
+    "disc_id": "2a039a04",
+    "frame_offsets": [
+     150,
+     18150,
+     33525,
+     50550
+    ],
+    "total_seconds": 924
+   }
+  },
+  {
+   "id": "per-track-files",
+   "cue": "multi_file.cue",
+   "durations_ms": [
+    300000,
+    412345,
+    199999
+   ],
+   "expected": {
+    "disc_id": "13039003",
+    "frame_offsets": [
+     150,
+     22650,
+     53575
+    ],
+    "total_seconds": 914
+   },
+   "note": "Each duration is truncated to whole frames (412345 ms gives 30925 frames) before it is added to the next file's start."
+  },
+  {
+   "id": "hidden-track",
+   "cue": "hidden_track.cue",
+   "durations_ms": [
+    222493,
+    227507,
+    200000
+   ],
+   "expected": {
+    "disc_id": "1e026b03",
+    "frame_offsets": [
+     2400,
+     19087,
+     36150
+    ],
+    "total_seconds": 651
+   },
+   "note": "The lead-out is 150 plus the summed durations, so the 30 s before track 1's INDEX 01 is not counted: the lead-out comes out 2250 frames early relative to the image."
+  },
+  {
+   "id": "data-tracks-mismatch",
+   "cue": "cdrdao.cue",
+   "durations_ms": [
+    630000,
+    270000,
+    285000,
+    240000
+   ],
+   "expected": {
+    "error": "CUE has 2 tracks but album has 4"
+   }
+  },
+  {
+   "id": "data-tracks-audio-only",
+   "cue": "cdrdao.cue",
+   "durations_ms": [
+    285000,
+    240000
+   ],
+   "expected": {
+    "throws": "ArgumentError(leadoutFrame): must be strictly greater than the last track offset"
+   },
+   "note": "The lead-out is 150 plus the summed audio durations (39525), which is before the last audio track's offset (89025) because the data tracks come first. CddbDiscIdCalculator throws ArgumentError, an Error the use case does not catch, so the lookup fails with an uncaught exception instead of returning GnudbLookupError. The first hand-derived expectation (a disc ID) was wrong; corrected after the generator ran."
+  },
+  {
+   "id": "noncompliant-gaps",
+   "cue": "eac-noncompliant-gaps.cue",
+   "durations_ms": [
+    250000,
+    180000,
+    200000
+   ],
+   "expected": {
+    "error": "Failed to parse CUE sheet: FormatException: Track 2 has no INDEX 01 entry"
+   }
+  },
+  {
+   "id": "lowercase-no-tracks",
+   "cue": "lowercase.cue",
+   "durations_ms": [
+    120000,
+    100000
+   ],
+   "expected": {
+    "error": "CUE sheet contains no audio tracks"
+   }
+  },
+  {
+   "id": "zero-duration",
+   "cue": "crlf.cue",
+   "durations_ms": [
+    90000,
+    0
+   ],
+   "expected": {
+    "error": "Track 2 is missing a valid duration"
+   }
+  }
+ ],
+ "cddb_calculator": [
+  {
+   "id": "one-track",
+   "frame_offsets": [
+    150
+   ],
+   "leadout": 4650,
+   "expected": "02003c01"
+  },
+  {
+   "id": "empty",
+   "frame_offsets": [],
+   "leadout": 150,
+   "expected": {
+    "error": "ArgumentError(frameOffsets): must not be empty"
+   }
+  },
+  {
+   "id": "not-ascending",
+   "frame_offsets": [
+    150,
+    150
+   ],
+   "leadout": 300,
+   "expected": {
+    "error": "ArgumentError(frameOffsets): must be strictly ascending"
+   }
+  },
+  {
+   "id": "leadout-not-after-last",
+   "frame_offsets": [
+    150
+   ],
+   "leadout": 150,
+   "expected": {
+    "error": "ArgumentError(leadoutFrame): must be strictly greater than the last track offset"
+   }
+  }
+ ]
+}

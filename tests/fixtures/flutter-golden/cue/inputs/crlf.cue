@@ -1,0 +1,6 @@
+TITLE "Windows"
+FILE "win.wav" WAVE
+  TRACK 01 AUDIO
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    INDEX 01 01:30:00

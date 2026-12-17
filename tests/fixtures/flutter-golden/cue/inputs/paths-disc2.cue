@@ -1,0 +1,8 @@
+REM DISCNUMBER 2
+TITLE "Disc Two"
+FILE "../shared/a.wav" WAVE
+  TRACK 01 AUDIO
+    INDEX 01 00:00:00
+FILE "sub\b.wav" WAVE
+  TRACK 02 AUDIO
+    INDEX 01 00:00:00
