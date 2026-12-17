@@ -31,6 +31,7 @@ python3 tests/fixtures/flutter-schema-27/verify.py   # checks schema 27 = schema
 python3 tests/fixtures/flutter-golden/sync/check.py   # Flutter sync merge/conflict/key-case goldens and sync_log wire format
 python3 tests/fixtures/flutter-golden/cue/check.py    # dart_cue, planCueTracks and GnuDB disc ID goldens
 python3 tests/fixtures/flutter-golden/audio/check.py  # AccurateRip, FLAC, rip-log and defect goldens (own AccurateRip oracle)
+python3 tests/real-window/check.py                   # drives the real debug window through Kit's driver (macOS desktop session)
 cargo deny check                                     # licences, advisories, bans and sources (deny.toml)
 gradle25w antora                                     # builds the Antora docs in src/docs to build/site (fails on warnings)
 ```

@@ -50,6 +50,11 @@ jobs:
       - name: GPUI interaction tests
         run: cargo test -p rusty-media-scanner --features ui-tests --locked
 
+      # Non-blocking until hosted runners are shown to support a driven window.
+      - name: Real-window checks (Kit driver)
+        continue-on-error: true
+        run: python3 tests/real-window/check.py
+
   dependency-policy:
     # deny.toml: allowed licences, RustSec advisories, bans and crate sources (P0.3).
     name: Licences, advisories and sources

@@ -13,6 +13,7 @@ cargo check --workspace                                # fast compile check
 cargo run                                              # run the desktop app
 cargo test -p scanner-domain                           # domain unit tests (no GPUI)
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests
+python3 tests/real-window/check.py                     # drive the real debug window (macOS desktop session)
 cargo clippy --workspace --all-targets                 # lint
 cargo deny check                                       # licences, advisories and sources
 python3 tests/fixtures/flutter-schema-26-populated/verify.py  # check the fixture snapshot
@@ -35,6 +36,37 @@ In a sandbox, Cargo's network access can fail on DNS lookups.
 The GPUI interaction tests live in `apps/desktop/src/app.rs`.
 They are compiled only with `--features ui-tests`, which enables `gpui-kit/test-support`.
 Without the feature, `cargo test` on the desktop crate silently skips them.
+
+=== Real-window checks
+
+The `tests/real-window/check.py` script drives the real debug window, which the GPUI interaction tests cannot do.
+It builds the debug app with the desktop crate's `driver` feature, which forwards to GPUI Kit's `gpui-kit/driver` feature.
+It then runs the app with the environment variable `GPUI_KIT_DRIVER=stdin` and sends one line-protocol command per step: find, key, type, click, wait, screenshot and quit.
+It checks each JSON reply against the expected accessibility facts: role, label, value and focused state.
+
+The script has 50 steps (53 when it takes screenshots), which cover these behaviours:
+
+* ⌘F focuses the search input.
+* Typing 千 filters the 10,000 demo rows to 1,250.
+* Down moves into the results.
+* F1 opens the help dialog, and Esc closes it.
+* The 100,000-row stress toggle works, and the table scrolls to the end of the 100,000 rows.
+* The keyboard path of the add-item dialog works: Enter on an empty form shows the error with the alert role, Tab moves to Barcode, and Enter adds the item.
+
+An optional argument names a directory for screenshots:
+
+[source,sh]
+----
+python3 tests/real-window/check.py /tmp/shots
+----
+
+The script needs a macOS desktop session.
+The driver works only in debug builds.
+It does not take focus or move the pointer.
+It runs the real window and renderer in the background, but dispatches input through GPUI itself, not through macOS events.
+It therefore does not exercise the OS input method, the system clipboard, the system text size or VoiceOver, so those remain manual checks.
+
+In continuous integration, the script runs as a non-blocking step in the macOS job.
 
 === Running a single test
 
@@ -69,7 +101,7 @@ It measures the in-memory `query()` function only, so it is a prototype baseline
 
 `.github/workflows/ci.yml` runs on pushes to `main` and on every pull request.
 
-* A required job on Apple Silicon macOS runs clippy with `-D warnings` (with and without the UI test configuration), the domain tests and the GPUI interaction tests.
+* A required job on Apple Silicon macOS runs clippy with `-D warnings` (with and without the UI test configuration), the domain tests and the GPUI interaction tests. It also runs the real-window checks as a non-blocking step.
 * Windows and Linux jobs run `cargo check --workspace --all-targets` as compile probes. They are non-blocking (`continue-on-error`), so read their logs rather than relying on a green tick.
 * A "Licences, advisories and sources" job on `ubuntu-latest` runs `cargo deny check` through `EmbarkStudios/cargo-deny-action`. See <<Dependency policy>>.
 * A "Fixtures" job on `ubuntu-latest` runs all five fixture checks: `python3 tests/fixtures/flutter-schema-26-populated/verify.py` for the populated schema-26 snapshot, `python3 tests/fixtures/flutter-schema-27/verify.py` for the schema-27 DDL, `python3 tests/fixtures/flutter-golden/sync/check.py` for the sync golden fixtures, `python3 tests/fixtures/flutter-golden/cue/check.py` for the CUE sheet golden fixtures and `python3 tests/fixtures/flutter-golden/audio/check.py` for the audio golden fixtures. See <<Test fixtures>>.
@@ -137,6 +169,12 @@ The decision record `docs/decisions/0002-audio-and-cue-algorithm-inventory.md` l
 The fixture READMEs are Markdown files in the repository, outside this site.
 
 The Rust importer must accept both schema 26 and schema 27.
+
+== Phase 0 spikes
+
+The `spikes/` directory holds the standalone Phase 0 spike packages.
+Each one is its own Cargo workspace, built from its own directory, and none is part of the app.
+The results and the resulting decisions are recorded in `docs/decisions/0003-phase-0-native-spikes.md` in the repository, which is Markdown outside this site.
 
 == Formatting
 

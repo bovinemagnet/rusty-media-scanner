@@ -15,4 +15,5 @@ Observations:
 - The em dash comes back as a hyphen.
 - The Japanese line is not returned. Like Flutter, the request sets no `recognitionLanguages`, so this matches Flutter's behaviour. Supporting Japanese would be a product decision, not a port requirement.
 - **Unsafe code:** the Rust side needs two `unsafe` blocks, `VNImageRequestHandler::initWithURL_options` and `boundingBox`. Everything else in `objc2-vision` 0.3.2 used here is a safe binding. The workspace forbids `unsafe_code`, so production OCR needs one of two things: a small platform crate with a recorded exception, or safe wrappers upstream.
+- **EXIF orientation:** on a JPEG whose pixels are rotated 90° with EXIF orientation 6 (made from `label.png` with ImageMagick and `exiftool -Orientation#=6`, not committed), both paths read the ISBN and price and agree byte for byte.
 - **Image loading:** the Rust path loads the image through ImageIO by URL, while Flutter goes through `NSImage`. The results are identical on these samples.

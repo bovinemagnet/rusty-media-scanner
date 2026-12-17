@@ -1,6 +1,6 @@
 # Implementation checkpoint
 
-Updated: 2026-12-18 (third session, re-baselined to Flutter `456c25d`, schema 27). **Read this first when resuming.**
+Updated: 2026-12-18 (fourth session: Phase 0 exit work; PRs #12–#15 stacked). **Read this first when resuming.**
 
 ## Current goal
 
@@ -21,14 +21,16 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The cu
   - selection kept by item ID across sort and filter changes;
   - ⌘F/Ctrl+F focuses search, F1 or the Help button opens the help dialog, and Kit restores focus when the dialog closes;
   - Down from search moves into the results, and the Kit table handles the arrow, Home/End and Page keys;
-  - a sidebar "Stress test: 100,000 rows" toggle.
+  - a sidebar "Stress test: 100,000 rows" toggle;
+  - an accessible add-item dialog (labelled fields, alert-role errors, keyboard-only completion, session-only rows).
+- Scripted real-window checks through Kit's driver (`tests/real-window/check.py`) and the Phase 0 spikes in `spikes/` (decision record 0003).
 - Synthetic demo generator, kept separate from real application data. There is no persistence or migration yet.
 - Phase 0 decision record started: `docs/decisions/0001-phase-0-gpui-stack.md`. It holds the GPUI findings, including that `secondary-` needs `KeyBinding::load` and that shortcuts need a focused root handle.
 
 ### Validation (2026-12-17)
 
 - `cargo test -p scanner-domain --offline`: 4/4 pass.
-- `cargo test -p rusty-media-scanner --features ui-tests --offline`: 11/11 pass. Nine were written test-first and seen failing. Two are characterisation tests that passed on first run and record Kit behaviour: clipboard shortcuts, and a small window at 2× display scale.
+- `cargo test -p rusty-media-scanner --features ui-tests --offline`: 11/11 passed on 2026-12-17; 15/15 after the add-item form (2026-12-18). Nine were written test-first and seen failing. Two are characterisation tests that passed on first run and record Kit behaviour: clipboard shortcuts, and a small window at 2× display scale.
 - **Harness evidence only:** IME composition (Down passes through while composing; committed 千 finds the item), clipboard and display scale. These use Kit's test platform, not the OS IME, system clipboard or real displays. The PRD's text-size setting is untested and remains open.
 - **Prototype query baseline (not N03 sign-off):** `cargo test -p scanner-domain --release -- --ignored --nocapture n03` on an Apple M4 Pro. In-memory `query()`: 10,000 items p50 0.12 ms, p95 1.2 ms; 100,000 items p50 2.1 ms, p95 12.7 ms. N03 stays open until the SQLite/FTS5 path exists.
 - **Schema fixture:** `tests/fixtures/flutter-schema-26/schema.sql` was created by Drift's real `onCreate` in a scratch clone of `10991ed` (live Flutter repo untouched). It has `user_version` 26, passes `integrity_check`, and has 19 tables plus FTS5 with 4 triggers and 10 explicit indexes. The SQL rebuilds an identical schema (same `sqlite_master` hash).
@@ -41,6 +43,7 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The cu
 - **Audio golden fixtures (P0.5):** `tests/fixtures/flutter-golden/audio/` pins `dart_accuraterip` 0.0.5, `dart_flac` 0.0.7, `dart_metaflac` 0.0.3, `dart_rip_log` 0.2.0, `audio_defect_detector` 0.4.0 and `AnalyseRipQualityUseCase`. `check.py` uses independent oracles (its own AccurateRip implementation, the `flac` encoder's source PCM, and the log author's expected JSON) and runs in CI. The probes confirmed four app bugs: CUE single-image rips analysed as whole images, UTF-16 EAC logs ignored, multi-disc albums treated as one disc, and non-CD formats mislabelled for the detector. Decision record 0002 lists what to port and which crates to evaluate.
 - **Licences (P0.3):** `cargo deny check` passes. The release graph has 610 crates, all from crates.io, all with SPDX licences. MPL-2.0 is allowed only for `cbindgen`, `dwrote` and `option-ext`; Lucide icons (ISC/MIT) are bundled and need attribution, and no fonts ship. The obligations table is in decision record 0001, and CI enforces the policy in the "Licences, advisories and sources" job.
 - **Accessible form and P0.1 (2026-12-18):** an add-item dialog with labelled fields, alert-role validation errors and keyboard-only completion (UI tests now 15/15). The full Flutter suite at `456c25d` with Flutter 3.50.1: 1,892 passed, 0 failed, 3 skipped (live Postgres). Preference and secure-storage keys are inventoried in source audit §3a.
+- **Real-window checks (2026-12-18):** `tests/real-window/check.py` passes locally (50 steps) and on GitHub's hosted Apple Silicon runner (run 50160933659), as a non-blocking step. Make it blocking after a few more green runs.
 - **Native spikes (P0.4, 2026-12-18):** see decision record 0003. FLAC (claxon and symphonia) matches the golden hashes. symphonia seeks FLAC sample-exactly, and MP3 too with two frames of pre-roll. Vision OCR from Rust is byte-identical to Flutter's Swift path. The login keychain works; the data-protection keychain needs a signing identity.
 - `cargo clippy --workspace --all-targets` and `cargo clippy -p rusty-media-scanner --features ui-tests --all-targets`: no warnings.
 - The real window was built and launched on macOS 27.2.1 (arm64). It rendered correctly, with 10,000 rows and a query time of 11 ms in a debug build. **Not yet checked in the real window:** keyboard shortcuts, 100,000-row mode, IME, clipboard, text scale and VoiceOver. These have only been exercised in the test harness, or not at all.
@@ -49,7 +52,7 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. The cu
 
 ## Next steps, in order
 
-1. Real-window checks: ⌘F, F1, Down into results, arrow navigation, panel resizing, the stress toggle, a real IME (Japanese candidate window plus Down), the system clipboard, text size and VoiceOver table/dialog navigation. Record the results in decision record 0001.
+1. Scripted (`tests/real-window/check.py`, 50 steps, 2026-12-18): shortcuts, Down and arrow navigation, help, the 100,000-row toggle and scrolling, and the add-item dialog, all with GPUI-level input in the real window. Still manual (macOS keyboard delivery and system services): ⌘F, F1, Down into results, arrow navigation, panel resizing, the stress toggle, a real IME (Japanese candidate window plus Down), the system clipboard, text size and VoiceOver table/dialog navigation. Record the results in decision record 0001.
    - Kit's `driver` feature (`GPUI_KIT_DRIVER=stdin`; see `src/driver/command.rs` and `tests/driver_native.rs`) drives a real debug build without taking focus, so it may script the keyboard checks. A real IME and VoiceOver still need manual checks.
 2. Don't add persistence to the prototype; window and view settings arrive with Phase 1 storage.
 3. P0.5 is done apart from one confirmation. The audio fixtures are in `tests/fixtures/flutter-golden/audio/` and the inventory is [decision record 0002](docs/decisions/0002-audio-and-cue-algorithm-inventory.md). The owner must confirm that the Rust AccurateRip port can be Apache-2.0 (the Dart source is GPL-3.0 and was written by consulting whipper). Four app bugs in `AnalyseRipQualityUseCase` are listed in the audio fixture README but not filed; add them to the final ask. Confirm the probable sync bug (MyMediaScanner#157) against a real Postgres. Keep any SQLite crate out until Phase 1.
@@ -68,17 +71,17 @@ The user set the goal "finish Phase 0" (2026-12-18). Each clause of P0.1–P0.6 
 | P0.1 preference and secure-storage keys | Done: source audit §3a (31 preference keys, 22 secure keys, migration consequences, four defects not filed) | — |
 | P0.1 run Flutter tests, record failures | Done: at `456c25d` with Flutter 3.50.1, 1,892 passed, 0 failed, 3 skipped (the live Postgres cursor tests in `postgres_change_cursor_live_test.dart`, which need `MMS_TEST_PG_PORT`) | — |
 | P0.2 window, sidebar, inputs, table, detail, dialog, image thumbnail, keys | Done in the prototype (thumbnail is the demo SVG cover); 15 UI tests | — |
-| P0.2 10,000 and 100,000 rows | Harness and query baseline done; real-window scroll check open | agent (Kit driver) |
-| P0.2 text scaling, Unicode/IME, clipboard, focus | Harness done; real IME, system text size and system clipboard open | **user** (IME, text size), agent (clipboard via driver) |
+| P0.2 10,000 and 100,000 rows | Done: harness tests, query baseline, and the real window via Kit's driver (`tests/real-window/check.py`) | — |
+| P0.2 text scaling, Unicode/IME, clipboard, focus | Harness done; real-window Unicode typing and focus checked through the driver (GPUI-level input). A visible-window ⌘F/F1/Down pass, a real IME, the system text size and the system clipboard need a person | **user** |
 | Exit gate: one accessible form | Done: the add-item dialog has labelled fields and announces validation errors with the `Alert` role (four UI tests assert the AccessKit roles and labels the elements write, keyboard-only completion (Tab through fields and buttons, Enter to submit or to show the error), focus return after closing, and that a search or filter hiding the new item is cleared). Whether VoiceOver speaks them is part of the VoiceOver check | — |
-| Exit gate: VoiceOver navigation | Open | **user** |
-| P0.3 dependency decision | Done apart from real-window evidence | agent |
+| Exit gate: VoiceOver navigation | Open. The AccessKit macOS adapter is attached to each window (record 0001), so the tree is exposed | **user** |
+| P0.3 dependency decision | Record 0001 proposed with the real-window evidence; accept after the manual checks | **user** (manual checks) |
 | P0.4 keychain | Spike done (record 0003): the login keychain works from safe Rust; the data-protection keychain (Flutter's) needs team-signed entitlements. Packaged access needs a signing identity | **user** (certificate, keychain choice) |
 | P0.4 persistent macOS folder grant | Sandboxed spike built and launches; `spikes/native-access/check.sh folder` needs a person to choose a folder | **user** (run the check; sandbox decision) |
 | P0.4 camera frame capture | Spike built; `check.sh camera` needs prompt approval and a real camera (only virtual cameras here) | **user** |
 | P0.4 Vision OCR on a sample | Done: Rust output byte-identical to Flutter's Swift path on four samples | — |
 | P0.4 audio backends: FLAC/MP3, CUE seeking, ReplayGain | Done: claxon and symphonia match the golden hashes; symphonia seeks sample-exactly (MP3 with two frames of pre-roll); MP3 within 1 LSB of mpg123; tags read correctly. Adopting symphonia needs an MPL-2.0 decision | **user** (MPL-2.0) |
-| P0.4 audio device interruption | Not run; needs a person to unplug or switch the output during playback, once the backend is chosen | **user** |
+| P0.4 audio device interruption | Playback check built (`spikes/audio`, `--bin play`); needs a person to unplug or switch the output while it plays | **user** |
 | P0.5 | Done; one licence confirmation | **user** (AccurateRip licence) |
 | P0.6 platform order, OS/architecture matrix, audio scope | Done (PRD §10) | — |
 | P0.6 reference hardware | Recorded as provisional in PRD §10 (Apple M4 Pro, macOS 27.2.1) | **user** (confirm) |
