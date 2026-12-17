@@ -11,6 +11,10 @@ pub struct CollectionRows {
     pub desired_count: usize,
     pub busy: bool,
     pub elapsed_ms: u128,
+    /// Items added through the demo form. Kept only for this session and appended after the synthetic rows.
+    pub session_items: Vec<MediaSummary>,
+    /// Selected by ID when the next query result arrives.
+    pub pending_select: Option<String>,
     generation: u64,
     task: Option<Task<()>>,
 }
@@ -19,7 +23,7 @@ impl CollectionRows {
     pub fn new(count: usize) -> Self {
         Self {
             items: Arc::new(Vec::new()), rows: Vec::new(), query: CollectionQuery::default(),
-            desired_count: count, busy: true, elapsed_ms: 0, generation: 0, task: None,
+            desired_count: count, busy: true, elapsed_ms: 0, session_items: Vec::new(), pending_select: None, generation: 0, task: None,
         }
     }
 
@@ -30,9 +34,14 @@ impl CollectionRows {
         let items = self.items.clone();
         let query = self.query.clone();
         let count = self.desired_count;
+        let session_items = self.session_items.clone();
         let work = cx.background_executor().spawn(async move {
             let start = Instant::now();
-            let items = if items.len() == count { items } else { Arc::new(crate::demo::catalogue(count)) };
+            let items = if items.len() == count + session_items.len() { items } else {
+                let mut all = crate::demo::catalogue(count);
+                all.extend(session_items);
+                Arc::new(all)
+            };
             let rows = catalogue::query(&items, &query);
             (items, rows, start.elapsed().as_millis())
         });
@@ -40,9 +49,10 @@ impl CollectionRows {
             let (items, rows, elapsed_ms) = work.await;
             let _ = this.update(cx, |table, cx| {
                 if table.delegate().generation != generation { return; }
-                let selected_id = table.selected_row()
+                let pending = table.delegate_mut().pending_select.take();
+                let selected_id = pending.or_else(|| table.selected_row()
                     .and_then(|row| table.delegate().rows.get(row))
-                    .map(|&ix| table.delegate().items[ix].id.clone());
+                    .map(|&ix| table.delegate().items[ix].id.clone()));
                 let selected = selected_id.as_ref().and_then(|id| catalogue::selected_row(&items, &rows, id));
                 let data = table.delegate_mut();
                 data.items = items;
