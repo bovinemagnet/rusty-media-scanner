@@ -2,7 +2,7 @@
 
 Date: 2026-12-17  
 Status: proposed implementation baseline  
-Source: MyMediaScanner at `10991ed209b0abf40804d31b7effdb494b87a44d`  
+Source: MyMediaScanner at `456c25d7109b6e942a7149f61df3af2cb9e23705` (re-baselined from `10991ed` on 2026-12-18)  
 Related: [source audit](SOURCE_AUDIT.md), [architecture](ARCHITECTURE.md), [delivery plan](IMPLEMENTATION_PLAN.md).
 
 ## 1. Product objective
@@ -66,7 +66,7 @@ All requirements below belong to full desktop parity. The phase column defines d
 | --- | --- | --- | --- |
 | F01 | Offline local collection for film, TV, music, book, game, and unknown types | Create/edit/read/delete/restore records offline; preserve IDs, metadata, ratings, reviews, ownership, condition, purchase/value and progress fields | 2 |
 | F02 | Collection table/grid and item detail | Search with FTS5, combine facets, sort, select by keyboard, resize master/detail, preserve view state, and navigate large libraries without loading every cover | 2 |
-| F03 | Safe Flutter migration and backup | Import schema-26 snapshot with a report; all supported records and relationships preserved; source unchanged; failed import never activates partial state | 1–2 |
+| F03 | Safe Flutter migration and backup | Import a schema-26 or schema-27 snapshot with a report; all supported records and relationships preserved; source unchanged; failed import never activates partial state | 1–2 |
 | F04 | Manual and USB barcode scanning | Preserve leading zeroes, validate supported formats, handle repeat scans and scanner terminators, and keep scanning from corrupting ordinary text entry | 3 |
 | F05 | Metadata lookup and confirmation | Candidate selection, title search, fallback, provenance, cache, missing-cover recovery, no-result/manual-save path, and actionable provider failures | 3, 5 |
 | F06 | Batch scanning/editor/history | Duplicate detection against collection and queue; undo/redo; restart-safe queue; partial save reports exactly which items succeeded | 3 |
@@ -112,7 +112,7 @@ These are proposed measurement targets, not claims about existing performance. P
 
 ## 8. Data compatibility and migration policy
 
-Use a **copy/import migration**, never share a writable SQLite file between the Flutter and Rust applications. Preserve source IDs and timestamps. Keep original snapshots and a reversible activation procedure. SQLite schema version 26 is the first required import baseline; older versions need explicit fixtures and an approved non-destructive conversion path. Unknown newer versions are rejected with an explanation.
+Use a **copy/import migration**, never share a writable SQLite file between the Flutter and Rust applications. Preserve source IDs and timestamps. Keep original snapshots and a reversible activation procedure. SQLite schema versions 26 and 27 are the required import baselines (27 only adds indexes); older versions need explicit fixtures and an approved non-destructive conversion path. Unknown newer versions are rejected with an explanation.
 
 Database backup does not imply migration of preferences, keychain credentials, artwork caches, security-scoped bookmarks, or media files. Report these separately. Re-authentication and folder re-selection are valid, visible migration steps. Preserve pending sync/TMDB intent but keep outbound integrations paused until accounts and server configuration are verified.
 
@@ -135,7 +135,7 @@ Flutter mobile continues using its own local database. Interoperability is throu
 | Platform order | macOS, then Windows, then Linux; Flutter retained for mobile; Rust is an alternative desktop implementation | **Decided** 2026-12-17 |
 | Branding/application identity | Display name **Rusty Media Scanner**; a bundle ID distinct from Flutter's is still to be chosen before packaging | Name decided 2026-12-17; bundle ID by Phase 9 |
 | OS/CPU support | macOS: current major release, Apple Silicon only. Windows/Linux matrix decided before their releases | macOS **decided** 2026-12-17 |
-| Old database support | Schema 26 required; earlier versions explicit, fixture-driven additions | Phase 1 |
+| Old database support | Schemas 26 and 27 required; earlier versions explicit, fixture-driven additions | Phase 1 |
 | Component dependency | Evaluate GPUI Kit with its matched GPUI dependency graph | Phase 0 |
 | Audio strategy | Match Flutter's behaviour and results as closely as possible (codecs, CUE, ReplayGain, AccurateRip, defect detection), and record every unavoidable difference. The backend choice compares Rust and native-library options against that goal | Goal **decided** 2026-12-17; backend by 8B |
 | Documentation | Design, planning and decision documents stay Markdown in `docs/`. User and developer documentation is Antora AsciiDoc in `src/docs` | **Decided** 2026-12-17 |

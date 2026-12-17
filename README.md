@@ -27,4 +27,4 @@ Rusty Media Scanner is an alternative desktop implementation and a side project.
 
 The first implementation milestone is a working GPUI feasibility prototype, followed by an offline catalogue that can import a copy of the Flutter database. Full desktop parity includes scanning, collection organisation, lending, metadata providers, PostgreSQL/TMDB sync, rip management, playback, and audio analysis.
 
-Planning baseline: 2026-12-17; Flutter source commit `10991ed209b0abf40804d31b7effdb494b87a44d` in `/Volumes/mac_volume_1/gitHub/MyMediaScanner`.
+Planning baseline: 2026-12-17, re-baselined 2026-12-18; Flutter source commit `456c25d7109b6e942a7149f61df3af2cb9e23705` (schema 27) in `/Volumes/mac_volume_1/gitHub/MyMediaScanner`.
