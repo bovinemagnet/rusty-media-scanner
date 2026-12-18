@@ -68,7 +68,7 @@ One fails if any column of the schema, including the Rust `schema_migrations` le
 The tests use temporary directories only.
 They only ever copy the committed snapshot `tests/fixtures/flutter-schema-26-populated/snapshot.sqlite` and never open it in place.
 
-* Edits (rename, a no-op update, soft delete and restore) leave the full-text index equal to a freshly built one, compared word by word with `fts5vocab`. A library damaged by the old triggers is repaired when it opens, and a damaged index in a MyMediaScanner backup is not imported.
+* Edits (rename, a no-op update, soft delete and restore) leave the full-text index equal to a freshly built one, compared word by word with `fts5vocab`. A library damaged by the old triggers is repaired when it opens, and a schema-1 backup is repaired when it is restored (staged, activated and opened). A damaged index in a MyMediaScanner backup is not imported, and the import test checks the staged file read-only before anything opens it.
 
 `crates/storage/tests/snapshot.rs` tests `inspect_snapshot`.
 They use the `manifest.json` of the populated schema 26 fixture as an independent oracle for the row and soft-delete counts.
