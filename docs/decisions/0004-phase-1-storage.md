@@ -43,7 +43,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
    - A missing table or column fails the inspection by name.
    - Unknown tables and columns become warnings that say they will not be imported. Rust schema 1 has nowhere to put them, and a genuine schema-26 or schema-27 backup has none.
    - Table names in the count queries come from our own schema, never from the snapshot.
-   - The URI builder percent-encodes every byte outside `[A-Za-z0-9/._~:-]`. It is tested with spaces, `&`, non-ASCII letters and `?` in the file name. Windows drive paths get a leading `/`, which still needs checking on Windows.
+   - The URI builder percent-encodes every byte outside `[A-Za-z0-9/._~:-]`. It is tested with spaces, `&`, non-ASCII letters, `?` and `#` in the file name (`#` only on Windows, which doesn't allow `?`). Windows drive paths get a leading `/`, which still needs checking on Windows.
 
 8. **Staging import (P1.4, steps 1–4).** `import_snapshot(backup, workspace)` runs these steps:
    1. It inspects the backup first, so a refused backup creates nothing.
@@ -94,7 +94,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
       3. It moves the active file into `previous/`.
       4. It renames the staged file in.
       5. It removes the journal.
-      - Each rename is followed by a directory fsync on Unix. Windows needs another way.
+      - Each rename is followed by a directory flush. On Unix this is an fsync of the directory. On Windows, the directory is opened with `FILE_FLAG_BACKUP_SEMANTICS` and flushed with `sync_all` (`FlushFileBuffers`), in safe Rust (item 16).
     - **Recovery** decides only from the journal and which files exist:
       - If the active file exists, either nothing moved (rolled back) or the swap completed (rolled forward).
       - If it is missing, the staged file goes in (forward), or failing that the previous one comes back (back).
@@ -182,6 +182,13 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
     - **What it replaces.** The import and inspector tests use it in place of the copy derived by running the 26→27 upgrade SQL by hand.
     - **How it is checked.** Its manifest extends the schema-26 manifest and overrides only the version and the schema file, so one verifier checks both snapshots. Each snapshot fails the other's manifest on exactly those two checks.
 
+16. **Windows file safety (P1.5, an owner's Phase 1 exit item).**
+    - **Tests on Windows and Linux.** The storage crate has no GPUI dependency, so CI now runs its tests on `windows-latest` and `ubuntu-latest`. The job blocks merging, unlike the GPUI compile probes. It ran every storage test file on Windows, and all passed. `full_volume.rs` is macOS-only.
+    - **Directory flush.** `sync_dir` on Windows opens the directory with `FILE_FLAG_BACKUP_SEMANTICS` (through `OpenOptionsExt::custom_flags`, no `unsafe`) and calls `sync_all`, which is `FlushFileBuffers`. Microsoft doesn't document that this makes a rename durable. It is the common pattern, and NTFS journals the rename's metadata anyway. Every activation in the Windows tests runs it without error. `MOVEFILE_WRITE_THROUGH` would need `unsafe` FFI. That belongs in the planned platform crate, if it is ever needed.
+    - **Permissions.** The permission tests run on Windows: the read-only attribute for files, and an `icacls` deny rule for folders.
+    - **A read-only folder.** Windows reports it as `CANTOPEN`, where macOS reports `READONLY_DIRECTORY`. So after any SQLite error, `open` checks whether a file can be created in the folder, and reports `StorageError::ReadOnly(folder)` if not. The check runs only after a failure.
+    - **Problems the Windows run found, all in the tests:** CRLF checkouts broke the data-model test's Markdown parsing, and a `?` in a test file name isn't a valid Windows name.
+
 ## Consequences and tests
 
 `crates/storage/tests/schema.rs` checks:
@@ -218,9 +225,9 @@ Tests use temporary directories only and only ever copy the committed fixture. A
 - **A read-only data directory.** Activation fails before writing its journal. The staged file stays, and the library is unchanged.
 - **A read-only backup folder.** The backup fails and leaves nothing in the folder.
 
-Windows ACLs are not covered.
+On Windows the same tests use the read-only attribute for files and an `icacls` deny rule (Everyone may not add files or folders) for folders. The rule is removed afterwards.
 
 ## Open
 
-- A logging framework (Phase 2, record 13), permission failures on Windows, Windows directory sync, and the import preview. The owner's Phase 1 exit scope (plan, 2026-12-18) requires the last three; logging moves to Phase 2.
+- A logging framework (Phase 2, record 13) and the import preview. The owner's Phase 1 exit scope (plan, 2026-12-18) requires the import preview; logging moves to Phase 2.
 - P1.1 asks for formatting. The existing code isn't rustfmt-formatted, so a workspace-wide `cargo fmt` is the owner's call.

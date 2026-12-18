@@ -89,7 +89,8 @@ fn the_committed_snapshot_is_never_modified() {
 /// P1.2: docs/DATA_MODEL.md documents every column of the schema, so the document can't drift from it.
 #[test]
 fn the_data_model_document_covers_every_column() {
-    let doc = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/DATA_MODEL.md")).unwrap();
+    // Windows checkouts may have CRLF line endings.
+    let doc = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/DATA_MODEL.md")).unwrap().replace("\r\n", "\n");
     let dir = tempfile::tempdir().unwrap();
     let conn = open(&dir.path().join("library.sqlite")).unwrap();
     let tables: Vec<String> = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'media_items_fts%' ORDER BY name").unwrap()

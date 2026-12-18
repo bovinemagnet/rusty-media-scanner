@@ -33,7 +33,7 @@ Flutter's schema number (26 or 27) is a separate thing that only the importer, w
 Every Rust database is marked with `PRAGMA application_id = 0x524D5331` ("RMS1").
 Before any write, `open` refuses a Flutter database (application ID 0 but with tables), which must go through the importer and is never converted in place; another application's database (any other non-zero ID); and a database with a newer schema version than the build supports.
 It then refuses a write-protected database file with `StorageError::ReadOnly(path)`, because SQLite would otherwise open it read-only without saying so.
-The same refusal covers a read-only folder: SQLite's read-only-directory error is translated to `ReadOnly` naming the folder.
+The same refusal covers a read-only folder. SQLite reports it differently per platform (`READONLY_DIRECTORY` on macOS, `CANTOPEN` on Windows), so after any SQLite error `open` checks whether a file can be created in the folder and, if not, returns `StorageError::ReadOnly` naming the folder. The check runs only after a failure.
 The identity checks come first, then the read-only check, then the pragmas and migrations.
 The pragmas match Flutter, where Drift sets none: foreign keys are not enforced and the journal is the rollback (DELETE) journal.
 The database stays on SQLite's rollback (`DELETE`) journal, as MyMediaScanner does: a cleanly closed rollback-journal database is a single file, which the planned activation step relies on when it swaps files by renaming them.
@@ -175,7 +175,10 @@ Otherwise it takes these steps:
 . Rename the staged file into place.
 . Remove the journal.
 
-Each rename is followed by a directory fsync on Unix.
+Each rename is followed by a directory sync.
+On Unix this is an fsync of the directory.
+On Windows the directory is opened with `FILE_FLAG_BACKUP_SEMANTICS` and flushed with `sync_all` (`FlushFileBuffers`), in safe Rust.
+Microsoft does not document this as making a rename durable. It is the common pattern, and NTFS journals the rename anyway.
 
 `DataDir::recover()` finishes or undoes an unfinished activation.
 It decides only from the journal and from which files exist:
