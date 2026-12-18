@@ -67,6 +67,29 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. PRs #1
 
 ## Phase 0 exit checklist (2026-12-18)
 
+### The owner's remaining checks (about 15 minutes)
+
+1. **Audio unplug** (P0.4, record 0003):
+   - Make headphones or a USB audio device the default output.
+   - From `spikes/audio`, run `cargo run --release --bin play -- <file.flac> 30`.
+   - While it plays, unplug the device.
+   - Report the printed lines and where the sound went.
+   - Expected from the source: playback moves to the new default with no error.
+2. **VoiceOver** (exit gate, record 0001):
+   - Run `cargo run`, then turn VoiceOver on with Command-F5.
+   - With VO keys only, move through:
+     - the sidebar filters;
+     - the "Search collection" field;
+     - the table (rows and cells);
+     - the detail panel;
+     - the help dialog;
+     - the add-item dialog.
+   - Submit the add-item dialog empty, and check that the validation alert is announced.
+   - Report, for each place, whether it is reached and what VoiceOver says.
+3. **Sign-off:**
+   - Say whether Phase 0 is accepted.
+   - Records 0001 and 0003 then move from proposed to accepted.
+
 The user set the goal "finish Phase 0" (2026-12-18). Each clause of P0.1–P0.6 and the exit gate is listed with its evidence and owner. Items marked **user** need someone at the Mac or a product decision. Collect them into one request at the end, with this table as the evidence for sign-off; don't claim Phase 0 complete while any is open.
 
 | Clause | Evidence / state | Owner |
