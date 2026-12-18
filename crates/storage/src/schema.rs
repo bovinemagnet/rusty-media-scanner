@@ -41,6 +41,17 @@ pub enum StorageError {
     Io(#[from] std::io::Error),
 }
 
+impl StorageError {
+    /// SQLite's SQLITE_FULL or the operating system's "no space left on device".
+    pub(crate) fn is_disk_full(&self) -> bool {
+        match self {
+            StorageError::Sqlite(s) => s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull),
+            StorageError::Io(io) => io.kind() == std::io::ErrorKind::StorageFull,
+            _ => false,
+        }
+    }
+}
+
 /// Migrations in order: (version, name, SQL). Each runs once, recorded in `schema_migrations`.
 /// MyMediaScanner schema 27, which is also Rust schema 1; the snapshot inspector compares against it.
 pub(crate) const FLUTTER_27_SQL: &str = include_str!("../migrations/0001_initial.sql");
@@ -56,9 +67,12 @@ const MIGRATIONS: &[(u32, &str, &str)] = &[
 pub fn open(path: &Path) -> Result<Connection, StorageError> {
     // A writable file in a read-only folder fails on the first write, because SQLite can't create its
     // journal. SQLite reports that differently per platform (READONLY_DIRECTORY on macOS, CANTOPEN on
-    // Windows), so after a SQLite error check the folder itself.
+    // Windows), so after one of those errors check the folder itself. Other errors (a damaged file)
+    // are reported as they are, even in a read-only folder.
     open_checked(path).map_err(|e| match (&e, path.parent()) {
-        (StorageError::Sqlite(_), Some(dir)) if !folder_is_writable(dir) => StorageError::ReadOnly(dir.to_path_buf()),
+        (StorageError::Sqlite(s), Some(dir))
+            if matches!(s.sqlite_error_code(), Some(rusqlite::ErrorCode::ReadOnly | rusqlite::ErrorCode::CannotOpen)) && !folder_is_writable(dir) =>
+            StorageError::ReadOnly(dir.to_path_buf()),
         _ => e,
     })
 }
@@ -108,4 +122,19 @@ fn open_checked(path: &Path) -> Result<Connection, StorageError> {
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StorageError;
+
+    #[test]
+    fn sqlite_and_operating_system_disk_full_errors_are_both_disk_full() {
+        let sqlite = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
+        assert!(StorageError::Sqlite(sqlite).is_disk_full());
+        assert!(StorageError::Io(std::io::Error::from(std::io::ErrorKind::StorageFull)).is_disk_full());
+        assert!(!StorageError::Io(std::io::Error::from(std::io::ErrorKind::PermissionDenied)).is_disk_full());
+        let readonly = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_READONLY), None);
+        assert!(!StorageError::Sqlite(readonly).is_disk_full());
+    }
 }
