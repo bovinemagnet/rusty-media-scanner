@@ -1,0 +1,65 @@
+//! The Rust database's own schema and migration ledger, separate from Flutter's `user_version`.
+
+use std::path::Path;
+
+use rusqlite::Connection;
+
+/// `PRAGMA application_id` of a Rusty Media Scanner database ("RMS1"). Flutter's databases use 0.
+pub const APPLICATION_ID: i32 = 0x524D_5331;
+/// The newest Rust schema version this build can open.
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StorageError {
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("not a Rusty Media Scanner database (it has tables but no application id); import it instead")]
+    NotRustDatabase,
+    #[error("the file belongs to another application (application id {0:#x})")]
+    ForeignApplication(i32),
+    #[error("the database uses schema {found}, newer than this build supports ({supported})")]
+    NewerSchema { found: u32, supported: u32 },
+}
+
+/// Migrations in order: (version, name, SQL). Each runs once, recorded in `schema_migrations`.
+const MIGRATIONS: &[(u32, &str, &str)] = &[
+    (1, "initial: MyMediaScanner schema 27 tables", include_str!("../migrations/0001_initial.sql")),
+];
+
+/// Opens (creating if needed) a Rusty Media Scanner database and applies pending migrations.
+///
+/// Anything else is refused before a single write: a Flutter database (application id 0 with
+/// tables) goes through the importer, never an in-place conversion.
+pub fn open(path: &Path) -> Result<Connection, StorageError> {
+    let mut conn = Connection::open(path)?;
+    let application_id: i32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    let objects: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
+    match application_id {
+        APPLICATION_ID => {}
+        0 if objects == 0 => {}
+        0 => return Err(StorageError::NotRustDatabase),
+        other => return Err(StorageError::ForeignApplication(other)),
+    }
+    // As in Flutter (Drift sets no pragmas): foreign keys unenforced, rollback journal.
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let _: String = conn.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))?;
+
+    let tx = conn.transaction()?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)")?;
+    let current: u32 = tx.query_row("SELECT coalesce(max(version), 0) FROM schema_migrations", [], |r| r.get(0))?;
+    if current > SCHEMA_VERSION {
+        return Err(StorageError::NewerSchema { found: current, supported: SCHEMA_VERSION });
+    }
+    for &(version, name, sql) in MIGRATIONS.iter().filter(|m| m.0 > current) {
+        tx.execute_batch(sql)?;
+        tx.execute("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)", (version, name, now_ms()))?;
+    }
+    tx.pragma_update(None, "application_id", APPLICATION_ID)?;
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    tx.commit()?;
+    Ok(conn)
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}

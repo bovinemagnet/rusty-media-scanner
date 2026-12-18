@@ -8,13 +8,26 @@ The target design is in `docs/ARCHITECTURE.md`.
 
 == Crates today
 
-The Cargo workspace has two members.
+The Cargo workspace has three members.
 
 `scanner-domain` (`crates/domain`)::
 Framework-independent read models and rules.
 `barcode.rs` ports the Flutter barcode normalisation and shape-based type detection; it does not validate checksums.
 `catalogue.rs` holds `MediaSummary`, `MediaType`, `CollectionQuery` and the `query` and `selected_row` functions.
 This crate must never depend on GPUI, a database driver, HTTP clients or platform SDKs.
+
+`scanner-storage` (`crates/storage`)::
+The SQLite layer, added when Phase 1 started, and the only crate that depends on SQLite.
+It uses `rusqlite` 0.43.0, pinned with `=`, with the `bundled` feature (SQLite 3.54.1 compiled in, with FTS5) and the `backup` feature (the online backup API, for later work).
+`scanner_storage::open(path)` opens or creates a Rusty Media Scanner database and applies pending migrations inside one transaction.
+Rust schema version 1 (`crates/storage/migrations/0001_initial.sql`) is MyMediaScanner's schema 27 unchanged: 19 tables, the FTS5 table `media_items_fts`, 4 triggers that keep it in step, and 13 indexes.
+The Rust database has its own migration ledger, the `schema_migrations` table (version, name and `applied_at` in Unix milliseconds), and `PRAGMA user_version` mirrors the newest version.
+Flutter's schema number (26 or 27) is a separate thing that only the importer, which comes later, reads.
+Every Rust database is marked with `PRAGMA application_id = 0x524D5331` ("RMS1").
+Before any write, `open` refuses a Flutter database (application ID 0 but with tables), which must go through the importer and is never converted in place; another application's database (any other non-zero ID); and a database with a newer schema version than the build supports.
+The pragmas match Flutter, where Drift sets none: foreign keys are not enforced and the journal is the rollback (DELETE) journal.
+Whether to use WAL is an open decision for the database worker.
+`docs/decisions/0004-phase-1-storage.md` records the design.
 
 `rusty-media-scanner` (`apps/desktop`)::
 The GPUI composition root and user interface.
@@ -60,7 +73,7 @@ It is kept separate from real application data and must stay visibly labelled as
 
 `docs/ARCHITECTURE.md` section 2 plans these further crates:
 
-* `crates/storage` -- SQLite worker, repositories, migrations, backup and import.
+* `crates/storage` -- SQLite worker, repositories, migrations, backup and import. The crate now exists with the schema and migrations; the rest is still to come.
 * `crates/integrations` -- metadata providers, PostgreSQL and TMDB adapters.
 * `crates/media` -- filesystem scanning, tags, CUE, audio and verification.
 * `crates/platform` -- keychain, dialogs and grants, notifications, camera and OCR.

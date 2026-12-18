@@ -83,6 +83,16 @@ Do not assign firm dates from file count. Phase 0 should produce estimates per w
 - **P1.5 Recovery:** consistent backup, validated staged restore, activation journal and rollback. Implement unsupported-version, damaged input, disk-full and crash paths before enabling routine import.
 - **P1.6 Preferences/secrets:** versioned non-secret settings; secure-storage adapter; inventory what can migrate and what needs re-entry/reselection.
 
+### Phase 1 progress
+
+Started 2026-12-18 on the owner's instruction, with Phase 0's unplug and VoiceOver checks still open.
+
+| Package | Status | Evidence / remaining |
+| --- | --- | --- |
+| P1.1 | In progress | `crates/storage` (`scanner-storage`) added with typed errors; [decision record 0004](decisions/0004-phase-1-storage.md). Remaining: redacted logging, configuration paths, application identity; formatting is the owner's call. |
+| P1.2 | In progress | Rust schema 1 = Flutter schema 27 (19 tables, FTS5, 4 triggers, 13 indexes), own `schema_migrations` ledger, `application_id` guard; 7 tests in `crates/storage/tests/schema.rs`. Remaining: documented enums/units/JSON fields, transaction helpers. |
+| P1.3–P1.6 | Not started | |
+
 **Validation:** fixture round trips, foreign-key/relationship checks, FTS deletion regressions, pending state preservation, repeat import, failed activation and interrupted migration. Verify the source snapshot checksum remains unchanged.
 
 **Exit gate:** a command-driven test harness can import, query, mutate, back up, restore and restart a complete fixture without unexplained differences. No user data is opened for in-place conversion.
