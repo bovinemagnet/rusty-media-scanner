@@ -105,6 +105,42 @@ fn a_backup_restores_into_place() {
 }
 
 #[test]
+fn a_backup_with_unapplied_journal_or_wal_content_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(&tmp.path().join("data"), "Homogenic");
+    let backup = tmp.path().join("b.sqlite");
+    let db = dir.open().unwrap();
+    let b = backup.clone();
+    db.call(move |c| backup_to(c, &b)).unwrap();
+    db.close().unwrap();
+    for sidecar in ["-wal", "-journal"] {
+        let extra = PathBuf::from(format!("{}{sidecar}", backup.display()));
+        std::fs::write(&extra, b"pending pages").unwrap();
+        assert!(matches!(validate_backup(&backup), Err(StorageError::InvalidBackup(m)) if m.contains(sidecar)), "{sidecar}");
+        std::fs::remove_file(&extra).unwrap();
+    }
+    assert!(validate_backup(&backup).is_ok());
+}
+
+#[test]
+fn recovery_refuses_to_guess_when_every_file_exists() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(&tmp.path().join("data"), "Old");
+    let report = dir.import(&flutter_backup(tmp.path()), "f").unwrap();
+    assert!(dir.activate(&report.staging, Some(Failpoint::AfterJournal)).is_err());
+    // A previous file appears that the journal says will be created later: the state is not one activation makes.
+    let journal = std::fs::read_to_string(tmp.path().join("data/activation.journal")).unwrap();
+    let previous = journal.lines().find_map(|l| l.strip_prefix("previous=")).unwrap();
+    std::fs::copy(dir.active(), previous).unwrap();
+    assert!(matches!(dir.recover(), Err(StorageError::Activation(_))));
+    assert_eq!(titles_without_recovery(&dir), ["Old"], "nothing was moved");
+}
+
+fn titles_without_recovery(dir: &DataDir) -> Vec<String> {
+    media_items::list(&scanner_storage::open(&dir.active()).unwrap()).unwrap().into_iter().map(|r| r.title).collect()
+}
+
+#[test]
 fn a_flutter_backup_is_refused_by_restore() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = DataDir::new(tmp.path().join("data"));

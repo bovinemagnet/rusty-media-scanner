@@ -104,6 +104,13 @@ fn a_schema_26_backup_imports_value_for_value() {
     drop(source_conn);
     assert_eq!(std::fs::read(&source).unwrap(), before, "the backup must not change");
     assert!(!dir.path().join("migration/staging.sqlite.partial").exists());
+
+    // The report is kept beside the staging database.
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("migration/import-report.json")).unwrap()).unwrap();
+    assert_eq!(saved["flutter_schema"], 26);
+    assert_eq!(saved["sha256"], report.snapshot.sha256);
+    assert_eq!(saved["tables"]["media_items"], 8);
+    assert!(saved["warnings"].as_array().unwrap().is_empty());
 }
 
 #[test]

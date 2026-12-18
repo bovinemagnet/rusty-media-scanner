@@ -23,6 +23,7 @@ cargo check --workspace                              # fast compile check
 cargo run                                            # runs the desktop app (default member: apps/desktop)
 cargo test -p scanner-domain                         # domain unit tests (no GPUI)
 cargo test -p scanner-storage                        # SQLite schema/migration tests (temp dirs; fixture only copied)
+cargo run -p scanner-storage --bin rms-storage -- --data-dir /tmp/x list   # storage harness (import|list|search|check|add|rename|delete|backup|restore); always pass --data-dir in development
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests in apps/desktop/src/app.rs
 cargo test -p scanner-domain catalogue::tests::handles_empty_and_no_match_results  # single test
 cargo clippy --workspace --all-targets
