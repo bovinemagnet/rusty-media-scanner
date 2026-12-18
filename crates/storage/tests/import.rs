@@ -217,3 +217,28 @@ fn an_import_reports_bounded_progress_and_can_be_cancelled() {
     assert!(matches!(result, Err(ImportError::Cancelled)), "{result:?}");
     nothing_staged(&workspace);
 }
+
+#[test]
+fn a_report_that_cannot_be_written_leaves_nothing_staged() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("migration");
+    std::fs::create_dir_all(workspace.join("import-report.json")).unwrap(); // a directory, so writing the file fails
+    let result = import_snapshot(&backup(dir.path()), &workspace);
+    assert!(matches!(result, Err(ImportError::Io(_))), "{result:?}");
+    nothing_staged(&workspace);
+}
+
+#[test]
+fn a_copy_that_changes_during_the_import_leaves_nothing_staged() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("migration");
+    let copy = workspace.join("source.sqlite");
+    // Bytes appended after the last page don't change what SQLite reads, only the checksum.
+    let tamper = |done: usize, _| if done == 1 {
+        use std::io::Write;
+        std::fs::OpenOptions::new().append(true).open(&copy).unwrap().write_all(b"x").unwrap();
+    };
+    let result = import_snapshot_with(&backup(dir.path()), &workspace, &ImportOptions { progress: Some(&tamper), ..Default::default() });
+    assert!(matches!(result, Err(ImportError::SourceChanged)), "{result:?}");
+    nothing_staged(&workspace);
+}

@@ -105,23 +105,22 @@ pub fn import_snapshot_with(source: &Path, workspace: &Path, options: &ImportOpt
         ImportError::Storage(StorageError::Sqlite(ref s)) if s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => ImportError::DiskFull,
         other => other,
     });
-    let (copied, relationship_warnings) = match built {
-        Ok(built) => built,
-        Err(e) => {
-            for leftover in [partial.clone(), PathBuf::from(format!("{}-journal", partial.display()))] {
-                let _ = std::fs::remove_file(leftover);
-            }
-            return Err(e);
+    // The checksum and the report come before the rename, so a failure in either leaves nothing staged.
+    let finished = built.and_then(|(copied, relationship_warnings)| {
+        if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
+            return Err(ImportError::SourceChanged);
         }
-    };
-
-    if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
-        return Err(ImportError::SourceChanged);
+        let report = ImportReport { snapshot, staging: staging.clone(), tables: copied, relationship_warnings };
+        write_report(&workspace.join(REPORT), &report)?;
+        std::fs::rename(&partial, &staging)?;
+        Ok(report)
+    });
+    if finished.is_err() {
+        for leftover in [partial.clone(), PathBuf::from(format!("{}-journal", partial.display()))] {
+            let _ = std::fs::remove_file(leftover);
+        }
     }
-    std::fs::rename(&partial, &staging)?;
-    let report = ImportReport { snapshot, staging, tables: copied, relationship_warnings };
-    write_report(&workspace.join(REPORT), &report)?;
-    Ok(report)
+    finished
 }
 
 /// Builds the staging database at `partial` from the workspace copy: copy, compare, check.
