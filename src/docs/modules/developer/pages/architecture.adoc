@@ -48,6 +48,21 @@ Unknown extra tables and columns do not fail the inspection.
 They become warnings that they will not be imported, for the import preview.
 The report gives the Flutter schema version (26 or 27), the checksum, the size, and for each of the 19 tables its row count and, for tables that soft-delete, how many rows have `deleted = 1`.
 
+`scanner_storage::import_snapshot(backup, workspace)` builds a staging database from a MyMediaScanner backup:
+
+. It inspects the backup first, so a refused backup creates nothing.
+. It refuses if `workspace/staging.sqlite` already exists. It never overwrites one.
+. It copies the backup to `workspace/source.sqlite` and checks the copy's SHA-256 against the inspection (and again at the end), so the backup itself is never opened for the import.
+. It builds a new Rust database at `staging.sqlite.partial`, after deleting any left-over partial file from an interrupted run. It attaches the copy read-only with `immutable=1` and copies all 19 tables in one transaction, with column lists taken from the app's own schema.
+. Flutter's own triggers fill the full-text index as rows arrive, so soft-deleted items stay out of search exactly as in Flutter. FTS5's `rebuild` command must not be used here, because it would index soft-deleted items too.
+. It compares every value and its SQLite storage class (`typeof`) in both directions for every table, and the row counts. Any difference fails the import and names the table.
+. It runs SQLite's `integrity_check` and the FTS5 integrity check. Rows whose reference has no parent (`foreign_key_check`) are reported as relationship warnings and not dropped, because MyMediaScanner does not enforce foreign keys.
+. Only then is the partial file renamed to `staging.sqlite`, so an interrupted import cannot be mistaken for a complete one.
+
+Nothing is written to `sync_log`, so pending sync state comes across unchanged.
+Foreign keys stay off in every connection that `open()` makes.
+Flutter's SQLite (the Dart `sqlite3` package 3.4.0 build) does not set `SQLITE_DEFAULT_FOREIGN_KEYS`, while the bundled Rust build turns them on by default, so turning them off keeps the behaviour the same.
+
 `rusty-media-scanner` (`apps/desktop`)::
 The GPUI composition root and user interface.
 `app.rs` holds `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), and the UI tests.
