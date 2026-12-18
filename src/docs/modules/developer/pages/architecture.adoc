@@ -30,6 +30,19 @@ The SQLite layer, added when Phase 1 started, and the only crate that depends on
 It uses `rusqlite` 0.43.0, pinned with `=`, with the `bundled` feature (SQLite 3.54.1 compiled in, with FTS5) and the `backup` feature (the online backup API, for later work).
 `scanner_storage::open(path)` opens or creates a Rusty Media Scanner database and applies pending migrations inside one transaction.
 Rust schema version 1 (`crates/storage/migrations/0001_initial.sql`) is MyMediaScanner's schema 27 unchanged: 19 tables, the FTS5 table `media_items_fts`, 4 triggers that keep it in step, and 13 indexes.
+
+Rust schema version 2 (`crates/storage/migrations/0002_fts_update_trigger.sql`) fixes a fault in MyMediaScanner's update triggers.
+MyMediaScanner has two AFTER UPDATE triggers on `media_items`: `media_items_fts_update`, which removes the old text, and `media_items_fts_update_insert`, which adds the new text.
+SQLite fires them newest first, so the new text is added before the old text is removed.
+The removal then takes the words that the old and new text share, and the row's size entry.
+Any update to a live item, even one that changes no text, drops it from search, and a ranked search over it fails with "database disk image is malformed".
+Schema 2 replaces the two triggers with one `media_items_fts_update` trigger that removes and then adds, in a fixed order.
+It then refills the index from the live rows (`delete-all`, then an insert of the rows with `deleted = 0`).
+It never uses FTS5 `rebuild`, which would index soft-deleted rows.
+A library edited under schema 1 is repaired the next time it opens.
+This is the only difference from MyMediaScanner's schema 27: 19 tables, the FTS5 table, 3 triggers and 13 indexes.
+An import is not affected.
+It fills its own index by inserting rows, so a damaged index in a MyMediaScanner backup is not carried over.
 The Rust database has its own migration ledger, the `schema_migrations` table (version, name and `applied_at` in Unix milliseconds), and `PRAGMA user_version` mirrors the newest version.
 Flutter's schema number (26 or 27) is a separate thing that only the importer, which comes later, reads.
 Every Rust database is marked with `PRAGMA application_id = 0x524D5331` ("RMS1").

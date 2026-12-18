@@ -60,10 +60,12 @@ Unit tests also cover the cell text:
 `cargo test -p scanner-storage` reports the number of tests in each file, so this section does not repeat them.
 
 The schema tests of `scanner-storage` are in `crates/storage/tests/schema.rs`.
-One test asserts that a new database has exactly the objects of `tests/fixtures/flutter-schema-27/schema.sql`.
+One test asserts that a new database has the objects of `tests/fixtures/flutter-schema-27/schema.sql` except the full-text update triggers. Schema 2 replaces MyMediaScanner's two triggers with one, and that is the only difference (19 tables, the FTS5 table, 3 triggers and 13 indexes).
 One fails if any column of the schema, including the Rust `schema_migrations` ledger, has no row in `docs/DATA_MODEL.md`.
 The tests use temporary directories only.
 They only ever copy the committed snapshot `tests/fixtures/flutter-schema-26-populated/snapshot.sqlite` and never open it in place.
+
+* Edits (rename, a no-op update, soft delete and restore) leave the full-text index equal to a freshly built one, compared word by word with `fts5vocab`. A library damaged by the old triggers is repaired when it opens, and a damaged index in a MyMediaScanner backup is not imported.
 
 `crates/storage/tests/snapshot.rs` tests `inspect_snapshot`.
 They use the `manifest.json` of the populated schema 26 fixture as an independent oracle for the row and soft-delete counts.
