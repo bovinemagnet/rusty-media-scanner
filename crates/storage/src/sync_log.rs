@@ -4,7 +4,7 @@
 //! the row, keyed by column name in the order MyMediaScanner writes it, without `media_items.synced_at`.
 //! JSON text columns stay strings inside the payload. Deletes carry the full row with `deleted = 1`.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, Params};
 
 /// The entity types MyMediaScanner logs. Other tables (rips, playlists, batches, caches, TMDB) are not logged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +62,19 @@ pub fn payload(conn: &Connection, entity: Entity, entity_id: &str, operation: Op
         return Err(rusqlite::Error::QueryReturnedNoRows);
     }
     conn.query_row(&format!("SELECT json_object({fields}) FROM \"{table}\" WHERE {filter}"), rusqlite::params_from_iter(parts), |r| r.get(0))
+}
+
+/// Runs one statement and, if it changed a row, logs that change, in a single transaction.
+/// Returns false (and logs nothing) when no row changed. Every logged local mutation goes through here,
+/// so none can commit without its `sync_log` entry.
+pub fn logged_change(conn: &mut Connection, sql: &str, params: impl Params, entity: Entity, entity_id: &str, operation: Operation, now_ms: i64) -> rusqlite::Result<bool> {
+    let tx = conn.transaction()?;
+    if tx.execute(sql, params)? == 0 {
+        return Ok(false);
+    }
+    record_change(&tx, entity, entity_id, operation, now_ms)?;
+    tx.commit()?;
+    Ok(true)
 }
 
 /// Appends a change to `sync_log`. Call inside the transaction that made the change.

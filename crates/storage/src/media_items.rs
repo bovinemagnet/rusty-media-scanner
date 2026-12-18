@@ -2,7 +2,7 @@
 
 use rusqlite::{Connection, params};
 
-use crate::sync_log::{Entity, Operation, record_change};
+use crate::sync_log::{Entity, Operation, logged_change};
 
 /// The fields a new item starts with; everything else takes the schema's defaults.
 #[derive(Debug, Clone, Default)]
@@ -29,37 +29,24 @@ pub struct MediaItemRow {
 /// Adds an item with a new UUID v7 and logs the insert, in one transaction.
 pub fn add(conn: &mut Connection, item: &NewMediaItem, now_ms: i64) -> rusqlite::Result<String> {
     let id = uuid::Uuid::now_v7().to_string();
-    let tx = conn.transaction()?;
-    tx.execute(
+    logged_change(conn,
         "INSERT INTO media_items (id, barcode, barcode_type, media_type, title, subtitle, year, publisher, format, date_added, date_scanned, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10)",
         params![id, item.barcode, item.barcode_type, item.media_type, item.title, item.subtitle, item.year, item.publisher, item.format, now_ms],
-    )?;
-    record_change(&tx, Entity::MediaItem, &id, Operation::Insert, now_ms)?;
-    tx.commit()?;
+        Entity::MediaItem, &id, Operation::Insert, now_ms)?;
     Ok(id)
 }
 
 /// Changes a live item's title and logs the update. Returns false (and logs nothing) if there is no such item.
 pub fn rename(conn: &mut Connection, id: &str, title: &str, now_ms: i64) -> rusqlite::Result<bool> {
-    let tx = conn.transaction()?;
-    if tx.execute("UPDATE media_items SET title = ?2, updated_at = ?3 WHERE id = ?1 AND deleted = 0", params![id, title, now_ms])? == 0 {
-        return Ok(false);
-    }
-    record_change(&tx, Entity::MediaItem, id, Operation::Update, now_ms)?;
-    tx.commit()?;
-    Ok(true)
+    logged_change(conn, "UPDATE media_items SET title = ?2, updated_at = ?3 WHERE id = ?1 AND deleted = 0", params![id, title, now_ms],
+        Entity::MediaItem, id, Operation::Update, now_ms)
 }
 
 /// Soft-deletes a live item (`deleted = 1`, which also removes it from search) and logs the delete with the full row.
 pub fn soft_delete(conn: &mut Connection, id: &str, now_ms: i64) -> rusqlite::Result<bool> {
-    let tx = conn.transaction()?;
-    if tx.execute("UPDATE media_items SET deleted = 1, updated_at = ?2 WHERE id = ?1 AND deleted = 0", params![id, now_ms])? == 0 {
-        return Ok(false);
-    }
-    record_change(&tx, Entity::MediaItem, id, Operation::Delete, now_ms)?;
-    tx.commit()?;
-    Ok(true)
+    logged_change(conn, "UPDATE media_items SET deleted = 1, updated_at = ?2 WHERE id = ?1 AND deleted = 0", params![id, now_ms],
+        Entity::MediaItem, id, Operation::Delete, now_ms)
 }
 
 const ROW: &str = "m.id, m.title, m.media_type, m.year, m.updated_at";

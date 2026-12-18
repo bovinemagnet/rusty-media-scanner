@@ -67,7 +67,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
      - Work is passed as closures over typed repository functions rather than a command enum. That keeps commands typed without a second layer.
      - Job cancellation and bounded progress come with the first long job.
      - `call` blocks its caller until the work finishes. Phase 2 must not call it from the UI thread: run it on a background executor and send the result back.
-   - **Change log.** `sync_log::record_change` writes the outbound row inside the caller's transaction.
+   - **Change log.** `sync_log::record_change` writes the outbound row inside the caller's transaction. `sync_log::logged_change` is the transaction helper (P1.2). It runs one statement, logs the change only if a row changed, and commits both together. Every repository mutation uses it, so none can commit without its log entry.
      - The payload is built from the row with `json_object`, so it can't drift from the stored values.
      - Key order is copied per entity from the payloads MyMediaScanner wrote into the fixture. That order is the mapper's order, not the DDL's: for `media_items`, `ownership_status` comes before the date columns.
      - Log IDs are UUID v7 (`uuid` with `v7`, MIT/Apache).
