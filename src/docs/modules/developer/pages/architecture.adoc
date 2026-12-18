@@ -26,7 +26,7 @@ Flutter's schema number (26 or 27) is a separate thing that only the importer, w
 Every Rust database is marked with `PRAGMA application_id = 0x524D5331` ("RMS1").
 Before any write, `open` refuses a Flutter database (application ID 0 but with tables), which must go through the importer and is never converted in place; another application's database (any other non-zero ID); and a database with a newer schema version than the build supports.
 The pragmas match Flutter, where Drift sets none: foreign keys are not enforced and the journal is the rollback (DELETE) journal.
-Whether to use WAL is an open decision for the database worker.
+The database stays on SQLite's rollback (`DELETE`) journal, as MyMediaScanner does: a cleanly closed rollback-journal database is a single file, which the planned activation step relies on when it swaps files by renaming them.
 `docs/decisions/0004-phase-1-storage.md` records the design.
 `scanner_storage::inspect_snapshot(path)` is the first step of importing a MyMediaScanner (Flutter) backup, and it never writes to the file.
 It reads the bytes once for a SHA-256 checksum and the size, then opens the file through an SQLite `immutable=1` URI, so SQLite takes no locks and writes no journal or WAL file beside it.
