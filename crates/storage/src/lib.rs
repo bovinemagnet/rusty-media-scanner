@@ -2,5 +2,7 @@
 //! repositories, import and backup. Only this crate depends on `rusqlite`.
 
 pub mod schema;
+pub mod snapshot;
 
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, StorageError, open};
+pub use snapshot::{SnapshotError, SnapshotReport, TableSummary, inspect_snapshot};

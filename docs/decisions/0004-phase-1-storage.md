@@ -34,6 +34,16 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
    - Turning enforcement on would therefore be a change in behaviour, not a fix. Revisit it only with sync tests (Phase 6).
    - WAL is left open for the database worker (P1.3). It changes the backup and activation steps (P1.5), so it must be decided with them.
 
+7. **Snapshot inspection never writes (P1.4, steps 1–2).** `inspect_snapshot` works like this:
+   - It reads the file's bytes once, for the SHA-256 checksum and size.
+   - It then opens the file through an SQLite `immutable=1` URI, so SQLite takes no lock and writes no journal or WAL file. That also means a backup on read-only media can be inspected.
+   - Before opening, it refuses a non-empty `-wal` or `-journal` file beside the backup. `immutable=1` would ignore it, so a copy of a live database could pass with stale or torn content. Flutter's Backup screen writes with `VACUUM INTO` (`lib/data/services/backup_service.dart`), so a genuine backup never has one. A WAL-mode header with no `-wal` file is complete, and is accepted.
+   - It checks, in order: the header, the application id, Flutter's `user_version` (26–27 only), SQLite's `integrity_check`, and every table and column of schema 27.
+   - A missing table or column fails the inspection by name.
+   - Unknown tables and columns become warnings that say they will not be imported. Rust schema 1 has nowhere to put them, and a genuine schema-26 or schema-27 backup has none.
+   - Table names in the count queries come from our own schema, never from the snapshot.
+   - The URI builder percent-encodes every byte outside `[A-Za-z0-9/._~:-]`. It is tested with spaces, `&`, non-ASCII letters and `?` in the file name. Windows drive paths get a leading `/`, which still needs checking on Windows.
+
 ## Consequences and tests
 
 `crates/storage/tests/schema.rs` checks:
@@ -42,6 +52,15 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 - that FTS follows inserts and deletes;
 - the three refusals;
 - that the committed snapshot never gains a journal or WAL file.
+
+`crates/storage/tests/snapshot.rs` checks the inspector:
+- the populated schema-26 snapshot against `manifest.json`, an independent oracle for row and soft-delete counts, with the file unchanged and no sidecar files afterwards;
+- that an empty schema-27 database is accepted;
+- refusal of newer, older, non-SQLite, missing, truncated, Rust and foreign files, and of a copy with a non-empty `-wal` or `-journal` beside it (an empty one, or a checkpointed WAL-mode file, is accepted);
+- that damage only `integrity_check` can see (an index that no longer matches its rows) is reported;
+- that missing tables and columns are named, and that unknown ones become warnings.
+
+Mutation checks showed that both the integrity check and the URI encoding are needed for the tests to pass.
 
 Tests use temporary directories only and only ever copy the committed fixture. A mutation check showed that removing the Flutter refusal makes its test fail.
 
