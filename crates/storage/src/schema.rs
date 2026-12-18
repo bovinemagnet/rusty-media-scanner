@@ -54,12 +54,22 @@ const MIGRATIONS: &[(u32, &str, &str)] = &[
 /// Anything else is refused before a single write: a Flutter database (application id 0 with
 /// tables) goes through the importer, never an in-place conversion.
 pub fn open(path: &Path) -> Result<Connection, StorageError> {
-    // A writable file in a read-only folder fails on the first write, because SQLite can't create its journal.
-    open_checked(path).map_err(|e| match e {
-        StorageError::Sqlite(rusqlite::Error::SqliteFailure(ref f, _)) if f.extended_code == rusqlite::ffi::SQLITE_READONLY_DIRECTORY =>
-            StorageError::ReadOnly(path.parent().unwrap_or(path).to_path_buf()),
-        other => other,
+    // A writable file in a read-only folder fails on the first write, because SQLite can't create its
+    // journal. SQLite reports that differently per platform (READONLY_DIRECTORY on macOS, CANTOPEN on
+    // Windows), so after a SQLite error check the folder itself.
+    open_checked(path).map_err(|e| match (&e, path.parent()) {
+        (StorageError::Sqlite(_), Some(dir)) if !folder_is_writable(dir) => StorageError::ReadOnly(dir.to_path_buf()),
+        _ => e,
     })
+}
+
+/// Whether a file can be created in `dir`. Only used after a failure, so a normal open writes nothing extra.
+fn folder_is_writable(dir: &Path) -> bool {
+    let probe = dir.join(".rms-write-check");
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(_) => { let _ = std::fs::remove_file(&probe); true }
+        Err(e) => e.kind() != std::io::ErrorKind::PermissionDenied,
+    }
 }
 
 fn open_checked(path: &Path) -> Result<Connection, StorageError> {
