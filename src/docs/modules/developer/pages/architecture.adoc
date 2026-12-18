@@ -90,6 +90,28 @@ Nothing is written to `sync_log`, so pending sync state comes across unchanged.
 Foreign keys stay off in every connection that `open()` makes.
 Flutter's SQLite (the Dart `sqlite3` package 3.4.0 build) does not set `SQLITE_DEFAULT_FOREIGN_KEYS`, while the bundled Rust build turns them on by default, so turning them off keeps the behaviour the same.
 
+`scanner_storage::preview_import(staging, rip_library_root)` is the import preview.
+It is a separate read-only step on the staging database, opened with `immutable=1`, and runs after the import and before activation.
+It reports:
+
+* the pending `sync_log` changes, the sync conflicts and the TMDB rows;
+* the rip library's album folders, CUE sheets and audio files, each with one of three outcomes: found, not on this computer, or could not check (permissions or the sandbox). Network and device paths (`+\\server\share+`, `//server/share`) and relative paths with a `..` component are never looked up and are reported as could not check: looking up a network path makes Windows sign in to that server, sending the user's credentials to whoever wrote the backup. A backup may come from another computer, so "not on this computer" is not proof of loss.
+
+Whether a stored path is absolute or relative is decided from the stored text, not from the platform reading it.
+Relative paths need the rip library folder. That folder is a MyMediaScanner preference and is not in the backup, so until the user selects it, relative paths are counted and not checked.
+Covers in MyMediaScanner's own cache are counted as a cache to rebuild.
+
+The "what needs attention" list is derived from the database contents, because preferences and secrets are not in backups.
+It can contain:
+
+* select the rip library folder;
+* sync stays paused;
+* sign in to TMDB again;
+* preferences start from defaults;
+* re-enter API keys.
+
+Paths stay in memory. `import-report.json` holds counts only.
+
 `scanner_storage::Database` is the database worker.
 One thread owns the SQLite connection.
 `Database::open(path)` opens the file on the caller's thread, so a refused file is reported there, and then hands the connection to a thread named "database".

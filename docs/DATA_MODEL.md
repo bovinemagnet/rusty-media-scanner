@@ -189,7 +189,7 @@ Primary key: `id`. Not logged to `sync_log`.
 | Column | Type | Null | Default | Meaning and encoding |
 | --- | --- | --- | --- | --- |
 | `id` | TEXT | no |  |  |
-| `library_path` | TEXT | no |  | Relative to the rip library root |
+| `library_path` | TEXT | no |  | The album folder: relative to the rip library root when it is inside it, otherwise the absolute path as scanned. The root is a MyMediaScanner preference, not in the database. The fixture's generator stored absolute paths |
 | `artist` | TEXT | yes |  |  |
 | `album_title` | TEXT | yes |  |  |
 | `barcode` | TEXT | yes |  |  |
@@ -199,9 +199,9 @@ Primary key: `id`. Not logged to `sync_log`.
 | `media_item_id` | TEXT | yes |  | References `media_items.id` |
 | `last_scanned_at` | INTEGER | no |  | Unix time in **milliseconds** |
 | `updated_at` | INTEGER | no |  | Unix time in **milliseconds** |
-| `cue_file_path` | TEXT | yes |  | Relative to the rip library root |
+| `cue_file_path` | TEXT | yes |  | Like `library_path`: relative to the rip library root when inside it, otherwise absolute |
 | `gnudb_disc_id` | TEXT | yes |  | 8 lower-case hex digits, set by the GnuDB lookup. **Flutter bug:** a rescan resets it to null (see below; MyMediaScanner issue #173) |
-| `cover_path` | TEXT | yes |  |  |
+| `cover_path` | TEXT | yes |  | Absolute path into MyMediaScanner's own cover cache (`<application support>/rip_covers/<hash>.jpg`, `RipCoverExtractor`). A cache rebuilt by a rescan, not user media |
 | `deleted` | INTEGER | no | `0` | Boolean 0/1 |
 
 ### `rip_tracks`
@@ -215,7 +215,7 @@ Primary key: `id`. Not logged to `sync_log`.
 | `disc_number` | INTEGER | no | `1` |  |
 | `track_number` | INTEGER | no |  |  |
 | `title` | TEXT | yes |  |  |
-| `file_path` | TEXT | no |  |  |
+| `file_path` | TEXT | no |  | Absolute path of the audio file (`file.path`). CUE tracks share their sheet's audio file |
 | `duration_ms` | INTEGER | yes |  | Milliseconds. CUE tracks: `end_ms - start_ms` |
 | `file_size_bytes` | INTEGER | no |  | Bytes; 0 for CUE tracks |
 | `updated_at` | INTEGER | no |  | Unix time in **milliseconds** |

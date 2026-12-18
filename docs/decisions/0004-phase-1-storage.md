@@ -189,6 +189,25 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
     - **A read-only folder.** Windows reports it as `CANTOPEN`, where macOS reports `READONLY_DIRECTORY`. So after any SQLite error, `open` checks whether a file can be created in the folder, and reports `StorageError::ReadOnly(folder)` if not. The check runs only after a failure.
     - **Problems the Windows run found, all in the tests:** CRLF checkouts broke the data-model test's Markdown parsing, and a `?` in a test file name isn't a valid Windows name.
 
+17. **The import preview (P1.4, ARCHITECTURE §6 step 5; an owner's Phase 1 exit item).**
+    - **What it is.** `preview_import(staging, rip_library_root)` is a separate read-only step on the staging database (an `immutable=1` open). It runs after the import and before activation.
+    - **What it reports:**
+      - pending `sync_log` changes, sync conflicts, and TMDB rows (and how many of them are unpushed);
+      - the rip library files: distinct album folders, CUE sheets and audio files of live albums.
+    - **Three outcomes per path:** found; not on this computer (a backup can come from another computer, so this isn't proof of loss); and could not check (permissions or the sandbox).
+    - **Paths never looked up** (reported as could not check): network and device paths (`\\server\share`, `//server/share`), because looking one up makes Windows sign in to that server and send the user's credentials to whoever wrote the backup; and relative paths with a `..` component, which could lead outside the rip library folder.
+    - **Path rules.**
+      - Absolute or relative is decided from the stored text (`/`, `\`, `C:\` or `C:/`), not from the platform reading it.
+      - Relative paths need the rip library folder, which is a MyMediaScanner preference and not in the backup. Without the folder they are counted, not checked.
+      - Covers in MyMediaScanner's own cache are counted as a cache to rebuild.
+    - **What needs attention.** The list is derived from the database, because preferences and secrets aren't in backups:
+      - select the rip library folder (when there are rip albums);
+      - sync stays paused (when there are pending changes or conflicts);
+      - sign in to TMDB again (when there are TMDB rows);
+      - preferences start from defaults, and API keys are re-entered (always).
+    - **Where paths go.** They stay in memory. `import-report.json` still holds counts only, and a test checks that.
+    - **The harness.** `rms-storage import` prints the preview before activating and takes `--rip-library DIR`.
+
 ## Consequences and tests
 
 `crates/storage/tests/schema.rs` checks:
@@ -229,5 +248,5 @@ On Windows the same tests use the read-only attribute for files and an `icacls` 
 
 ## Open
 
-- A logging framework (Phase 2, record 13) and the import preview. The owner's Phase 1 exit scope (plan, 2026-12-18) requires the import preview; logging moves to Phase 2.
+- A logging framework: proposed for Phase 2 (record 13). The owner hasn't decided this; the plan lists it with the other proposals after the exit scope.
 - P1.1 asks for formatting. The existing code isn't rustfmt-formatted, so a workspace-wide `cargo fmt` is the owner's call.

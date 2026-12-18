@@ -97,3 +97,24 @@ fn the_saved_import_report_holds_no_paths() {
     let report = std::fs::read_to_string(dir.path().join("migration/import-report.json")).unwrap();
     assert!(!report.contains("/fixtures/"), "the report promises counts only");
 }
+
+#[test]
+fn network_paths_and_paths_leaving_the_rip_library_are_never_touched() {
+    // A backup may come from anywhere. Looking up `\\server\share\...` makes Windows sign in to that
+    // server (leaking the user's NTLM credentials), so network and device paths are never looked up.
+    let dir = tempfile::tempdir().unwrap();
+    let staging = staging(dir.path());
+    let escape = format!("../{}", dir.path().file_name().unwrap().to_str().unwrap());
+    {
+        let conn = Connection::open(&staging).unwrap();
+        conn.execute("UPDATE rip_albums SET library_path = ?1, cue_file_path = ?2 WHERE id = 'rip-a1'", [r"\\attacker.example\share\album", "//attacker.example/share/album.cue"]).unwrap();
+        conn.execute("UPDATE rip_albums SET library_path = ?1 WHERE id = 'rip-a2'", [&escape]).unwrap();
+    }
+    let root = dir.path().join("Rips");
+    std::fs::create_dir_all(&root).unwrap();
+    let media = preview_import(&staging, Some(&root)).unwrap().media;
+    for path in [r"\\attacker.example\share\album", "//attacker.example/share/album.cue", escape.as_str()] {
+        assert!(media.could_not_check.contains(&path.to_string()), "{path} in {:?}", media.could_not_check);
+    }
+    assert_eq!(media.found, 0, "the escaping path exists, but it is outside the rip library folder");
+}

@@ -28,7 +28,8 @@ pub struct MediaCheck {
     pub found: u64,
     /// Not found here. A backup can come from another computer, so this is not proof of loss.
     pub not_on_this_computer: Vec<String>,
-    /// Exist or not, they couldn't be checked (permissions or the sandbox).
+    /// Exist or not, they couldn't be checked: permissions or the sandbox, or paths never looked up
+    /// (network and device paths, and relative paths leading out of the rip library folder).
     pub could_not_check: Vec<String>,
     /// Paths relative to the rip library folder, which isn't in the backup; unchecked without it.
     pub needs_folder: u64,
@@ -69,6 +70,10 @@ pub fn preview_import(staging: &Path, rip_library_root: Option<&Path>) -> Result
         .query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let mut media = MediaCheck { cached_covers, ..MediaCheck::default() };
     for stored in paths {
+        if is_network_or_device(&stored) || leaves_root(&stored) {
+            media.could_not_check.push(stored);
+            continue;
+        }
         let resolved = if is_absolute(&stored) { Path::new(&stored).to_path_buf() } else if let Some(root) = rip_library_root { root.join(&stored) } else {
             media.needs_folder += 1;
             continue;
@@ -86,6 +91,18 @@ pub fn preview_import(staging: &Path, rip_library_root: Option<&Path>) -> Result
     if tmdb_items > 0 { attention.push(Attention::SignInToTmdb { items: tmdb_items }); }
     attention.extend([Attention::PreferencesStartFromDefaults, Attention::ReenterApiKeys]);
     Ok(ImportPreview { pending_changes, sync_conflicts, tmdb_items, tmdb_unpushed, media, attention })
+}
+
+/// `\\server\share`, `//server/share`, `\\?\…` and `\\.\…`. Looking one up makes Windows sign in to
+/// the server, sending the user's credentials to whoever wrote the backup, so they are never touched.
+fn is_network_or_device(stored: &str) -> bool {
+    let b = stored.as_bytes();
+    b.len() >= 2 && matches!(b[0], b'/' | b'\\') && matches!(b[1], b'/' | b'\\')
+}
+
+/// A relative path with a `..` component could lead outside the rip library folder.
+fn leaves_root(stored: &str) -> bool {
+    !is_absolute(stored) && stored.split(['/', '\\']).any(|c| c == "..")
 }
 
 /// Absolute by the stored text, whatever platform reads it: MyMediaScanner may have run on macOS,

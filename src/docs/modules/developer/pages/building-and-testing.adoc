@@ -118,6 +118,8 @@ On Windows a file is made read-only with the read-only attribute, and a folder w
 NOTE: Windows checkouts may have CRLF line endings, so a test that parses a committed text file must normalise them first.
 Test file names cannot contain `?` on Windows.
 
+`crates/storage/tests/preview.rs` tests `preview_import`: the counts and the attention list, absolute and relative path resolution against a temporary rip library folder, an unreadable folder reported as "could not check", network paths and paths leaving the rip library folder never looked up, and the import report holding no paths.
+
 `crates/storage/tests/harness.rs` runs the `rms-storage` binary (see <<Storage harness>>).
 The main one works through the full cycle on a copy of the schema 26 fixture: import, list and Unicode search, add, rename, soft-delete an imported item, back up, add another item, restore, then list and search again.
 After the restore it compares the final database with the imported copy table by table, values and storage classes in both directions, and requires exactly the expected differences:
@@ -143,7 +145,7 @@ cargo run -p scanner-storage --bin rms-storage -- --data-dir <DIR> <command>
 
 The commands are:
 
-* `import <mymediascanner-backup>` imports and activates a MyMediaScanner backup, and prints the per-table counts and the warnings.
+* `import <mymediascanner-backup>` imports and activates a MyMediaScanner backup, and prints the per-table counts and the warnings. It prints the import preview before activating, and accepts `--rip-library DIR` to check relative rip library paths against that folder.
 * `list` lists the live items.
 * `search <text>` runs a full-text search.
 * `check` reports integrity, live items and pending changes.
