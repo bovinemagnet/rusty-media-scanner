@@ -10,6 +10,7 @@ use crate::{SnapshotError, SnapshotReport, StorageError, inspect_snapshot};
 /// File names inside a migration workspace.
 pub const SOURCE_COPY: &str = "source.sqlite";
 pub const STAGING: &str = "staging.sqlite";
+pub const REPORT: &str = "import-report.json";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopiedTable {
@@ -124,5 +125,23 @@ pub fn import_snapshot(source: &Path, workspace: &Path) -> Result<ImportReport, 
         return Err(ImportError::SourceChanged);
     }
     std::fs::rename(&partial, &staging)?;
-    Ok(ImportReport { snapshot, staging, tables: copied, relationship_warnings })
+    let report = ImportReport { snapshot, staging, tables: copied, relationship_warnings };
+    write_report(&workspace.join(REPORT), &report)?;
+    Ok(report)
+}
+
+/// The import report, kept beside the staging database for the preview and for later reference.
+/// It holds counts, the checksum and warnings: no row data and no secrets.
+fn write_report(path: &Path, report: &ImportReport) -> Result<(), ImportError> {
+    let json = serde_json::json!({
+        "flutter_schema": report.snapshot.flutter_schema,
+        "sha256": report.snapshot.sha256,
+        "size_bytes": report.snapshot.size_bytes,
+        "tables": report.tables.iter().map(|t| (t.name.clone(), serde_json::Value::from(t.rows))).collect::<serde_json::Map<_, _>>(),
+        "deleted": report.snapshot.tables.iter().filter_map(|t| t.deleted.map(|d| (t.name.clone(), serde_json::Value::from(d)))).collect::<serde_json::Map<_, _>>(),
+        "warnings": report.snapshot.warnings,
+        "relationship_warnings": report.relationship_warnings,
+    });
+    std::fs::write(path, serde_json::to_string_pretty(&json).unwrap_or_default())?;
+    Ok(())
 }

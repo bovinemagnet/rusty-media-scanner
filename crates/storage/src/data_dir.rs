@@ -71,6 +71,12 @@ fn compare_with(conn: &Connection, other: &str) -> Result<(), StorageError> {
 
 /// Checks a Rusty Media Scanner backup without writing to it (`immutable=1`).
 pub fn validate_backup(path: &Path) -> Result<BackupInfo, StorageError> {
+    // `immutable=1` would ignore these, so a copied live database could validate with stale content.
+    for suffix in ["-wal", "-journal"] {
+        if std::fs::metadata(sibling(path, suffix)).is_ok_and(|m| m.len() > 0) {
+            return Err(StorageError::InvalidBackup(format!("a {suffix} file beside it holds changes not yet in the file")));
+        }
+    }
     let bytes = std::fs::read(path)?;
     if bytes.len() < 100 || &bytes[..16] != b"SQLite format 3\0" {
         return Err(StorageError::InvalidBackup("not an SQLite database".into()));
@@ -132,6 +138,9 @@ impl DataDir {
             .ok_or_else(|| StorageError::Activation(format!("the activation journal has no {key}")));
         let (staged, previous) = (field("staged=")?, field("previous=")?);
         let active = self.active();
+        if active.exists() && staged.exists() && previous.exists() {
+            return Err(StorageError::Activation("the active, staged and previous databases all exist; no activation leaves that state, so nothing was moved".into()));
+        }
         let outcome = if active.exists() {
             // Either nothing moved yet (the staged file is still there) or the swap completed.
             if staged.exists() { Recovery::RolledBack } else { Recovery::RolledForward }
