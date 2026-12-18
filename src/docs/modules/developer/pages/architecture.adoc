@@ -63,6 +63,32 @@ Nothing is written to `sync_log`, so pending sync state comes across unchanged.
 Foreign keys stay off in every connection that `open()` makes.
 Flutter's SQLite (the Dart `sqlite3` package 3.4.0 build) does not set `SQLITE_DEFAULT_FOREIGN_KEYS`, while the bundled Rust build turns them on by default, so turning them off keeps the behaviour the same.
 
+`scanner_storage::Database` is the database worker.
+One thread owns the SQLite connection.
+`Database::open(path)` opens the file on the caller's thread, so a refused file is reported there, and then hands the connection to a thread named "database".
+`call(|conn| ...)` runs work on that thread and waits for the result.
+Calls run one at a time in arrival order, so writes are serialised.
+Dropping the `Database` lets queued work finish, closes the connection and joins the thread.
+Job cancellation and progress reporting are still to come.
+
+The `sync_log` module writes every local change's outbound `sync_log` row in the same transaction as the change.
+The payload is a JSON snapshot of the row, built with SQLite's `json_object`, with the keys in the exact order MyMediaScanner writes them and without `media_items.synced_at`.
+JSON text columns (`genres`, `extra_metadata` and `source_apis`) stay strings inside the payload.
+A delete carries the full row with `deleted = 1`.
+Log row IDs are UUID v7, as in MyMediaScanner.
+It covers the nine entity types that MyMediaScanner logs: media item, series, location, tag, media item tag, shelf, shelf item, borrower and loan.
+One quirk is copied on purpose: removing a shelf item logs `position` 0, because MyMediaScanner builds that payload by hand, while the row keeps its position.
+The format reference is `tests/fixtures/flutter-golden/sync/wire.json`.
+
+The `media_items` repository has these functions:
+
+* `add` creates an item with a new UUID v7 ID and logs an insert.
+* `rename` and `soft_delete` log an update or a delete. They return false and log nothing when the item does not exist or is already deleted.
+* `list` returns the live items by title.
+* `search` is full-text search. Each word is matched as a quoted FTS5 string, so user input cannot form query syntax. Soft-deleted items never appear.
+
+Each mutation and its log row commit together or not at all.
+
 `rusty-media-scanner` (`apps/desktop`)::
 The GPUI composition root and user interface.
 `app.rs` holds `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), and the UI tests.

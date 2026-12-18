@@ -59,6 +59,24 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
    - The report is returned as a value. Storing a migration history belongs with the activation journal (P1.5).
    - Schema 27: until a Flutter-generated populated fixture exists, tests derive one from the schema-26 snapshot. They add the three indexes and set `user_version = 27`, which is all Flutter's 26→27 upgrade does. That test fixture is labelled as derived, not Flutter-generated.
 
+9. **Worker, change log and the first repository (P1.3).**
+   - **Worker.** `Database` gives one thread the connection.
+     - `open` runs on the caller's thread, so a refused file is reported there.
+     - `call(|conn| …)` runs work on the worker thread. Calls run one at a time in arrival order, so writes are serialised.
+     - Dropping the `Database` lets queued work finish, then closes the connection and joins the thread.
+     - Work is passed as closures over typed repository functions rather than a command enum. That keeps commands typed without a second layer.
+     - Job cancellation and bounded progress come with the first long job.
+   - **Change log.** `sync_log::record_change` writes the outbound row inside the caller's transaction.
+     - The payload is built from the row with `json_object`, so it can't drift from the stored values.
+     - Key order is copied per entity from the payloads MyMediaScanner wrote into the fixture. That order is the mapper's order, not the DDL's: for `media_items`, `ownership_status` comes before the date columns.
+     - Log IDs are UUID v7 (`uuid` with `v7`, MIT/Apache).
+     - One quirk is copied on purpose. `ShelfRepositoryImpl.removeItem` logs `position: 0` by hand while the row keeps its position, so a shelf-item delete payload says 0. A golden test found it.
+   - **Repository.** `media_items` has `add`, `rename`, `soft_delete`, `list` and `search`.
+     - Each mutation and its log row share one transaction.
+     - A missing or already-deleted item changes and logs nothing.
+     - Search matches each word as a quoted FTS5 string. Matching Flutter's own search semantics (prefixes, the 300 ms debounce) is Phase 2 work.
+   - **Port traits.** Domain port traits wait until the first consumer (the Phase 2 collection screen) needs them. Defining them now would guess at their shape.
+
 ## Consequences and tests
 
 `crates/storage/tests/schema.rs` checks:
@@ -76,6 +94,13 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 - that missing tables and columns are named, and that unknown ones become warnings.
 
 Mutation checks showed that both the integrity check and the URI encoding are needed for the tests to pass.
+
+`crates/storage/tests/repository.rs` (6 tests) imports the fixture and checks, for every logged entity in all nine types, that the payload built from the imported row equals MyMediaScanner's newest payload byte for byte. It also covers:
+- logging for add, rename and soft delete, and keeping search in step;
+- that a failing log write rolls the change back (a test trigger makes the `sync_log` insert fail);
+- eight threads calling the worker at once;
+- a clean close and reopen;
+- refusal of a Flutter database.
 
 `crates/storage/tests/import.rs` (7 tests) checks every manifest fact against the staging database: counts, exact and JSON values, nulls, media types, soft deletes and Unicode FTS matches. It also checks that a soft-deleted title can't be found and that the index holds exactly the live items. The tests cover schema 26 and derived schema 27, a repeat import giving identical databases, no overwriting, replacing a left-over partial file, no staging file from a refused backup, and keeping orphaned references. Mutation checks: adding an FTS5 `rebuild` fails the tests (a deleted item becomes searchable), and dropping one row during the copy is reported as a `Mismatch` by the value comparison itself.
 

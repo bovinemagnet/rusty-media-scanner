@@ -62,6 +62,16 @@ Other tests cover these cases:
 * A refused backup creates no staging database.
 * An orphaned reference is reported and kept.
 
+`crates/storage/tests/repository.rs` has 6 tests of the database worker, the sync log and the `media_items` repository.
+The key test imports the populated schema 26 fixture and checks every logged entity, all nine types.
+For each one, the payload that Rust builds from the imported row must equal MyMediaScanner's newest payload for it, byte for byte.
+Other tests cover these cases:
+
+* Add, rename and soft-delete write the expected log rows, and search finds live items only.
+* A failing log write rolls back the change. A test trigger makes the `sync_log` insert fail.
+* Eight threads calling the worker at once all succeed, and the file reopens cleanly after the worker closes.
+* The worker refuses a Flutter database.
+
 === Real-window checks
 
 The `tests/real-window/check.py` script drives the real debug window, which the GPUI interaction tests cannot do.

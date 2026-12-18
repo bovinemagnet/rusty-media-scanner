@@ -19,6 +19,8 @@ pub enum StorageError {
     ForeignApplication(i32),
     #[error("the database uses schema {found}, newer than this build supports ({supported})")]
     NewerSchema { found: u32, supported: u32 },
+    #[error("could not start the database worker: {0}")]
+    Worker(String),
 }
 
 /// Migrations in order: (version, name, SQL). Each runs once, recorded in `schema_migrations`.
