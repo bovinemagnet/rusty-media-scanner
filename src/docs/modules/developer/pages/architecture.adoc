@@ -28,6 +28,23 @@ Before any write, `open` refuses a Flutter database (application ID 0 but with t
 The pragmas match Flutter, where Drift sets none: foreign keys are not enforced and the journal is the rollback (DELETE) journal.
 Whether to use WAL is an open decision for the database worker.
 `docs/decisions/0004-phase-1-storage.md` records the design.
+`scanner_storage::inspect_snapshot(path)` is the first step of importing a MyMediaScanner (Flutter) backup, and it never writes to the file.
+It reads the bytes once for a SHA-256 checksum and the size, then opens the file through an SQLite `immutable=1` URI, so SQLite takes no locks and writes no journal or WAL file beside it.
+It refuses, in this order:
+
+. A file that is not SQLite (bad or short header), or that does not exist.
+. A Rusty Media Scanner database (application ID "RMS1").
+. Another application's database (any other non-zero application ID).
+. A file with no schema version.
+. A Flutter schema newer than 27, or older than 26. The message tells the user to update MyMediaScanner and make a new backup.
+. A damaged file (SQLite's `integrity_check`).
+. A file missing any table or column of schema 27. The error names each one, for example `tags.colour`.
+
+A corrupt-database error from SQLite at any step is reported as damage too.
+
+Unknown extra tables and columns do not fail the inspection.
+They become warnings that they will not be imported, for the import preview.
+The report gives the Flutter schema version (26 or 27), the checksum, the size, and for each of the 19 tables its row count and, for tables that soft-delete, how many rows have `deleted = 1`.
 
 `rusty-media-scanner` (`apps/desktop`)::
 The GPUI composition root and user interface.

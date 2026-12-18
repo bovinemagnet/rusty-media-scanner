@@ -22,8 +22,11 @@ pub enum StorageError {
 }
 
 /// Migrations in order: (version, name, SQL). Each runs once, recorded in `schema_migrations`.
+/// MyMediaScanner schema 27, which is also Rust schema 1; the snapshot inspector compares against it.
+pub(crate) const FLUTTER_27_SQL: &str = include_str!("../migrations/0001_initial.sql");
+
 const MIGRATIONS: &[(u32, &str, &str)] = &[
-    (1, "initial: MyMediaScanner schema 27 tables", include_str!("../migrations/0001_initial.sql")),
+    (1, "initial: MyMediaScanner schema 27 tables", FLUTTER_27_SQL),
 ];
 
 /// Opens (creating if needed) a Rusty Media Scanner database and applies pending migrations.

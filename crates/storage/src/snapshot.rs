@@ -1,0 +1,156 @@
+//! Read-only inspection of a Flutter (MyMediaScanner) database snapshot before import (P1.4 step 1–2).
+
+use std::path::Path;
+
+use rusqlite::{Connection, ErrorCode, OpenFlags};
+use sha2::{Digest, Sha256};
+
+/// The Flutter schema versions this build can import.
+pub const SUPPORTED_FLUTTER_SCHEMAS: std::ops::RangeInclusive<u32> = 26..=27;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableSummary {
+    pub name: String,
+    pub rows: u64,
+    /// Rows with `deleted = 1`, for tables that soft-delete.
+    pub deleted: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SnapshotReport {
+    /// Flutter's `PRAGMA user_version` (26 or 27).
+    pub flutter_schema: u32,
+    /// SHA-256 of the file, lower-case hex, taken before it was opened.
+    pub sha256: String,
+    pub size_bytes: u64,
+    /// Every expected table, in name order.
+    pub tables: Vec<TableSummary>,
+    /// Unknown tables and columns: reported, then left out of the import.
+    pub warnings: Vec<String>,
+}
+
+impl SnapshotReport {
+    pub fn table(&self, name: &str) -> Option<&TableSummary> { self.tables.iter().find(|t| t.name == name) }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SnapshotError {
+    #[error("cannot read the file: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("not an SQLite database")]
+    NotSqlite,
+    #[error("the database is damaged: {0}")]
+    Corrupt(String),
+    #[error("this is a Rusty Media Scanner database, not a MyMediaScanner backup")]
+    RustDatabase,
+    #[error("the file belongs to another application (application id {0:#x})")]
+    ForeignApplication(i32),
+    #[error("the backup uses MyMediaScanner schema {found}, newer than this build can import (up to 27)")]
+    NewerSchema { found: u32 },
+    #[error("the backup uses MyMediaScanner schema {found}; only 26 and 27 can be imported. Update MyMediaScanner and make a new backup")]
+    OlderSchema { found: u32 },
+    #[error("not a MyMediaScanner database: {0}")]
+    NotFlutter(String),
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+}
+
+/// Inspects a snapshot without writing to it: no journal, WAL or lock file is created.
+///
+/// Checks, in order: the SQLite header, the application id, Flutter's schema version, SQLite's
+/// integrity check, and that every table and column of schema 27 is present. Extra tables and
+/// columns are reported as warnings so the import preview can show what will be left behind.
+pub fn inspect_snapshot(path: &Path) -> Result<SnapshotReport, SnapshotError> {
+    let bytes = std::fs::read(path)?;
+    if bytes.len() < 100 || &bytes[..16] != b"SQLite format 3\0" {
+        return Err(SnapshotError::NotSqlite);
+    }
+    let sha256 = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let size_bytes = bytes.len() as u64;
+    drop(bytes);
+
+    let conn = open_immutable(path).map_err(corrupt)?;
+    let application_id: i32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0)).map_err(corrupt)?;
+    match application_id {
+        0 => {}
+        crate::APPLICATION_ID => return Err(SnapshotError::RustDatabase),
+        other => return Err(SnapshotError::ForeignApplication(other)),
+    }
+    let flutter_schema: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(corrupt)?;
+    match flutter_schema {
+        0 => return Err(SnapshotError::NotFlutter("it has no MyMediaScanner schema version".into())),
+        v if v > *SUPPORTED_FLUTTER_SCHEMAS.end() => return Err(SnapshotError::NewerSchema { found: v }),
+        v if v < *SUPPORTED_FLUTTER_SCHEMAS.start() => return Err(SnapshotError::OlderSchema { found: v }),
+        _ => {}
+    }
+
+    let problems: Vec<String> = conn.prepare("PRAGMA integrity_check").and_then(|mut stmt| {
+        stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()
+    }).map_err(corrupt)?;
+    if problems != ["ok"] {
+        return Err(SnapshotError::Corrupt(problems.into_iter().take(5).collect::<Vec<_>>().join("; ")));
+    }
+
+    let expected = Connection::open_in_memory()?;
+    expected.execute_batch(crate::schema::FLUTTER_27_SQL)?;
+    let (want, have) = (tables(&expected)?, tables(&conn)?);
+    let mut missing = Vec::new();
+    let mut warnings = Vec::new();
+    for (name, columns) in &want {
+        match have.iter().find(|(n, _)| n == name) {
+            None => missing.push(name.clone()),
+            Some((_, got)) => {
+                missing.extend(columns.iter().filter(|c| !got.contains(c)).map(|c| format!("{name}.{c}")));
+                warnings.extend(got.iter().filter(|c| !columns.contains(c)).map(|c| format!("unknown column {name}.{c} will not be imported")));
+            }
+        }
+    }
+    warnings.extend(have.iter().filter(|(n, _)| !want.iter().any(|(w, _)| w == n)).map(|(n, _)| format!("unknown table {n} will not be imported")));
+    if !missing.is_empty() {
+        return Err(SnapshotError::NotFlutter(format!("missing {}", missing.join(", "))));
+    }
+
+    let mut summaries = Vec::new();
+    for (name, columns) in want.iter().filter(|(n, _)| n != FTS_TABLE) {
+        // `name` comes from our own schema, never from the snapshot, so quoting it is safe.
+        let rows: u64 = conn.query_row(&format!("SELECT count(*) FROM \"{name}\""), [], |r| r.get::<_, i64>(0)).map_err(corrupt)? as u64;
+        let deleted = if columns.iter().any(|c| c == "deleted") {
+            Some(conn.query_row(&format!("SELECT count(*) FROM \"{name}\" WHERE deleted = 1"), [], |r| r.get::<_, i64>(0)).map_err(corrupt)? as u64)
+        } else { None };
+        summaries.push(TableSummary { name: name.clone(), rows, deleted });
+    }
+    Ok(SnapshotReport { flutter_schema, sha256, size_bytes, tables: summaries, warnings })
+}
+
+const FTS_TABLE: &str = "media_items_fts";
+
+/// User tables (including the FTS5 table, excluding its shadow tables) with their columns, by name.
+fn tables(conn: &Connection) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
+    let names: Vec<String> = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT GLOB 'media_items_fts_*' ORDER BY name")?
+        .query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    names.into_iter().map(|name| {
+        let columns = conn.prepare("SELECT name FROM pragma_table_info(?1)")?.query_map([&name], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok((name, columns))
+    }).collect()
+}
+
+/// Opens with `immutable=1`: SQLite takes no locks and never writes a journal or WAL beside the file.
+fn open_immutable(path: &Path) -> rusqlite::Result<Connection> {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut uri = String::from("file:");
+    let text = absolute.to_string_lossy().replace('\\', "/");
+    if !text.starts_with('/') { uri.push('/'); }
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || b"/._~-:".contains(&b) { uri.push(b as char) } else { uri.push_str(&format!("%{b:02X}")) }
+    }
+    uri.push_str("?immutable=1");
+    Connection::open_with_flags(uri, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+}
+
+/// SQLite's damaged-file errors become `Corrupt`; anything else stays an SQLite error.
+fn corrupt(e: rusqlite::Error) -> SnapshotError {
+    match e.sqlite_error_code() {
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => SnapshotError::Corrupt(e.to_string()),
+        _ => SnapshotError::Sqlite(e),
+    }
+}

@@ -45,6 +45,11 @@ One test asserts that a new database has exactly the objects of `tests/fixtures/
 The tests use temporary directories only.
 They only ever copy the committed snapshot `tests/fixtures/flutter-schema-26-populated/snapshot.sqlite` and never open it in place.
 
+`crates/storage/tests/snapshot.rs` has 9 tests of `inspect_snapshot`.
+They use the `manifest.json` of the populated schema 26 fixture as an independent oracle for the row and soft-delete counts.
+The copy under test is given a file name with spaces, `&`, non-ASCII letters and `?`, which proves the URI encoding.
+One test damages a copy's index so that only `integrity_check` can see it.
+
 === Real-window checks
 
 The `tests/real-window/check.py` script drives the real debug window, which the GPUI interaction tests cannot do.
