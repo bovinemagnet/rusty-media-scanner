@@ -1,6 +1,6 @@
 # 0001: Phase 0 GPUI component stack
 
-Status: **proposed**. The automated evidence for P0.2 and P0.3 is complete. Acceptance waits on the manual checks listed at the end (macOS keyboard delivery, VoiceOver; the real IME passed).
+Status: **proposed**. The automated evidence for P0.2 and P0.3 is complete. Acceptance waits on the manual checks listed at the end (VoiceOver; macOS keyboard delivery and the real IME passed).
 Date: 2026-12-17. Author: Paul Snow.
 
 ## Context
@@ -41,7 +41,7 @@ The `gpui-pre` feature name does not match the name of the crate it resolves to.
 - **The real-window check also runs in CI.** It passed on GitHub's hosted Apple Silicon runner in run 50160933659 (2026-12-18, 45 steps at that commit). It stays non-blocking until a few more runs show it is not flaky.
 - **Platform accessibility adapter.** `gpui_platform_macos` 0.3.0 depends on `accesskit_macos` 0.26.3 and attaches a `SubclassingAdapter` to each window (`window.rs:2616`). The tree the elements write is therefore exposed to macOS; what VoiceOver makes of it is the manual check.
 - **In-app text size.** The PRD's text scaling is Flutter's in-app `text_scale_factor` (1.0–1.6). Smaller/Larger text buttons set Kit's theme `font_size`, which Kit's root applies as the window's rem size, so every rem-based size follows. A 160% real-window screenshot found three layout faults, now fixed under test: Kit's table rows are a fixed 32 px and clipped descenders, the cover image collapsed, and the buttons overflowed the 200 px sidebar. Hosted CI's smaller screen then showed the Larger button pushed out of the window from 140%; the sidebar's filter list now scrolls above a pinned footer, under a small-window test. Known limits at 160%: the fixed-width columns cut long titles mid-glyph and clip the Year column's sort icon, and the stress-toggle label is truncated; columns should size from the rem size when the real table is built.
-- **macOS accessibility tree, not observed.** An AXUIElement dump and System Events from this terminal (`AXIsProcessTrusted()` true) returned no usable window tree for the app, and the Finder control failed the same way, so the probe says nothing about the app. VoiceOver or Accessibility Inspector remains the check.
+- **macOS accessibility tree, observed (2026-12-18).** A first probe from a terminal (AXUIElement dump and System Events) returned no usable tree, and a Finder control failed the same way, so that tool path was unreliable. A computer-use client then read the tree of a visible debug build: labelled buttons ("All media", the type filters, "Smaller text", "Larger text", "Add item", "Help", "Clear search"), a text field labelled "Search collection", and the table exposed as `AXTable` > `AXRow` > `AXCell`. Whether VoiceOver speaks it well is still the manual check.
 - 17 GPUI interaction tests pass, including 4 for the accessible add-item form and 2 for text size. Their role and label assertions read the same accessibility facts the elements write to the AccessKit node.
 
 ## Licence inventory (P0.3, 2026-12-18)
@@ -90,6 +90,6 @@ Consequences:
 ## Still required before this record can be accepted
 
 These are manual checks for the owner (P0.2):
-- ⌘F, F1 and Down in a visible, focused window (macOS keyboard delivery);
+- ~~⌘F, F1 and Down in a visible, focused window~~: passed 2026-12-18 with real macOS key events. ⌘F focused search, typing filtered 10,000 rows to 1,250, Down moved focus into the table and the next Down selected the second row and updated the detail panel, and F1 opened Help. Esc from the owner's keyboard closed Help with the search text kept (the computer-use tool's own Esc never reached the app, in two tries);
 - ~~a real IME~~: passed 2026-12-18, run by the owner. With a Japanese input method, Down moved within the candidate window while composing; after commit the word was in search, the table filtered, and Down moved into the results;
 - VoiceOver navigation of the table, the help dialog and the add-item dialog, including whether the validation alert is announced.
