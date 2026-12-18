@@ -1,0 +1,240 @@
+//! The app's data directory: backup, restore validation and the activation journal (P1.5).
+
+use std::path::{Path, PathBuf};
+
+use std::io::Write;
+
+use rusqlite::{Connection, MAIN_DB, OpenFlags};
+
+use crate::snapshot::{immutable_uri, sha256_hex};
+use crate::{APPLICATION_ID, SCHEMA_VERSION};
+
+use crate::{Database, ImportReport, StorageError};
+
+/// What a Rusty Media Scanner backup holds, read without writing to it.
+#[derive(Debug, Clone)]
+pub struct BackupInfo {
+    pub schema_version: u32,
+    pub sha256: String,
+    pub media_items: u64,
+}
+
+/// A stage at which a test can stop `activate`, as a crash would.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failpoint { AfterJournal, AfterMovedAside, AfterStagedIn }
+
+/// What `recover` did with an activation it found unfinished.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recovery { NothingToDo, RolledBack, RolledForward }
+
+/// Writes a consistent copy of the open database to `dest` (never overwriting), via a `.partial` file.
+///
+/// SQLite's online backup API copies the pages; the copy is then validated and compared table by
+/// table, value and storage class, with the live database before it is renamed into place.
+pub fn backup_to(conn: &Connection, dest: &Path) -> Result<BackupInfo, StorageError> {
+    if dest.exists() {
+        return Err(StorageError::Exists(dest.to_path_buf()));
+    }
+    let partial = sibling(dest, ".partial");
+    if partial.exists() { std::fs::remove_file(&partial)?; }
+    conn.backup(MAIN_DB, &partial, None::<fn(rusqlite::backup::Progress)>)?;
+    let info = validate_backup(&partial)?;
+    conn.execute("ATTACH DATABASE ?1 AS bak", [immutable_uri(&partial)])?;
+    let compared = compare_with(conn, "bak");
+    conn.execute("DETACH DATABASE bak", [])?;
+    if let Err(e) = compared {
+        let _ = std::fs::remove_file(&partial);
+        return Err(e);
+    }
+    std::fs::rename(&partial, dest)?;
+    sync_dir(dest)?;
+    Ok(info)
+}
+
+/// Every table of `main` (with the migration ledger, without FTS5 shadow tables) must equal `other`'s.
+fn compare_with(conn: &Connection, other: &str) -> Result<(), StorageError> {
+    let names: Vec<String> = conn.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT GLOB 'media_items_fts*' ORDER BY name")?
+        .query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    for name in names {
+        let columns: Vec<String> = conn.prepare("SELECT name FROM pragma_table_info(?1)")?.query_map([&name], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let typed = columns.iter().map(|c| format!("\"{c}\", typeof(\"{c}\")")).collect::<Vec<_>>().join(", ");
+        let differing: i64 = conn.query_row(&format!(
+            "SELECT (SELECT count(*) FROM (SELECT {typed} FROM main.\"{name}\" EXCEPT SELECT {typed} FROM {other}.\"{name}\"))
+                  + (SELECT count(*) FROM (SELECT {typed} FROM {other}.\"{name}\" EXCEPT SELECT {typed} FROM main.\"{name}\"))
+                  + abs((SELECT count(*) FROM main.\"{name}\") - (SELECT count(*) FROM {other}.\"{name}\"))"), [], |r| r.get(0))?;
+        if differing != 0 {
+            return Err(StorageError::InvalidBackup(format!("the copy of {name} differs from the database")));
+        }
+    }
+    Ok(())
+}
+
+/// Checks a Rusty Media Scanner backup without writing to it (`immutable=1`).
+pub fn validate_backup(path: &Path) -> Result<BackupInfo, StorageError> {
+    let bytes = std::fs::read(path)?;
+    if bytes.len() < 100 || &bytes[..16] != b"SQLite format 3\0" {
+        return Err(StorageError::InvalidBackup("not an SQLite database".into()));
+    }
+    let sha256 = sha256_hex(&bytes);
+    drop(bytes);
+    let conn = Connection::open_with_flags(immutable_uri(path), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI)?;
+    let invalid = |e: rusqlite::Error| StorageError::InvalidBackup(e.to_string());
+    match conn.query_row("PRAGMA application_id", [], |r| r.get::<_, i32>(0)).map_err(invalid)? {
+        APPLICATION_ID => {}
+        0 => return Err(StorageError::NotRustDatabase),
+        other => return Err(StorageError::ForeignApplication(other)),
+    }
+    let schema_version: u32 = conn.query_row("SELECT coalesce(max(version), 0) FROM schema_migrations", [], |r| r.get(0)).map_err(invalid)?;
+    if schema_version > SCHEMA_VERSION {
+        return Err(StorageError::NewerSchema { found: schema_version, supported: SCHEMA_VERSION });
+    }
+    let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(invalid)?;
+    if integrity != "ok" {
+        return Err(StorageError::InvalidBackup(integrity));
+    }
+    let media_items = conn.query_row("SELECT count(*) FROM media_items", [], |r| r.get::<_, i64>(0)).map_err(invalid)? as u64;
+    Ok(BackupInfo { schema_version, sha256, media_items })
+}
+
+/// The app's data directory. Every path the storage layer moves is derived from it, so every
+/// rename stays on one volume.
+///
+/// - `library.sqlite`: the active database.
+/// - `work/<name>/`: one workspace per import or restore.
+/// - `previous/`: each database replaced by an activation. Never deleted automatically.
+/// - `activation.journal`: present only while an activation is in progress.
+pub struct DataDir { root: PathBuf }
+
+impl DataDir {
+    pub fn new(root: impl Into<PathBuf>) -> DataDir { DataDir { root: root.into() } }
+    pub fn active(&self) -> PathBuf { self.root.join("library.sqlite") }
+    /// A workspace for one import or restore, inside the data directory (so renames stay on one volume).
+    pub fn workspace(&self, name: &str) -> PathBuf { self.root.join("work").join(name) }
+    pub fn previous_dir(&self) -> PathBuf { self.root.join("previous") }
+    fn journal(&self) -> PathBuf { self.root.join("activation.journal") }
+
+    /// The single startup entry point: finishes or undoes an interrupted activation, then opens.
+    /// Without the recovery step, an activation stopped between its two renames would leave no
+    /// active file, and opening would create an empty library in its place.
+    pub fn open(&self) -> Result<Database, StorageError> {
+        std::fs::create_dir_all(&self.root)?;
+        self.recover()?;
+        Database::open(&self.active())
+    }
+
+    /// Finishes or undoes an unfinished activation, deciding only from the journal and which files exist.
+    /// The database must be closed.
+    pub fn recover(&self) -> Result<Recovery, StorageError> {
+        let Ok(text) = std::fs::read_to_string(self.journal()) else { return Ok(Recovery::NothingToDo) };
+        let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(PathBuf::from)
+            .ok_or_else(|| StorageError::Activation(format!("the activation journal has no {key}")));
+        let (staged, previous) = (field("staged=")?, field("previous=")?);
+        let active = self.active();
+        let outcome = if active.exists() {
+            // Either nothing moved yet (the staged file is still there) or the swap completed.
+            if staged.exists() { Recovery::RolledBack } else { Recovery::RolledForward }
+        } else if staged.exists() {
+            std::fs::rename(&staged, &active)?;
+            Recovery::RolledForward
+        } else if previous.exists() {
+            std::fs::rename(&previous, &active)?;
+            Recovery::RolledBack
+        } else {
+            return Err(StorageError::Activation("neither the staged nor the previous database exists".into()));
+        };
+        sync_dir(&active)?;
+        std::fs::remove_file(self.journal())?;
+        sync_dir(&active)?;
+        Ok(outcome)
+    }
+
+    /// Imports a MyMediaScanner backup into a workspace, ready to activate.
+    pub fn import(&self, backup: &Path, name: &str) -> Result<ImportReport, crate::ImportError> {
+        crate::import_snapshot(backup, &self.workspace(name))
+    }
+
+    /// Validates a Rusty Media Scanner backup and stages a copy of it, ready to activate.
+    /// The user's file is only read and copied; it is never opened for writing.
+    pub fn stage_restore(&self, backup: &Path, name: &str) -> Result<PathBuf, StorageError> {
+        let info = validate_backup(backup)?;
+        let workspace = self.workspace(name);
+        std::fs::create_dir_all(&workspace)?;
+        let staged = workspace.join("restore.sqlite");
+        if staged.exists() {
+            return Err(StorageError::Exists(staged));
+        }
+        std::fs::copy(backup, &staged)?;
+        if validate_backup(&staged)?.sha256 != info.sha256 {
+            return Err(StorageError::InvalidBackup("the backup changed while it was being copied".into()));
+        }
+        Ok(staged)
+    }
+
+    /// Swaps a staged database in, keeping the current one in `previous/`. The database must be closed.
+    ///
+    /// Stages: the journal is written and synced; the active file moves to `previous/`; the staged
+    /// file is renamed in; the journal is removed. `recover` can finish or undo any stage.
+    pub fn activate(&self, staged: &Path, failpoint: Option<Failpoint>) -> Result<(), StorageError> {
+        let work = self.root.join("work");
+        if !staged.starts_with(&work) || staged.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err(StorageError::Activation(format!("{} is not in this data directory's workspaces", staged.display())));
+        }
+        if self.journal().exists() {
+            return Err(StorageError::Activation("an earlier activation is unfinished; recover first".into()));
+        }
+        let active = self.active();
+        for file in [&active, &staged.to_path_buf()] {
+            if sibling(file, "-journal").exists() || sibling(file, "-wal").exists() {
+                return Err(StorageError::Activation(format!("{} has a journal beside it, so it is not closed cleanly", file.display())));
+            }
+        }
+        validate_backup(staged)?;
+
+        std::fs::create_dir_all(self.previous_dir())?;
+        let previous = self.unused_previous_name();
+        let mut journal = std::fs::File::create(self.journal())?;
+        writeln!(journal, "staged={}\nprevious={}", staged.display(), previous.display())?;
+        journal.sync_all()?;
+        sync_dir(&self.journal())?;
+        stop_at(failpoint, Failpoint::AfterJournal)?;
+
+        if active.exists() {
+            std::fs::rename(&active, &previous)?;
+            sync_dir(&active)?;
+            sync_dir(&previous)?;
+        }
+        stop_at(failpoint, Failpoint::AfterMovedAside)?;
+
+        std::fs::rename(staged, &active)?;
+        sync_dir(&active)?;
+        stop_at(failpoint, Failpoint::AfterStagedIn)?;
+
+        std::fs::remove_file(self.journal())?;
+        Ok(sync_dir(&active)?)
+    }
+
+    fn unused_previous_name(&self) -> PathBuf {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        (0..).map(|n| self.previous_dir().join(if n == 0 { format!("library-{stamp}.sqlite") } else { format!("library-{stamp}-{n}.sqlite") }))
+            .find(|p| !p.exists()).expect("an unused name")
+    }
+}
+
+fn stop_at(failpoint: Option<Failpoint>, here: Failpoint) -> Result<(), StorageError> {
+    if failpoint == Some(here) { Err(StorageError::Interrupted(here)) } else { Ok(()) }
+}
+
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Makes a rename or removal in `path`'s directory durable. (Directories can't be opened this way on Windows.)
+fn sync_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() { std::fs::File::open(dir)?.sync_all()?; }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}

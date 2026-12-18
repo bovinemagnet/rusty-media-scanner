@@ -16,7 +16,7 @@ type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 
 pub struct Database {
     jobs: Option<mpsc::Sender<Job>>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<JoinHandle<Result<(), rusqlite::Error>>>,
 }
 
 impl Database {
@@ -27,6 +27,7 @@ impl Database {
         let (jobs, queue) = mpsc::channel::<Job>();
         let thread = std::thread::Builder::new().name("database".into()).spawn(move || {
             for job in queue { job(&mut conn); }
+            conn.close().map_err(|(_, e)| e)
         }).map_err(|e| StorageError::Worker(e.to_string()))?;
         Ok(Database { jobs: Some(jobs), thread: Some(thread) })
     }
@@ -42,9 +43,23 @@ impl Database {
     }
 }
 
-impl Drop for Database {
-    fn drop(&mut self) {
+impl Database {
+    /// Finishes queued work, closes the connection and joins the worker, reporting whether the
+    /// connection really closed. Use this, not `drop`, before moving or replacing the file.
+    pub fn close(mut self) -> Result<(), StorageError> { self.shut_down() }
+
+    fn shut_down(&mut self) -> Result<(), StorageError> {
         drop(self.jobs.take());
-        if let Some(thread) = self.thread.take() { let _ = thread.join(); }
+        match self.thread.take() {
+            None => Ok(()),
+            Some(thread) => match thread.join() {
+                Ok(closed) => closed.map_err(StorageError::from),
+                Err(_) => Err(StorageError::Worker("the worker panicked".into())),
+            },
+        }
     }
+}
+
+impl Drop for Database {
+    fn drop(&mut self) { let _ = self.shut_down(); }
 }

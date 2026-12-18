@@ -21,6 +21,16 @@ pub enum StorageError {
     NewerSchema { found: u32, supported: u32 },
     #[error("could not start the database worker: {0}")]
     Worker(String),
+    #[error("not a usable Rusty Media Scanner backup: {0}")]
+    InvalidBackup(String),
+    #[error("{0} already exists and is never overwritten")]
+    Exists(std::path::PathBuf),
+    #[error("activation refused: {0}")]
+    Activation(String),
+    #[error("activation stopped at {0:?} (test failpoint)")]
+    Interrupted(crate::Failpoint),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
 }
 
 /// Migrations in order: (version, name, SQL). Each runs once, recorded in `schema_migrations`.

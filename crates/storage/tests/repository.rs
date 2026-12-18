@@ -121,3 +121,17 @@ fn the_worker_refuses_a_flutter_database() {
     std::fs::copy(SNAPSHOT_26, &path).unwrap();
     assert!(Database::open(&path).is_err());
 }
+
+#[test]
+fn closing_the_worker_reports_that_the_file_is_released() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.sqlite");
+    let db = Database::open(&path).unwrap();
+    db.call(|conn| media_items::add(conn, &album(), 1).unwrap());
+    db.close().unwrap();
+    // Closed means a single, complete file: no journal left behind, and it can be renamed and reopened.
+    assert!(!Path::new(&format!("{}-journal", path.display())).exists());
+    let moved = dir.path().join("moved.sqlite");
+    std::fs::rename(&path, &moved).unwrap();
+    assert_eq!(media_items::list(&scanner_storage::open(&moved).unwrap()).unwrap().len(), 1);
+}

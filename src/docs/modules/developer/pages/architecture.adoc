@@ -89,6 +89,62 @@ The `media_items` repository has these functions:
 
 Each mutation and its log row commit together or not at all.
 
+Backup, restore and activation are implemented and tested.
+
+`Database::close()` finishes queued work, closes the connection, joins the worker thread and reports whether the connection really closed.
+Use it, not dropping, before a database file is moved.
+
+`backup_to(conn, dest)` runs on the worker and writes a consistent copy with SQLite's online backup API:
+
+. It writes to `dest.partial` and validates the copy.
+. It compares every table with the live database, values and storage classes in both directions, plus the migration ledger.
+. Only then does it rename the file to `dest`. It never overwrites an existing file.
+
+`validate_backup(path)` checks a Rusty Media Scanner backup without writing to it (it opens the file with `immutable=1`).
+It checks the SQLite header, the application ID "RMS1", that the schema is not newer than this build, and SQLite's integrity check.
+A MyMediaScanner backup is refused, because it must go through import instead.
+
+`DataDir` is the app's data directory.
+Every path the storage layer moves is derived from it, so every rename stays on one volume.
+The layout is:
+
+* `library.sqlite` is the active database.
+* `work/<name>/` is one workspace per import or restore.
+* `previous/` keeps each database that an activation replaced. It is never deleted automatically.
+* `activation.journal` is present only while an activation is in progress.
+
+`DataDir::import` imports a MyMediaScanner backup into a workspace.
+`DataDir::stage_restore` validates a Rusty Media Scanner backup and copies it into a workspace, and the user's file is only read and copied.
+Both then go through the same activation.
+
+`DataDir::activate(staged)` refuses these cases:
+
+* A staged file outside the data directory's workspaces.
+* An unfinished earlier activation.
+* A `-journal` or `-wal` file beside either the active or the staged database.
+
+Otherwise it takes these steps:
+
+. Write and fsync the journal, which names the staged file and the `previous/` name.
+. Move the active database into `previous/`.
+. Rename the staged file into place.
+. Remove the journal.
+
+Each rename is followed by a directory fsync on Unix.
+
+`DataDir::recover()` finishes or undoes an unfinished activation.
+It decides only from the journal and from which files exist:
+
+* If the active file exists, either nothing moved (rolled back) or the swap completed (rolled forward).
+* If the active file is missing, the staged file is renamed in (rolled forward) or, failing that, the previous file is put back (rolled back).
+
+Recovery is idempotent.
+
+`DataDir::open()` is the single startup entry point: it recovers first, then opens.
+Without that, an activation stopped between its two renames would leave no active file, and opening would create an empty library.
+
+The database stays on the rollback journal, so a cleanly closed database is one file, which the renames rely on.
+
 `rusty-media-scanner` (`apps/desktop`)::
 The GPUI composition root and user interface.
 `app.rs` holds `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), and the UI tests.

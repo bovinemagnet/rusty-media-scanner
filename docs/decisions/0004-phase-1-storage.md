@@ -79,6 +79,29 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
      - Search matches each word as a quoted FTS5 string. Matching Flutter's own search semantics (prefixes, the 300 ms debounce) is Phase 2 work.
    - **Port traits.** Domain port traits wait until the first consumer (the Phase 2 collection screen) needs them. Defining them now would guess at their shape.
 
+10. **Backup, restore and activation (P1.5).** Import and restore feed one activation mechanism.
+    - **Closing.** `Database::close()` reports whether the connection really closed. Callers must close, not just drop, before a file moves.
+    - **Backup.** `backup_to` runs on the worker and copies with SQLite's online backup API into `.partial`. It validates the copy and compares every table (values and `typeof`, both ways, ledger included) with the live database. Only then does it rename the copy. It never overwrites.
+    - **Validation.** `validate_backup` never writes, because it opens with `immutable=1`. It refuses MyMediaScanner files (they go through import), foreign files, newer schemas and failed integrity checks. The user's file is only ever validated and copied. The copy is what gets opened.
+    - **Data directory.** `DataDir` derives every path from the data directory, so every rename stays on one volume:
+      - `library.sqlite` is the active database;
+      - `work/<name>/` holds one workspace per import or restore;
+      - `previous/` keeps every replaced database and is never pruned automatically;
+      - `activation.journal` exists only during an activation.
+    - **Activation** works in this order:
+      1. It refuses a staged path outside `work/`, an unfinished activation, and a `-journal` or `-wal` beside either file. SQLite would replay a stale journal into the newly renamed file.
+      2. It writes and fsyncs the journal (the staged and previous paths).
+      3. It moves the active file into `previous/`.
+      4. It renames the staged file in.
+      5. It removes the journal.
+      - Each rename is followed by a directory fsync on Unix. Windows needs another way.
+    - **Recovery** decides only from the journal and which files exist:
+      - If the active file exists, either nothing moved (rolled back) or the swap completed (rolled forward).
+      - If it is missing, the staged file goes in (forward), or failing that the previous one comes back (back).
+      - It is idempotent. `DataDir::open()` is the single startup entry point and recovers before it opens. Otherwise a swap stopped between the renames would leave no active file, and opening would create an empty library.
+    - **Failpoints** are an argument to `activate`, not globals, because tests run in parallel. Removing the recovery step from `open`, or the stale-journal refusal, makes a test fail.
+    - **Not yet covered:** a full disk (the planned test is `max_page_count` on the staging file, which needs a hook into the import), a full-volume rename failure, and Windows directory syncing.
+
 ## Consequences and tests
 
 `crates/storage/tests/schema.rs` checks:
@@ -97,7 +120,9 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 
 Mutation checks showed that both the integrity check and the URI encoding are needed for the tests to pass.
 
-`crates/storage/tests/repository.rs` (6 tests) imports the fixture and checks, for every logged entity in all nine types, that the payload built from the imported row equals MyMediaScanner's newest payload byte for byte. It also covers:
+`crates/storage/tests/recovery.rs` (8 tests) stops activation after each stage and checks that recovery leaves exactly one complete library, the new or the old, with the replaced one kept, and that a second recovery does nothing. It also checks that backups are complete, validated and never overwritten, that validation refuses Flutter, junk and newer-schema files without writing, that import followed by activation keeps the previous library, that restore works and refuses a Flutter backup, that `open` recovers rather than creating an empty library, and that activation refuses stale journals and outside paths.
+
+`crates/storage/tests/repository.rs` (7 tests, including `close`) imports the fixture and checks, for every logged entity in all nine types, that the payload built from the imported row equals MyMediaScanner's newest payload byte for byte. It also covers:
 - logging for add, rename and soft delete, and keeping search in step;
 - that a failing log write rolls the change back (a test trigger makes the `sync_log` insert fail);
 - eight threads calling the worker at once;
