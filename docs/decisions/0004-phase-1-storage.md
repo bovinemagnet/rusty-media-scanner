@@ -156,6 +156,20 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
     - **Logging.** There is no logging framework yet. Adding one with no consumer would guess at its shape. It comes with the app wiring in Phase 2 (`tracing` is the likely choice and needs a licence check). Until then, redaction rests on two things:
       - `Secret` has no `Display` and a redacted `Debug`;
       - storage errors carry counts, table and column names, and paths, never row values.
+14. **The data model is documented, and unknown values are kept (P1.2).**
+    - **The document.** [`DATA_MODEL.md`](../DATA_MODEL.md) records, for every column:
+      - what MyMediaScanner writes;
+      - the units;
+      - the JSON shapes;
+      - how its readers handle unknown values.
+      A schema test fails on any undocumented column.
+    - **The rule.** Enum-like columns are free text in the database, and sync pull writes remote values unchecked. So Rust keeps the stored text exactly as it is and applies MyMediaScanner's fallback only when reading. For example, a legacy `dvd` media type displays as unknown but stays `dvd`.
+    - **The same rule for settings.** An unknown TMDB conflict policy becomes `preferLatestTimestamp`, as `TmdbConflictPolicy.fromName` does.
+    - **MyMediaScanner findings,** listed in the document:
+      - a rescan resets `rip_albums.gnudb_disc_id` to null (a bug);
+      - three comments disagree with the code;
+      - some IDs are not UUIDs.
+    - **Fixture manifest.** Its millisecond list missed `media_items.synced_at`, `sync_log.attempted_at` and `tmdb_account_sync_items.last_pushed_at`. All three are now listed, and `verify.py` checks them.
 
 ## Consequences and tests
 

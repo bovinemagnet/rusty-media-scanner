@@ -42,12 +42,13 @@ fn values_are_normalised_on_read_as_flutter_clamps_them() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("settings.json");
     std::fs::write(&path, r#"{"version":1,"settings":{"text_scale_factor":3.0,"playback_speed":0.1,"replay_gain_preamp_db":-9,
-        "replay_gain_mode":"loud","collection_view_mode":"carousel","click_detection_sensitivity":"extreme","gnudb_username":"",
+        "replay_gain_mode":"loud","collection_view_mode":"carousel","click_detection_sensitivity":"extreme","gnudb_username":"","tmdb_conflict_policy":"coinToss",
         "saved_searches":[{"name":"Jazz","filter":{}}],"unknown_future_key":1}}"#).unwrap();
     let s = load_settings(&path).unwrap();
     assert_eq!((s.text_scale_factor, s.playback_speed, s.replay_gain_preamp_db), (1.6, 0.5, -6.0));
     assert_eq!((s.replay_gain_mode.as_str(), s.collection_view_mode.as_str(), s.click_detection_sensitivity.as_str()), ("off", "grid", "medium"));
     assert_eq!(s.gnudb_username, "mymediascanner", "an empty name means the default, as in Flutter");
+    assert_eq!(s.tmdb_conflict_policy, "preferLatestTimestamp", "TmdbConflictPolicy.fromName falls back to it");
     assert_eq!(s.saved_searches.len(), 1);
 }
 

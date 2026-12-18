@@ -35,6 +35,9 @@ Before any write, `open` refuses a Flutter database (application ID 0 but with t
 The pragmas match Flutter, where Drift sets none: foreign keys are not enforced and the journal is the rollback (DELETE) journal.
 The database stays on SQLite's rollback (`DELETE`) journal, as MyMediaScanner does: a cleanly closed rollback-journal database is a single file, which the planned activation step relies on when it swaps files by renaming them.
 `docs/decisions/0004-phase-1-storage.md` records the design.
+The meaning of every column (value sets, units, JSON shapes and how unknown values are read) is documented in the design document `docs/DATA_MODEL.md` in the repository, which is Markdown outside this site.
+All times are Unix milliseconds, and IDs must be treated as opaque text because not all of them are UUIDs.
+Enum-like columns are plain text written as Dart enum names, so Rust reads an unknown value the way MyMediaScanner does and keeps the stored text: a legacy `dvd` media type displays as unknown but stays `dvd`.
 `scanner_storage::inspect_snapshot(path)` is the first step of importing a MyMediaScanner (Flutter) backup, and it never writes to the file.
 It reads the bytes once for a SHA-256 checksum and the size, then opens the file through an SQLite `immutable=1` URI, so SQLite takes no locks and writes no journal or WAL file beside it.
 It refuses, in this order:
