@@ -90,6 +90,15 @@ Other tests cover these cases:
 
 A full disk is not tested yet.
 
+`crates/storage/tests/permissions.rs` has 3 tests of read-only files and folders.
+They run on Unix only, change file modes and put them back afterwards:
+
+* A write-protected `library.sqlite` is refused when it is opened, with `StorageError::ReadOnly` naming the file, rather than failing later on the first change.
+* Activation in a read-only data directory fails before it writes its journal, keeps the staged file and leaves the library unchanged.
+* A backup into a read-only folder fails and leaves nothing in the folder.
+
+Windows permissions are not covered.
+
 `crates/storage/tests/harness.rs` has 3 tests that run the `rms-storage` binary (see <<Storage harness>>).
 The main one works through the full cycle on a copy of the schema 26 fixture: import, list and Unicode search, add, rename, soft-delete an imported item, back up, add another item, restore, then list and search again.
 After the restore it compares the final database with the imported copy table by table, values and storage classes in both directions, and requires exactly the expected differences:
