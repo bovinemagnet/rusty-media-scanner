@@ -25,7 +25,8 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - Queries keep the Phase 0 `catalogue::query` and its generation counter (the latest query wins). Loads have their own generation, so the latest load wins too.
    - `items` and `rows` change together, when a query finishes. The loaded items wait in a separate field, so a render between a load and its query never pairs old rows with new items. The stress-toggle test found this.
    - In-memory search is not FTS5 search: the search box matches title, creator and barcode like the demo. FTS5, paging and MyMediaScanner's search parity are P2.2 work, not claimed here.
-4. **What a row shows.** `media_items::summaries` returns `MediaSummary` for live rows (`deleted = 0`):
+4. **What a row shows.** `media_items::summaries` returns `MediaSummary` for owned live rows (`deleted = 0` and not on the wishlist):
+   - **the wishlist is not in the collection**, as in MyMediaScanner (`collection_provider.dart`). Only the exact text `wishlist` is left out: an unknown ownership status reads as owned (`DATA_MODEL.md`). MyMediaScanner itself is inconsistent here. Its no-search path filters in SQL (`ownership_status = 'owned'`), which hides unknown values, while its search path maps them to owned and shows them. Sync pull coerces unknown values to `owned`, so the difference rarely shows. Whether to raise it with MyMediaScanner is the owner's call;
    - **creator** is `subtitle`, which MyMediaScanner's table shows as "Artist / Director" (`collection_table_view.dart`);
    - **media type** is read with `MediaType::from_stored`, MyMediaScanner's `MediaType.fromString`: lower-cased, and anything else (the legacy `dvd`, `''`) is Unknown. The stored text is never rewritten;
    - nulls read as empty, and a year that doesn't fit a `u16` is not shown.
@@ -34,10 +35,10 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 
 ## Consequences and tests
 
-- **Storage:** `summaries_are_the_live_items_read_for_the_collection_view` checks the fixture's 7 live items (the soft-deleted one absent), the Unicode title, the creator, `dvd` read as Unknown, nulls read as empty, and an out-of-range year.
+- **Storage:** `summaries_are_the_owned_live_items_read_for_the_collection_view` checks the fixture's 6 owned live items (the soft-deleted and wishlist items absent, an unknown ownership status kept), the Unicode title, the creator, `dvd` read as Unknown, nulls read as empty, and an out-of-range year.
 - **Domain:** `stored_media_types_read_as_mymediascanner_reads_them`.
 - **UI** (`--features ui-tests`):
-  - an imported fixture shows 7 items, no demo label or demo controls, and the search finds `Ünïcødé`;
+  - an imported fixture shows 6 items, no demo label or demo controls, and the search finds `Ünïcødé`;
   - the demo is labelled as demo;
   - a damaged library shows why it couldn't be opened, and no rows;
   - an empty data folder starts an empty library.

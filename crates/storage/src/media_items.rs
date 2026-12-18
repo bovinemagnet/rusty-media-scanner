@@ -100,12 +100,14 @@ pub fn search(conn: &Connection, text: &str) -> rusqlite::Result<Vec<MediaItemRo
         .query_map([query], row)?.collect()
 }
 
-/// Live items as collection rows. "Creator" is `subtitle`, which MyMediaScanner's table shows as
-/// "Artist / Director"; nulls read as empty, and a year that doesn't fit a `u16` is not shown.
+/// Owned live items as collection rows: MyMediaScanner's collection leaves out the wishlist, and
+/// reads an unknown ownership status as owned. "Creator" is `subtitle`, which MyMediaScanner's
+/// table shows as "Artist / Director"; nulls read as empty, and a year that doesn't fit a `u16` is
+/// not shown.
 pub fn summaries(conn: &Connection) -> rusqlite::Result<Vec<MediaSummary>> {
     conn.prepare(
         "SELECT id, title, subtitle, media_type, year, barcode, format, description FROM media_items
-         WHERE deleted = 0 ORDER BY title, id",
+         WHERE deleted = 0 AND ownership_status IS NOT 'wishlist' ORDER BY title, id",
     )?
     .query_map([], |r| {
         let mut item = MediaSummary::new(

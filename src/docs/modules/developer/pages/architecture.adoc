@@ -37,7 +37,7 @@ The same refusal covers a read-only folder. SQLite reports it differently per pl
 The identity checks come first, then the read-only check, then the pragmas and migrations.
 The pragmas match Flutter, where Drift sets none: foreign keys are not enforced and the journal is the rollback (DELETE) journal.
 The database stays on SQLite's rollback (`DELETE`) journal, as MyMediaScanner does: a cleanly closed rollback-journal database is a single file, which the planned activation step relies on when it swaps files by renaming them.
-`media_items::summaries` reads the live items as `MediaSummary` values for the collection view, and `MediaType::from_stored` turns the stored text into a `MediaType`, reading an unknown value such as `dvd` as Unknown.
+`media_items::summaries` reads the owned live items (not the wishlist, as in MyMediaScanner's collection) as `MediaSummary` values for the collection view, and `MediaType::from_stored` turns the stored text into a `MediaType`, reading an unknown value such as `dvd` as Unknown.
 `docs/decisions/0004-phase-1-storage.md` records the design.
 The meaning of every column (value sets, units, JSON shapes and how unknown values are read) is documented in the design document `docs/DATA_MODEL.md` in the repository, which is Markdown outside this site.
 All times are Unix milliseconds, and IDs must be treated as opaque text because not all of them are UUIDs.

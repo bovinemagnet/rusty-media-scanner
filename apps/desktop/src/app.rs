@@ -1312,7 +1312,7 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("collection-status").label(), Some("7 items"));
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
             for demo_only in ["add-item", "stress-mode", "demo-label"] {
                 assert!(
                     window.try_find(demo_only).is_none(),

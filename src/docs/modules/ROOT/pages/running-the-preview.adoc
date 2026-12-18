@@ -59,7 +59,7 @@ cargo run -- --data-dir DIR
 There is no default data folder yet, so a plain `cargo run` never creates or opens a real library.
 A folder that holds no library gets a new, empty one, and the window shows "This library has no items yet."
 
-In this mode the window shows your items, and these are absent: the demo label, the stress-test button, the "Add item" button and the demo artwork.
+In this mode the window shows the items you own, as MyMediaScanner's collection does. Wishlist items and deleted items are not shown. These are absent: the demo label, the stress-test button, the "Add item" button and the demo artwork.
 The sidebar footer says "Your library" and "Read-only for now".
 
 * The library is loaded once, in the background.

@@ -239,7 +239,7 @@ fn closing_the_worker_reports_that_the_file_is_released() {
 }
 
 #[test]
-fn summaries_are_the_live_items_read_for_the_collection_view() {
+fn summaries_are_the_owned_live_items_read_for_the_collection_view() {
     use scanner_domain::catalogue::MediaType;
     let dir = tempfile::tempdir().unwrap();
     let conn = scanner_storage::open(&imported(dir.path())).unwrap();
@@ -248,12 +248,26 @@ fn summaries_are_the_live_items_read_for_the_collection_view() {
         [],
     )
     .unwrap();
+    // MyMediaScanner reads an unknown ownership status as owned (`DATA_MODEL.md`).
+    conn.execute(
+        "UPDATE media_items SET ownership_status = 'Wishlist' WHERE id = 'med-book-1'",
+        [],
+    )
+    .unwrap();
     let items = media_items::summaries(&conn).unwrap();
     let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
-    assert_eq!(ids.len(), 7, "the fixture's 7 live items: {ids:?}");
+    assert_eq!(ids.len(), 6, "the fixture's 6 owned live items: {ids:?}");
     assert!(
         !ids.contains(&"med-film-2"),
         "the soft-deleted item is not shown"
+    );
+    assert!(
+        !ids.contains(&"med-tv-1"),
+        "the wishlist item is not in the collection, as in MyMediaScanner"
+    );
+    assert!(
+        ids.contains(&"med-book-1"),
+        "an unknown ownership status reads as owned"
     );
     let by_id = |id: &str| items.iter().find(|i| i.id == id).unwrap();
     let film = by_id("med-film-1");

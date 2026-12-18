@@ -42,7 +42,7 @@ Without the feature, `cargo test` on the desktop crate silently skips them.
 
 The library-mode tests cover these cases:
 
-* An imported fixture shows 7 items, with no demo controls, and the search finds `Ünïcødé`.
+* An imported fixture shows its 6 owned items, with the wishlist item and the soft-deleted item left out (as in MyMediaScanner's collection), no demo controls, and the search finds `Ünïcødé`.
 * The demo is labelled as demo.
 * A damaged library shows why it could not be opened, and no rows.
 * An empty data folder starts an empty library.
