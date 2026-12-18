@@ -69,6 +69,19 @@ The report gives the Flutter schema version (26 or 27), the checksum, the size, 
 . It runs SQLite's `integrity_check` and the FTS5 integrity check. Rows whose reference has no parent (`foreign_key_check`) are reported as relationship warnings and not dropped, because MyMediaScanner does not enforce foreign keys.
 . Only then is the partial file renamed to `staging.sqlite`, so an interrupted import cannot be mistaken for a complete one.
 
+`import_snapshot_with(backup, workspace, &ImportOptions)` is the same import with controls, and `import_snapshot` is `import_snapshot_with` with the defaults (no progress, no cancellation).
+`ImportOptions` has these fields:
+
+* `cancel` is an `AtomicBool` checked after each table. When it is set, the import stops with `ImportError::Cancelled`.
+* `progress` is called after each table with the tables done and the tables in total. A full import makes 19 calls, so progress is bounded.
+* `page_limit` is a test hook that sets SQLite's `max_page_count` on the staging file, so that a full disk can be produced on demand.
+
+A full disk is reported as `ImportError::DiskFull`.
+Any failure after the staging file is created (a full disk, a cancellation or a failed check) removes the partial file and its journal, so nothing half-built is left and the same workspace can be used again.
+
+There is no logging framework yet; it is planned with the app in Phase 2.
+Until then, redaction rests on `Secret` having no `Display` and a redacted `Debug`, and on storage errors carrying counts, table and column names and paths, never row values.
+
 Nothing is written to `sync_log`, so pending sync state comes across unchanged.
 Foreign keys stay off in every connection that `open()` makes.
 Flutter's SQLite (the Dart `sqlite3` package 3.4.0 build) does not set `SQLITE_DEFAULT_FOREIGN_KEYS`, while the bundled Rust build turns them on by default, so turning them off keeps the behaviour the same.
