@@ -6,6 +6,8 @@ use scanner_storage::{SnapshotError, inspect_snapshot, open};
 const SNAPSHOT_26: &str = "../../tests/fixtures/flutter-schema-26-populated/snapshot.sqlite";
 const MANIFEST_26: &str = "../../tests/fixtures/flutter-schema-26-populated/manifest.json";
 const FLUTTER_27: &str = include_str!("../../../tests/fixtures/flutter-schema-27/schema.sql");
+const SNAPSHOT_27: &str = "../../tests/fixtures/flutter-schema-27-populated/snapshot.sqlite";
+const SNAPSHOT_27_SHA256: &str = "1b09a280944d1a434f26ba2c707570b7e6946d1bb5ff9db23eae4fb53031b6c0";
 const SNAPSHOT_26_SHA256: &str = "46ef3567933a4f88c9d77de43643b27cfe3b949b4c6a16888834352f420dc709";
 
 fn copy_snapshot(dir: &Path) -> PathBuf {
@@ -25,6 +27,21 @@ fn flutter_27(dir: &Path, user_version: u32) -> PathBuf {
 
 fn sidecars(path: &Path) -> Vec<String> {
     ["-journal", "-wal", "-shm"].iter().map(|s| format!("{}{s}", path.display())).filter(|p| Path::new(p).exists()).collect()
+}
+
+#[test]
+fn the_populated_schema_27_snapshot_written_by_mymediascanner_is_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("snapshot27.sqlite");
+    std::fs::copy(SNAPSHOT_27, &path).unwrap();
+    let report = inspect_snapshot(&path).unwrap();
+    assert_eq!((report.flutter_schema, report.sha256.as_str()), (27, SNAPSHOT_27_SHA256));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(MANIFEST_26).unwrap()).unwrap();
+    for (table, rows) in manifest["row_counts"].as_object().unwrap() {
+        assert_eq!(report.table(table).unwrap().rows, rows.as_u64().unwrap(), "{table}: same data as schema 26");
+    }
+    assert!(sidecars(&path).is_empty(), "{:?}", sidecars(&path));
 }
 
 #[test]

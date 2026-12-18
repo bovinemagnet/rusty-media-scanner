@@ -3,6 +3,9 @@
 
 Usage: python3 verify.py [path/to/snapshot.sqlite]
 
+Other fixtures reuse it: `main(fixture_dir)` reads `fixture_dir/manifest.json`,
+which may name a base manifest in "extends" and override its keys.
+
 Uses only the Python standard library (sqlite3 with FTS5). Opens the snapshot
 read-only. Exits non-zero and lists every failed check.
 """
@@ -31,9 +34,21 @@ def where(key):
     return " AND ".join(f'"{k}" = ?' for k in key), list(key.values())
 
 
-def main():
-    manifest = json.loads((HERE / "manifest.json").read_text(encoding="utf-8"))
-    path = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "snapshot.sqlite"
+def load_manifest(fixture_dir):
+    manifest = json.loads((fixture_dir / "manifest.json").read_text(encoding="utf-8"))
+    # Paths in a manifest are relative to its own directory.
+    if "schema_fixture" in manifest:
+        manifest["schema_fixture"] = str((fixture_dir / manifest["schema_fixture"]).resolve())
+    if "extends" in manifest:
+        base = load_manifest((fixture_dir / manifest.pop("extends")).resolve().parent)
+        base.update(manifest)
+        return base
+    return manifest
+
+
+def main(fixture_dir=HERE):
+    manifest = load_manifest(fixture_dir)
+    path = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else fixture_dir / "snapshot.sqlite"
     failures = []
 
     def check(ok, message):
@@ -55,8 +70,8 @@ def main():
 
     # The populated file has exactly the schema in the empty-schema fixture.
     reference = sqlite3.connect(":memory:")
-    reference.executescript((HERE / manifest["schema_fixture"]).read_text(encoding="utf-8"))
-    check(schema_rows(db) == schema_rows(reference), "schema differs from the schema-26 fixture")
+    reference.executescript(pathlib.Path(manifest["schema_fixture"]).read_text(encoding="utf-8"))
+    check(schema_rows(db) == schema_rows(reference), f"schema differs from {manifest['schema_fixture']}")
 
     for table, expected in manifest["row_counts"].items():
         actual = db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]

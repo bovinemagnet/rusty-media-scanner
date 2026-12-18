@@ -91,36 +91,43 @@ pub fn import_snapshot_with(source: &Path, workspace: &Path, options: &ImportOpt
     }
     std::fs::create_dir_all(workspace)?;
     let copy = workspace.join(SOURCE_COPY);
-    std::fs::copy(source, &copy)?;
-    if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
-        return Err(ImportError::SourceChanged);
-    }
-
     let partial = workspace.join(format!("{STAGING}.partial"));
-    for stale in [partial.clone(), PathBuf::from(format!("{}-journal", partial.display()))] {
-        if stale.exists() { std::fs::remove_file(stale)?; }
-    }
-    let built = build_staging(&partial, &copy, options).map_err(|e| match e {
-        ImportError::Sqlite(ref s) if s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => ImportError::DiskFull,
-        ImportError::Storage(StorageError::Sqlite(ref s)) if s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => ImportError::DiskFull,
-        other => other,
-    });
-    // The checksum and the report come before the rename, so a failure in either leaves nothing staged.
-    let finished = built.and_then(|(copied, relationship_warnings)| {
+    let journal = PathBuf::from(format!("{}-journal", partial.display()));
+    let attempt = || -> Result<ImportReport, ImportError> {
+        std::fs::copy(source, &copy)?;
         if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
             return Err(ImportError::SourceChanged);
         }
-        let report = ImportReport { snapshot, staging: staging.clone(), tables: copied, relationship_warnings };
+        for stale in [&partial, &journal] {
+            if stale.exists() { std::fs::remove_file(stale)?; }
+        }
+        let (copied, relationship_warnings) = build_staging(&partial, &copy, options)?;
+        // The checksum and the report come before the rename, so a failure in either leaves nothing staged.
+        if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
+            return Err(ImportError::SourceChanged);
+        }
+        let report = ImportReport { snapshot: snapshot.clone(), staging: staging.clone(), tables: copied, relationship_warnings };
         write_report(&workspace.join(REPORT), &report)?;
         std::fs::rename(&partial, &staging)?;
         Ok(report)
-    });
-    if finished.is_err() {
-        for leftover in [partial.clone(), PathBuf::from(format!("{}-journal", partial.display()))] {
+    };
+    attempt().map_err(|e| {
+        // Nothing half-built stays behind, and the copy goes too: on a full disk it is the largest file.
+        for leftover in [&partial, &journal, &copy] {
             let _ = std::fs::remove_file(leftover);
         }
+        if is_disk_full(&e) { ImportError::DiskFull } else { e }
+    })
+}
+
+/// SQLite's SQLITE_FULL or the operating system's "no space left on device".
+fn is_disk_full(e: &ImportError) -> bool {
+    let sqlite_full = |s: &rusqlite::Error| s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull);
+    match e {
+        ImportError::Sqlite(s) | ImportError::Storage(StorageError::Sqlite(s)) => sqlite_full(s),
+        ImportError::Io(io) | ImportError::Storage(StorageError::Io(io)) => io.kind() == std::io::ErrorKind::StorageFull,
+        _ => false,
     }
-    finished
 }
 
 /// Builds the staging database at `partial` from the workspace copy: copy, compare, check.

@@ -1,0 +1,5 @@
+{
+  "extends": "../flutter-schema-26-populated/manifest.json",
+  "user_version": 27,
+  "schema_fixture": "../flutter-schema-27/schema.sql"
+}

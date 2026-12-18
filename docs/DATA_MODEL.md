@@ -200,7 +200,7 @@ Primary key: `id`. Not logged to `sync_log`.
 | `last_scanned_at` | INTEGER | no |  | Unix time in **milliseconds** |
 | `updated_at` | INTEGER | no |  | Unix time in **milliseconds** |
 | `cue_file_path` | TEXT | yes |  | Relative to the rip library root |
-| `gnudb_disc_id` | TEXT | yes |  | 8 lower-case hex digits, set by the GnuDB lookup. **Flutter bug:** a rescan resets it to null (see below) |
+| `gnudb_disc_id` | TEXT | yes |  | 8 lower-case hex digits, set by the GnuDB lookup. **Flutter bug:** a rescan resets it to null (see below; MyMediaScanner issue #173) |
 | `cover_path` | TEXT | yes |  |  |
 | `deleted` | INTEGER | no | `0` | Boolean 0/1 |
 
@@ -259,7 +259,7 @@ Primary key: `shelf_id`, `media_item_id`. Logged to `sync_log` as `shelf_item`.
 | --- | --- | --- | --- | --- |
 | `shelf_id` | TEXT | no |  | References `shelves.id` |
 | `media_item_id` | TEXT | no |  | References `media_items.id` |
-| `position` | INTEGER | no | `0` | Order on the shelf; a `sync_log` delete payload always says 0 (record 0004 item 5) |
+| `position` | INTEGER | no | `0` | Order on the shelf; a `sync_log` delete payload always says 0 (record 0004 item 5; MyMediaScanner issue #174) |
 | `updated_at` | INTEGER | no | `0` | Unix time in **milliseconds** |
 | `deleted` | INTEGER | no | `0` | Boolean 0/1 |
 
@@ -365,7 +365,7 @@ Primary key: `version`. Not logged to `sync_log`. The Rust migration ledger (rec
 
 These came out of the read. They are recorded here, not copied as features, and none blocks the port.
 
-- **`rip_albums.gnudb_disc_id` is cleared by a rescan (a bug).** On rescan, `scan_rip_library_usecase.dart` rebuilds the `RipAlbum` without `gnudbDiscId`. Then `_albumCompanion` writes `Value(null)` through `rip_library_dao.dart` `updateAlbumAndReplaceTracks`. The only writer that sets the ID again is the GnuDB lookup the user starts from the album dialog (`lookup_gnudb_for_rip_usecase.dart`), which recalculates it from the CUE sheet. Until then the quality report shows no disc ID. Rust should keep the disc ID when it ports the rescan.
+- **`rip_albums.gnudb_disc_id` is cleared by a rescan (a bug, MyMediaScanner issue #173).** On rescan, `scan_rip_library_usecase.dart` rebuilds the `RipAlbum` without `gnudbDiscId`. Then `_albumCompanion` writes `Value(null)` through `rip_library_dao.dart` `updateAlbumAndReplaceTracks`. The only writer that sets the ID again is the GnuDB lookup the user starts from the album dialog (`lookup_gnudb_for_rip_usecase.dart`), which recalculates it from the CUE sheet. Until then the quality report shows no disc ID. Rust should keep the disc ID when it ports the rescan.
 - **Comments and code disagree:**
   - `series.source` is documented as `musicbrainz`/`google_books`, but the code writes `mb`.
   - `sync_log.resolved_by` is documented as `auto`/`user`, but `remote` is written too.
