@@ -72,6 +72,21 @@ Other tests cover these cases:
 * Eight threads calling the worker at once all succeed, and the file reopens cleanly after the worker closes.
 * The worker refuses a Flutter database.
 
+`crates/storage/tests/recovery.rs` has 8 tests of backup, restore and activation, and `repository.rs` also has a test of `Database::close()`.
+Failpoints are passed to `activate` as an argument, not through environment variables or globals, because tests run in parallel.
+The tests stop activation after each stage (journal written, active moved aside, staged renamed in).
+They check that recovery leaves exactly one complete library, the old one or the new one, with the replaced one kept in `previous/`, and that a second recovery does nothing.
+Other tests cover these cases:
+
+* A backup is a complete validated copy and never overwrites an existing file.
+* Validation refuses MyMediaScanner, junk and newer-schema files without writing to them.
+* Importing and activating a MyMediaScanner backup keeps the previous library.
+* A Rusty Media Scanner backup restores into place, and restore refuses a MyMediaScanner backup.
+* Opening after an interruption recovers instead of creating an empty library.
+* Activation refuses a stale journal and paths outside the data directory.
+
+A full disk is not tested yet.
+
 === Real-window checks
 
 The `tests/real-window/check.py` script drives the real debug window, which the GPUI interaction tests cannot do.
