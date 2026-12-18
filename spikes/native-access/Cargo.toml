@@ -12,4 +12,9 @@ authors = ["Paul Snow"]
 objc2 = "0.6.5"
 objc2-foundation = "0.3.2"
 objc2-app-kit = "0.3.2"
-nokhwa = { version = "0.10.11", features = ["input-avfoundation"] }
+# Camera through AVFoundation directly: nokhwa 0.10.11 could not open a BGRA-only device (OBS's virtual camera).
+objc2-av-foundation = { version = "0.3.2", features = ["AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureVideoDataOutput", "AVMediaFormat", "block2", "dispatch2", "objc2-core-media"] }
+objc2-core-media = { version = "0.3.2", features = ["CMSampleBuffer", "objc2-core-video"] }
+objc2-core-video = { version = "0.3.2", features = ["CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
+block2 = "0.6.2"
+dispatch2 = "0.3.1"

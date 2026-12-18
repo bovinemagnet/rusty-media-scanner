@@ -14,9 +14,9 @@ Each run prints `PASS …` or `FAIL …`.
 
 Crates:
 - `objc2-app-kit` and `objc2-foundation` 0.3.2 (Zlib OR Apache-2.0 OR MIT) for the picker and bookmarks;
-- `nokhwa` 0.10.11 (Apache-2.0) with AVFoundation for the camera.
+- `objc2-av-foundation`, `objc2-core-media` and `objc2-core-video` 0.3.2 (Zlib OR Apache-2.0 OR MIT), `block2` 0.6.2 and `dispatch2` 0.3.1 for the camera. The first version used `nokhwa` 0.10.11, which failed on OBS's BGRA-only virtual camera (`Unknown FourCharCode 1111970369`) and pulled in the old `block` 0.1.6 crate.
 
-Bookmark resolution and the start and stop access calls need `unsafe` blocks. `nokhwa` pulls in the old `block` 0.1.6 crate, which Cargo warns a future Rust will reject.
+Bookmark resolution, the start and stop access calls, and most AVFoundation calls need `unsafe` blocks; the frame delegate is an Objective-C class defined with `objc2::define_class!`. Result lines are also appended to `target/results.txt`.
 
 To undo the spike's effects:
 - delete `~/Library/Containers/com.paulsnow.rustymediascanner.spike`;

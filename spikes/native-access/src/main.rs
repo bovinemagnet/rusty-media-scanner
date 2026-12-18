@@ -3,7 +3,7 @@
 //!
 //! - `folder pick`: choose a folder in the system picker, save a security-scoped bookmark.
 //! - `folder restore`: in a new process, resolve the bookmark and list the folder.
-//! - `camera`: ask for camera access, open the first camera and grab one frame.
+//! - `camera`: ask for camera access, open the first camera through AVFoundation and grab one frame.
 
 use std::{fs, path::PathBuf, sync::mpsc, time::Duration};
 
@@ -53,22 +53,57 @@ fn restore() -> Result<String, String> {
     Ok(format!("bookmark resolved (stale: {}); access granted: {granted}; the folder has {count} entries", stale.as_bool()))
 }
 
+use objc2_av_foundation::AVCaptureVideoDataOutputSampleBufferDelegate;
+use objc2_foundation::NSObjectProtocol;
+
+objc2::define_class!(
+    // Receives frames from the capture session and sends a description of the first one.
+    #[unsafe(super(objc2_foundation::NSObject))]
+    #[name = "RustyMediaScannerSpikeFrameDelegate"]
+    struct FrameDelegate;
+
+    unsafe impl NSObjectProtocol for FrameDelegate {}
+
+    unsafe impl AVCaptureVideoDataOutputSampleBufferDelegate for FrameDelegate {
+        #[unsafe(method(captureOutput:didOutputSampleBuffer:fromConnection:))]
+        fn did_output(&self, _output: &objc2_av_foundation::AVCaptureOutput, buffer: &objc2_core_media::CMSampleBuffer, _connection: &objc2_av_foundation::AVCaptureConnection) {
+            use objc2_core_video::{CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth};
+            let Some(image) = (unsafe { buffer.image_buffer() }) else { return };
+            let format = CVPixelBufferGetPixelFormatType(&image).to_be_bytes();
+            let frame = format!("{}x{} {}", CVPixelBufferGetWidth(&image), CVPixelBufferGetHeight(&image), String::from_utf8_lossy(&format));
+            if let Some(tx) = FRAMES.get() { let _ = tx.lock().unwrap().send(frame); }
+        }
+    }
+);
+
+static FRAMES: std::sync::OnceLock<std::sync::Mutex<mpsc::Sender<String>>> = std::sync::OnceLock::new();
+
 fn camera() -> Result<String, String> {
-    use nokhwa::{Camera, pixel_format::RgbFormat, utils::{ApiBackend, CameraIndex, RequestedFormat, RequestedFormatType}};
+    use objc2::{AllocAnyThread, msg_send, rc::Retained, runtime::ProtocolObject};
+    use objc2_av_foundation::{AVCaptureDevice, AVCaptureDeviceInput, AVCaptureSession, AVCaptureVideoDataOutput, AVMediaTypeVideo};
+    let video = unsafe { AVMediaTypeVideo }.ok_or("no AVMediaTypeVideo")?;
     let (tx, rx) = mpsc::channel();
-    nokhwa::nokhwa_initialize(move |granted| { let _ = tx.send(granted); });
+    let handler = block2::RcBlock::new(move |granted: Bool| { let _ = tx.send(granted.as_bool()); });
+    unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(video, &handler) };
     let granted = rx.recv_timeout(Duration::from_secs(120)).map_err(|_| "no answer to the camera prompt")?;
     if !granted { return Err("camera access denied".into()); }
-    let cameras = nokhwa::query(ApiBackend::Auto).map_err(|e| e.to_string())?;
-    let names: Vec<String> = cameras.iter().map(|c| c.human_name()).collect();
+    #[allow(deprecated)]
+    let devices = unsafe { AVCaptureDevice::devicesWithMediaType(video) };
+    let names: Vec<String> = devices.iter().map(|d| unsafe { d.localizedName() }.to_string()).collect();
     let index = std::env::var("SPIKE_CAMERA").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let mut camera = Camera::new(CameraIndex::Index(index), RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestResolution)).map_err(|e| e.to_string())?;
-    camera.open_stream().map_err(|e| e.to_string())?;
-    let frame = camera.frame().map_err(|e| e.to_string())?;
-    let _ = camera.stop_stream();
-    let bytes = frame.buffer();
-    let distinct = bytes.iter().step_by(97).collect::<std::collections::BTreeSet<_>>().len();
-    Ok(format!("cameras {names:?}; frame from index {index}: {} at {:?} format, {} bytes, {distinct} distinct sampled byte values", frame.resolution(), frame.source_frame_format(), bytes.len()))
+    let device = devices.iter().nth(index).ok_or(format!("no camera at index {index} in {names:?}"))?;
+    let input = unsafe { AVCaptureDeviceInput::deviceInputWithDevice_error(&device) }.map_err(|e| e.localizedDescription().to_string())?;
+    let output = unsafe { AVCaptureVideoDataOutput::new() };
+    let (frame_tx, frame_rx) = mpsc::channel();
+    FRAMES.set(std::sync::Mutex::new(frame_tx)).map_err(|_| "frame channel already set")?;
+    let delegate: Retained<FrameDelegate> = unsafe { msg_send![super(FrameDelegate::alloc().set_ivars(())), init] };
+    let queue = dispatch2::DispatchQueue::new("spike.camera.frames", None);
+    unsafe { output.setSampleBufferDelegate_queue(Some(ProtocolObject::from_ref(&*delegate)), Some(&queue)) };
+    let session = unsafe { AVCaptureSession::new() };
+    unsafe { session.addInput(&input); session.addOutput(&output); session.startRunning(); }
+    let frame = frame_rx.recv_timeout(Duration::from_secs(10)).map_err(|_| format!("no frame within 10 s from {:?}", names[index]));
+    unsafe { session.stopRunning() };
+    Ok(format!("cameras {names:?}; first frame from index {index} ({:?}): {}", names[index], frame?))
 }
 
 fn main() {
