@@ -312,3 +312,59 @@ fn summaries_are_the_owned_live_items_read_for_the_collection_view() {
         "a year that doesn't fit is not shown"
     );
 }
+
+#[test]
+fn search_ids_follow_mymediascanners_full_text_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = scanner_storage::open(&imported(dir.path())).unwrap();
+    // Neither first by title nor the newest, so only rank puts it first.
+    conn.execute(
+        "UPDATE media_items SET description = 'fixture fixture fixture' WHERE id = 'med-game-1'",
+        [],
+    )
+    .unwrap();
+    let ids = |text: &str| media_items::search_ids(&conn, text).unwrap();
+    let all = ids("Fixture");
+    assert_eq!(
+        all.first().map(String::as_str),
+        Some("med-game-1"),
+        "by rank: {all:?}"
+    );
+    assert_eq!(
+        all.len(),
+        7,
+        "every live item, the wishlist one too: {all:?}"
+    );
+    assert!(
+        !all.iter().any(|id| id == "med-film-2"),
+        "never a deleted item"
+    );
+    assert_eq!(
+        ids("fixture nand"),
+        ["med-book-1"],
+        "the last word is a prefix; accents fold"
+    );
+    assert!(
+        ids("fix album").is_empty(),
+        "only the last word is a prefix"
+    );
+    assert!(
+        ids("nicod").is_empty(),
+        "words match from their start, not inside"
+    );
+    assert_eq!(
+        ids("Novel — Ñandú"),
+        ["med-book-1"],
+        "a word with no letters is ignored"
+    );
+    assert!(
+        ids("5012345678900").is_empty(),
+        "the barcode isn't indexed, as in MyMediaScanner"
+    );
+    assert!(ids("   ").is_empty());
+    assert_eq!(
+        ids("\"quoted\" Ünïcødé"),
+        Vec::<String>::new(),
+        "quotes can't form syntax"
+    );
+}
