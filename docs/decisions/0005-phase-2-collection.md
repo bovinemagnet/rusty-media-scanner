@@ -35,13 +35,14 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 
 6. **Columns and sorts (P2.2, second slice).** The table follows MyMediaScanner's `collection_table_view.dart` and `collection_provider.dart`:
    - **Columns:** Title, Artist / Director, Type, Format, Barcode, Added and Rating, plus Year after Type. MyMediaScanner sorts by year from a menu, not a column. The Year column stands in for that menu until the cover grid, which needs a sort control of its own, brings one.
-   - **Default sort:** Added, newest first. Kit cycles a header through descending, ascending and back to no arrow. No arrow means MyMediaScanner's default, newest first. Kit's first click sorts descending, where Flutter's sorts ascending.
-   - **Sort rules:** text compares lower-cased, a missing year or rating reads as 0, and the media type sorts by its Dart enum name (book, film, game, music, tv, unknown). Ties go to the item ID, so rows never jump; MyMediaScanner's sort isn't stable. Lower-casing and comparison use Rust's Unicode rules, not Dart's UTF-16 code-unit order. They differ only for characters outside the Basic Multilingual Plane.
+   - **Default sort:** Added, newest first. Kit cycles a header through descending, ascending and back to no arrow. No arrow means MyMediaScanner's default, newest first. When the columns are rebuilt (a text-size change), the arrow shows on Added again: the same sort, now marked. Kit's first click sorts descending, where Flutter's sorts ascending.
+   - **Sort rules:** text compares lower-cased, a missing year or rating reads as 0, and the media type sorts by its Dart enum name (book, film, game, music, tv, unknown). Ties go to the item ID, so rows never jump; MyMediaScanner's sort isn't stable. Comparison is by code point, where Dart compares UTF-16 code units; the two orders differ only for characters outside the Basic Multilingual Plane. Lower-casing uses Rust's Unicode rules, which can differ from Dart's for a few characters.
    - **A deliberate difference:** MyMediaScanner's Artist / Director and Format headers set `subtitle` and `format`, which its sort doesn't handle, so they sort by date added. Here they sort by their own text. Raising this with MyMediaScanner is the owner's call. The same headers also leave its sort menu with a value that isn't one of its items, which a debug build may reject.
    - **Added** is `DateFormat.yMMMd()` in English ("Dec 6, 2025"), the only locale MyMediaScanner supports, in local time. It is formatted with `jiff`, already in the build through `gpui-component`. The system zone is read once, when the table is created: jiff re-reads it every few minutes, and cell text is built in `render`. A date that can't be represented is blank.
    - **Rating** is a star and one decimal, blank without a rating. Dart's `toStringAsFixed(1)` rounds an exact half away from zero, and Rust's formatting rounds it to even, so x.25 and x.75 are rounded first (2.25 shows 2.3, as in MyMediaScanner).
    - **Column order:** the delegate keeps its columns in on-screen order (`move_column`). Before this, a dragged header moved without its cells, and its sort applied to the wrong field. That bug was there from Phase 0.
-   - **Widths** grow with the in-app text size, which resets widths you dragged. At fixed widths, a header's label pushed its sort button past the column's edge, where a click resizes the column instead.
+   - **Demo items added in the session** are dated now, so they are the newest, as a new item is in MyMediaScanner. Before, they were dated 1970 and sorted last.
+   - **Widths** fit all eight columns in the default window (978 px at 100%), and they grow with the in-app text size, which resets widths you dragged. At fixed widths, a header's label pushed its sort button past the column's edge, where a click resizes the column instead.
    - Search still runs in memory and keeps the chosen sort. MyMediaScanner orders full-text results by rank, ignoring the sort; that comes with FTS5 search.
 
 ## Consequences and tests
@@ -49,13 +50,14 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 - **Storage:** `summaries_are_the_owned_live_items_read_for_the_collection_view` checks the fixture's 6 owned live items (the soft-deleted and wishlist items absent, an unknown ownership status kept), the Unicode title, the creator, `dvd` read as Unknown, nulls read as empty, and an out-of-range year.
 - **Domain:** `stored_media_types_read_as_mymediascanner_reads_them`; `sorts_as_mymediascanner_sorts_its_collection`. The `n03` latency measurement is pinned to the title sort behind its Phase 0 baseline.
 - **Storage:** the summaries test also checks `date_added` and `user_rating`.
-- **Formatting:** `dates_added_read_as_mymediascanner_shows_them` (UTC and UTC−8, and an unrepresentable date); `ratings_show_one_decimal_as_mymediascanner_does`.
+- **Formatting:** `dates_added_read_as_mymediascanner_shows_them` (UTC and UTC−8, and an unrepresentable date); `ratings_show_one_decimal_as_mymediascanner_does`, with the expected values checked against Dart 3.
 - **UI** (`--features ui-tests`):
   - an imported fixture shows 6 items, no demo label or demo controls, and the search finds `Ünïcødé`;
   - the demo is labelled as demo;
   - a damaged library shows why it couldn't be opened, and no rows;
   - an empty data folder starts an empty library;
-  - `the_library_has_mymediascanners_columns_newest_first`: the columns, the arrow on Added, the dates and the rating, a third header click back to newest first, and every sort button inside its header, at 100% and 160% text;
+  - `the_library_has_mymediascanners_columns_newest_first`: the columns, the arrow on Added, the dates and the rating, a third header click back to newest first, and every sort button inside its header, at 100% and 160% text. Mutations fail it: a third click that goes to Title, and Year at 60 px;
+  - the add-item keyboard test also checks that a new item is first, dated today;
   - `a_moved_column_keeps_its_cells_and_its_sort`, which failed before the fix.
   - The existing interaction tests pass. One keyboard test now expects newest first, so Kind of Blue comes before Homogenic. `tests/real-window/check.py` still passes against the demo (74 steps), and a real-window screenshot of the imported fixture shows the new columns.
 - **Argument parsing:** `the_demo_runs_unless_a_data_folder_is_given`.

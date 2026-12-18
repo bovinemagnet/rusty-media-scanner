@@ -470,6 +470,8 @@ impl CatalogueApp {
         );
         item.barcode = code;
         item.format = "Demo entry".into();
+        // Added now, so it is the newest, as an item added in MyMediaScanner is.
+        item.date_added = jiff::Timestamp::now().as_millisecond();
         item.description =
             "Added through the demo form. It exists only for this session and is never saved."
                 .into();
@@ -921,6 +923,19 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("9 items"));
+            let today = crate::collection_table::added_label(
+                jiff::Timestamp::now().as_millisecond(),
+                &jiff::tz::TimeZone::system(),
+            );
+            let first = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first.starts_with("Test Pressing") && first.contains(&today),
+                "a new item is the newest, added today: {first}"
+            );
             window.click("add-item", cx);
             window.input("Second", cx);
             window.press("tab", cx);
@@ -1465,9 +1480,23 @@ mod tests {
             );
             // Kit cycles a header through descending, ascending and back to no sort. No sort is
             // MyMediaScanner's default: newest first.
-            for _ in 0..3 {
-                window.click(("icon-sort", 0usize), cx);
-            }
+            window.click(("icon-sort", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let first = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first.starts_with("Fixture Novel"),
+                "the first click sorts by title, descending: {first}"
+            );
+            window.click(("icon-sort", 0usize), cx);
+            window.click(("icon-sort", 0usize), cx);
         })
         .unwrap();
         cx.run_until_parked();
@@ -1485,30 +1514,35 @@ mod tests {
         })
         .unwrap();
         // Found in this test: a narrower header pushed its sort button past the column's edge,
-        // where a click resizes the column instead. The largest text size is the hardest case.
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            for _ in 0..6 {
-                window.click("text-larger", cx);
-                window.render_frame(cx);
-            }
-        })
-        .unwrap();
-        for ix in 0..8usize {
-            let table = view.read_with(cx, |view, _| view.table.clone());
-            table.update(cx, |table, cx| table.scroll_to_col(ix, cx));
+        // where a click resizes the column instead. Checked at 100% and at the largest text size.
+        for larger_clicks in [0, 6] {
             cx.update_window(handle.into(), |_, window, cx| {
                 window.render_frame(cx);
-                if let Some(icon) = window.try_find(("icon-sort", ix)) {
+                for _ in 0..larger_clicks {
+                    window.click("text-larger", cx);
+                    window.render_frame(cx);
+                }
+            })
+            .unwrap();
+            for ix in 0..8usize {
+                let table = view.read_with(cx, |view, _| view.table.clone());
+                table.update(cx, |table, cx| table.scroll_to_col(ix, cx));
+                cx.update_window(handle.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    let Some(icon) = window.try_find(("icon-sort", ix)) else {
+                        assert_eq!(ix, 5, "only Barcode has no sort button (column {ix})");
+                        return;
+                    };
                     let header = window.find(("col-header", ix)).bounds();
                     let icon = icon.bounds();
                     assert!(
                         icon.left() >= header.left() && icon.right() <= header.right(),
-                        "column {ix}'s sort button {icon:?} is outside its header {header:?}"
+                        "after {larger_clicks} larger-text clicks, column {ix}'s sort button \
+                         {icon:?} is outside its header {header:?}"
                     );
-                }
-            })
-            .unwrap();
+                })
+                .unwrap();
+            }
         }
     }
 

@@ -301,12 +301,12 @@ impl TableDelegate for CollectionRows {
     fn column(&self, col: usize, _: &App) -> Column {
         let kind = self.columns[col];
         let (key, label, width) = match kind {
-            CollectionColumn::Title => ("title", "Title", 240.),
+            CollectionColumn::Title => ("title", "Title", 180.),
             // Narrower, and the header's label pushes its sort button past the column's edge.
             CollectionColumn::Creator => ("creator", "Artist / Director", 200.),
             CollectionColumn::Type => ("type", "Type", 80.),
             CollectionColumn::Year => ("year", "Year", 72.),
-            CollectionColumn::Format => ("format", "Format", 100.),
+            CollectionColumn::Format => ("format", "Format", 90.),
             CollectionColumn::Barcode => ("barcode", "Barcode", 140.),
             CollectionColumn::Added => ("added", "Added", 120.),
             CollectionColumn::Rating => ("rating", "Rating", 96.),
@@ -438,7 +438,10 @@ mod tests {
         assert_eq!(rating_label(None), "");
         // Dart's `toStringAsFixed(1)` rounds an exact half away from zero; Rust rounds it to even.
         assert_eq!(rating_label(Some(2.25)), "★ 2.3");
+        // Checked against Dart 3: 2.25 → 2.3, 3.75 → 3.8, 0.05 → 0.1, 2.35 → 2.4, 0.15 → 0.1.
         assert_eq!(rating_label(Some(3.75)), "★ 3.8");
+        assert_eq!(rating_label(Some(0.05)), "★ 0.1");
+        assert_eq!(rating_label(Some(2.35)), "★ 2.4");
         assert_eq!(
             rating_label(Some(0.15)),
             "★ 0.1",
