@@ -85,3 +85,23 @@ fn the_committed_snapshot_is_never_modified() {
     assert!(!Path::new(&format!("{SNAPSHOT_26}-journal")).exists());
     assert!(!Path::new(&format!("{SNAPSHOT_26}-wal")).exists());
 }
+
+/// P1.2: docs/DATA_MODEL.md documents every column of the schema, so the document can't drift from it.
+#[test]
+fn the_data_model_document_covers_every_column() {
+    let doc = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/DATA_MODEL.md")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let conn = open(&dir.path().join("library.sqlite")).unwrap();
+    let tables: Vec<String> = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'media_items_fts%' ORDER BY name").unwrap()
+        .query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+    let mut missing = Vec::new();
+    for table in &tables {
+        let Some(start) = doc.find(&format!("### `{table}`\n")) else { missing.push(table.clone()); continue };
+        let section = &doc[start..];
+        let section = &section[..section[4..].find("\n### ").map_or(section.len(), |e| e + 4)];
+        let columns: Vec<String> = conn.prepare(&format!("SELECT name FROM pragma_table_info('{table}')")).unwrap()
+            .query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        missing.extend(columns.iter().filter(|c| !section.contains(&format!("| `{c}` |"))).map(|c| format!("{table}.{c}")));
+    }
+    assert!(missing.is_empty(), "not documented: {missing:?}");
+}

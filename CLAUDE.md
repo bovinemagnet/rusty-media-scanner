@@ -12,7 +12,7 @@ Rusty Media Scanner is a side project: an alternative desktop implementation. Fl
 
 Documentation policy: design, planning and decision documents are Markdown in `docs/`. User and developer documentation is Antora AsciiDoc in `src/docs`.
 
-The planning documents are in `docs/`: `PRD.md` (requirements), `SOURCE_AUDIT.md` (Flutter baseline and compatibility constraints), `ARCHITECTURE.md` (target design) and `IMPLEMENTATION_PLAN.md` (phases, work packages and exit gates).
+The planning documents are in `docs/`: `PRD.md` (requirements), `SOURCE_AUDIT.md` (Flutter baseline and compatibility constraints), `ARCHITECTURE.md` (target design) and `IMPLEMENTATION_PLAN.md` (phases, work packages and exit gates). `DATA_MODEL.md` records what every column holds (value sets, units, JSON shapes); keep enum-like stored text unchanged and apply MyMediaScanner's fallbacks only on read.
 
 ## Commands
 

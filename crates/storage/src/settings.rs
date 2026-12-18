@@ -95,6 +95,8 @@ impl Settings {
         choose(&mut self.rip_view_mode, &["grid", "table"], &defaults.rip_view_mode);
         choose(&mut self.replay_gain_mode, &["off", "track", "album"], &defaults.replay_gain_mode);
         choose(&mut self.click_detection_sensitivity, &["low", "medium", "high"], &defaults.click_detection_sensitivity);
+        // TmdbConflictPolicy.fromName falls back to preferLatestTimestamp.
+        choose(&mut self.tmdb_conflict_policy, &["preferLatestTimestamp", "preferLocal", "preferTmdb", "askUser"], &defaults.tmdb_conflict_policy);
         if self.gnudb_username.trim().is_empty() { self.gnudb_username = defaults.gnudb_username; }
         self
     }

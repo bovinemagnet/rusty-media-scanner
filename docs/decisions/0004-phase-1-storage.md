@@ -146,6 +146,21 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
       - the import writes `import-report.json` (counts, checksum and warnings only).
     - **Delete parity.** This was checked against `MediaItemRepositoryImpl.softDelete`. MyMediaScanner doesn't cascade to tags, shelf items or loans either: it marks the item and logs one full-row delete. One difference remains. MyMediaScanner re-logs a delete for an item that is already deleted, while Rust returns false and logs nothing. The UI doesn't offer that action, so it stays recorded rather than copied.
 
+14. **The data model is documented, and unknown values are kept (P1.2).**
+    - **The document.** [`DATA_MODEL.md`](../DATA_MODEL.md) records, for every column:
+      - what MyMediaScanner writes;
+      - the units;
+      - the JSON shapes;
+      - how its readers handle unknown values.
+      A schema test fails on any undocumented column.
+    - **The rule.** Enum-like columns are free text in the database, and sync pull writes remote values unchecked. So Rust keeps the stored text exactly as it is and applies MyMediaScanner's fallback only when reading. For example, a legacy `dvd` media type displays as unknown but stays `dvd`.
+    - **The same rule for settings.** An unknown TMDB conflict policy becomes `preferLatestTimestamp`, as `TmdbConflictPolicy.fromName` does.
+    - **MyMediaScanner findings,** listed in the document:
+      - a rescan resets `rip_albums.gnudb_disc_id` to null (a bug);
+      - two millisecond columns are missing from the fixture manifest's timestamp list;
+      - three comments disagree with the code;
+      - some IDs are not UUIDs.
+
 ## Consequences and tests
 
 `crates/storage/tests/schema.rs` checks:
