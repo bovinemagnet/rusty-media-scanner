@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, types::Value};
-use scanner_storage::{ImportError, SnapshotError, import_snapshot};
+use scanner_storage::{ImportError, ImportOptions, SnapshotError, import_snapshot, import_snapshot_with};
 use serde_json::Value as Json;
 
 const SNAPSHOT_26: &str = "../../tests/fixtures/flutter-schema-26-populated/snapshot.sqlite";
@@ -180,4 +180,40 @@ fn orphaned_references_are_reported_not_dropped() {
     assert!(report.relationship_warnings.iter().any(|w| w.contains("media_item_tags") && w.contains("media_items")), "{:?}", report.relationship_warnings);
     let conn = Connection::open(&report.staging).unwrap();
     assert_eq!(count(&conn, "SELECT count(*) FROM media_item_tags WHERE media_item_id = 'med-gone'"), 1);
+}
+
+fn nothing_staged(workspace: &Path) {
+    assert!(!workspace.join("staging.sqlite").exists());
+    assert!(!workspace.join("staging.sqlite.partial").exists(), "a failed import cleans up its partial file");
+}
+
+#[test]
+fn a_full_disk_stops_the_import_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("migration");
+    // SQLite's page limit gives a real SQLITE_FULL partway through the copy.
+    let result = import_snapshot_with(&backup(dir.path()), &workspace, &ImportOptions { page_limit: Some(40), ..Default::default() });
+    assert!(matches!(result, Err(ImportError::DiskFull)), "{result:?}");
+    nothing_staged(&workspace);
+    // With room, the same workspace imports normally afterwards.
+    assert_matches_manifest(&import_snapshot(&backup(dir.path()), &workspace).unwrap().staging);
+}
+
+#[test]
+fn an_import_reports_bounded_progress_and_can_be_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let seen = std::sync::Mutex::new(Vec::new());
+    let progress = |done: usize, total: usize| seen.lock().unwrap().push((done, total));
+    import_snapshot_with(&backup(dir.path()), &dir.path().join("a"), &ImportOptions { progress: Some(&progress), ..Default::default() }).unwrap();
+    let seen = seen.into_inner().unwrap();
+    assert_eq!(seen.len(), 19, "one step per table");
+    assert_eq!(seen.last(), Some(&(19, 19)));
+    assert!(seen.windows(2).all(|w| w[0].0 < w[1].0));
+
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let stop_after_three = |done: usize, _| if done == 3 { cancel.store(true, std::sync::atomic::Ordering::SeqCst) };
+    let workspace = dir.path().join("b");
+    let result = import_snapshot_with(&backup(dir.path()), &workspace, &ImportOptions { cancel: Some(&cancel), progress: Some(&stop_after_three), ..Default::default() });
+    assert!(matches!(result, Err(ImportError::Cancelled)), "{result:?}");
+    nothing_staged(&workspace);
 }

@@ -12,7 +12,7 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. PRs #1
 
 ### Implemented so far
 
-- Cargo workspace with `apps/desktop`, the framework-independent `crates/domain` and `crates/storage` (Phase 1: SQLite via `rusqlite` 0.43 bundled, schema 1 = Flutter schema 27, migration ledger, `application_id` guard; read-only `inspect_snapshot` and staging `import_snapshot` for Flutter backups; `Database` worker, Flutter-format `sync_log`, the `media_items` repository, backup/restore and journalled activation via `DataDir`, versioned settings, `default_data_dir`, the `rms-storage` harness; 50 storage tests. The domain crate gained the `SecretStore` port).
+- Cargo workspace with `apps/desktop`, the framework-independent `crates/domain` and `crates/storage` (Phase 1: SQLite via `rusqlite` 0.43 bundled, schema 1 = Flutter schema 27, migration ledger, `application_id` guard; read-only `inspect_snapshot` and staging `import_snapshot` for Flutter backups; `Database` worker, Flutter-format `sync_log`, the `media_items` repository, backup/restore and journalled activation via `DataDir`, versioned settings, `default_data_dir`, the `rms-storage` harness, import cancellation, progress and clean full-disk failure; 52 storage tests. The domain crate gained the `SecretStore` port).
 - Rust toolchain pinned to 1.100.1; GPUI Kit pinned to 1.0.0 (resolves to upstream `gpui` 0.3.0); `Cargo.lock` generated.
 - Domain code: source-compatible barcode normalisation and type detection, plus the catalogue read model and query code.
 - Prototype shell. Behaviour is covered by GPUI interaction tests except panel resizing and the Kit table's own Home/End/Page keys:
