@@ -277,11 +277,18 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Makes a rename or removal in `path`'s directory durable. (Directories can't be opened this way on Windows.)
+/// Makes a rename or removal in `path`'s directory durable by flushing the directory itself.
 fn sync_dir(path: &Path) -> std::io::Result<()> {
+    let Some(dir) = path.parent() else { return Ok(()) };
     #[cfg(unix)]
-    if let Some(dir) = path.parent() { std::fs::File::open(dir)?.sync_all()?; }
-    #[cfg(not(unix))]
-    let _ = path;
+    std::fs::File::open(dir)?.sync_all()?;
+    #[cfg(windows)]
+    {
+        // A directory opens only with FILE_FLAG_BACKUP_SEMANTICS; FlushFileBuffers (`sync_all`)
+        // needs write access to the handle.
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        std::fs::OpenOptions::new().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir)?.sync_all()?;
+    }
     Ok(())
 }
