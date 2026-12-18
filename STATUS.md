@@ -64,7 +64,7 @@ Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. PRs #1
 4. Match Flutter's 300 ms collection-search debounce when the real collection screen is built (the prototype queries on every keystroke, latest query wins).
 5. P0.4: the automatable spikes are done (decision record 0003, `spikes/`). The folder grant and camera checks passed (2026-12-18). The unplug check waits for the owner, who will run it with the IME and VoiceOver checks. The packaged keychain is deferred to Phase 9 (see the exit checklist).
 6. Keep the Antora docs in `src/docs` up to date with each change. They build with `./gradlew antora` (output in `build/site`; Gradle is used only for the docs). The README's build and test instructions are now in the developer module, so the README can be trimmed to point at them.
-7. Move `actions/checkout` and `actions/cache` off Node 20 when Node 24 versions are confirmed.
+7. ~~Move `actions/checkout` and `actions/cache` off Node 20~~ (done 2026-12-19: `checkout@v7` and `cache@v6`; each release's `action.yml` declares `node24`).
 
 ## Phase 0 exit checklist (2026-12-18)
 
