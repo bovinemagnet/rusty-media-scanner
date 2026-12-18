@@ -33,7 +33,7 @@ Flutter's schema number (26 or 27) is a separate thing that only the importer, w
 Every Rust database is marked with `PRAGMA application_id = 0x524D5331` ("RMS1").
 Before any write, `open` refuses a Flutter database (application ID 0 but with tables), which must go through the importer and is never converted in place; another application's database (any other non-zero ID); and a database with a newer schema version than the build supports.
 It then refuses a write-protected database file with `StorageError::ReadOnly(path)`, because SQLite would otherwise open it read-only without saying so.
-The same refusal covers a read-only folder. SQLite reports it differently per platform (`READONLY_DIRECTORY` on macOS, `CANTOPEN` on Windows), so after any SQLite error `open` checks whether a file can be created in the folder and, if not, returns `StorageError::ReadOnly` naming the folder. The check runs only after a failure.
+The same refusal covers a read-only folder. SQLite reports it differently per platform (`READONLY_DIRECTORY` on macOS, `CANTOPEN` on Windows), so after a SQLite read-only or can't-open error `open` checks whether a file can be created in the folder and, if not, returns `StorageError::ReadOnly` naming the folder. The check runs only after a failure. Other errors, such as a damaged file in a read-only folder, are reported as they are.
 The identity checks come first, then the read-only check, then the pragmas and migrations.
 The pragmas match Flutter, where Drift sets none: foreign keys are not enforced and the journal is the rollback (DELETE) journal.
 The database stays on SQLite's rollback (`DELETE`) journal, as MyMediaScanner does: a cleanly closed rollback-journal database is a single file, which the planned activation step relies on when it swaps files by renaming them.
@@ -147,7 +147,7 @@ Use it, not dropping, before a database file is moved.
 
 `backup_to(conn, dest)` runs on the worker and writes a consistent copy with SQLite's online backup API:
 
-`backup_to_with(conn, dest, &BackupOptions)` has a `page_limit` test hook like the import's. A full disk becomes `StorageError::DiskFull`, and any failure removes the partial file.
+`backup_to_with(conn, dest, &BackupOptions)` has a `page_limit` test hook like the import's. A full disk becomes `StorageError::DiskFull`, whether SQLite or the operating system reports it, and any failure removes the partial file.
 
 The steps are:
 

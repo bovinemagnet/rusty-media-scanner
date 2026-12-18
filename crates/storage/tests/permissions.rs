@@ -137,3 +137,16 @@ fn a_read_only_data_directory_is_refused_at_open_not_at_the_first_change() {
     }
     assert_eq!(titles(&dir), ["Kind of Blue"]);
 }
+
+#[test]
+fn a_damaged_library_in_a_read_only_folder_is_reported_as_damaged_not_read_only() {
+    // Only SQLite's can't-write and can't-open errors point at the folder; a file that isn't a
+    // database is a different problem, and naming the permissions would send the user the wrong way.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(tmp.path(), "Kind of Blue");
+    std::fs::write(dir.active(), vec![0xAB; 8192]).unwrap();
+    let _mode = Unwritable::set(tmp.path());
+    let result = dir.open().map(|db| db.close());
+    assert!(!matches!(result, Err(StorageError::ReadOnly(_))), "{result:?}");
+    assert!(matches!(result, Err(StorageError::Sqlite(ref e)) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::NotADatabase)), "{result:?}");
+}

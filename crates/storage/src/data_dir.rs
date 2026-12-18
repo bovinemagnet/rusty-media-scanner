@@ -59,10 +59,7 @@ pub fn backup_to_with(conn: &Connection, dest: &Path, options: &BackupOptions) -
             let _ = std::fs::remove_file(leftover);
         }
     }
-    written.map_err(|e| match e {
-        StorageError::Sqlite(ref s) if s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => StorageError::DiskFull,
-        other => other,
-    })
+    written.map_err(|e| if e.is_disk_full() { StorageError::DiskFull } else { e })
 }
 
 /// Copies the database to `partial` with SQLite's online backup, then validates and compares the copy.

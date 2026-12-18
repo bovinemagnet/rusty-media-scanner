@@ -124,8 +124,9 @@ pub fn import_snapshot_with(source: &Path, workspace: &Path, options: &ImportOpt
 fn is_disk_full(e: &ImportError) -> bool {
     let sqlite_full = |s: &rusqlite::Error| s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull);
     match e {
-        ImportError::Sqlite(s) | ImportError::Storage(StorageError::Sqlite(s)) => sqlite_full(s),
-        ImportError::Io(io) | ImportError::Storage(StorageError::Io(io)) => io.kind() == std::io::ErrorKind::StorageFull,
+        ImportError::Sqlite(s) => sqlite_full(s),
+        ImportError::Io(io) => io.kind() == std::io::ErrorKind::StorageFull,
+        ImportError::Storage(s) => s.is_disk_full(),
         _ => false,
     }
 }
