@@ -1,6 +1,6 @@
 # 0001: Phase 0 GPUI component stack
 
-Status: **proposed**. The automated evidence for P0.2 and P0.3 is complete. Acceptance waits on the manual checks listed at the end (macOS keyboard delivery, real IME, VoiceOver).
+Status: **proposed**. The automated evidence for P0.2 and P0.3 is complete. Acceptance waits on the manual checks listed at the end (macOS keyboard delivery, VoiceOver; the real IME passed).
 Date: 2026-12-17. Author: Paul Snow.
 
 ## Context
@@ -91,5 +91,5 @@ Consequences:
 
 These are manual checks for the owner (P0.2):
 - ⌘F, F1 and Down in a visible, focused window (macOS keyboard delivery);
-- a real IME (Japanese candidate window, then Down);
+- ~~a real IME~~: passed 2026-12-18, run by the owner. With a Japanese input method, Down moved within the candidate window while composing; after commit the word was in search, the table filtered, and Down moved into the results;
 - VoiceOver navigation of the table, the help dialog and the add-item dialog, including whether the validation alert is announced.
