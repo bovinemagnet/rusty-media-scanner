@@ -40,6 +40,10 @@ pub enum ImportError {
     SourceChanged,
     #[error("table {table}: {missing} source rows are missing from the staging copy and {extra} rows differ or are extra")]
     Mismatch { table: String, missing: u64, extra: u64 },
+    #[error("the disk is full; the import stopped and nothing was kept")]
+    DiskFull,
+    #[error("the import was cancelled; nothing was kept")]
+    Cancelled,
     #[error("the staging database failed its checks: {0}")]
     StagingCheck(String),
     #[error(transparent)]
@@ -48,6 +52,17 @@ pub enum ImportError {
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+/// Controls for a long import. The defaults import with no progress reports and no cancellation.
+#[derive(Default)]
+pub struct ImportOptions<'a> {
+    /// Checked between tables; when set, the import stops with `ImportError::Cancelled`.
+    pub cancel: Option<&'a std::sync::atomic::AtomicBool>,
+    /// Called after each table is copied with (tables done, tables in total).
+    pub progress: Option<&'a dyn Fn(usize, usize)>,
+    /// Test hook: SQLite's `max_page_count` for the staging file, to make a full disk happen on demand.
+    pub page_limit: Option<u32>,
 }
 
 /// Imports a backup into `workspace/staging.sqlite`, leaving the backup untouched.
@@ -63,6 +78,12 @@ pub enum ImportError {
 ///
 /// Nothing is written to `sync_log` and no network work starts: pending sync state comes across as is.
 pub fn import_snapshot(source: &Path, workspace: &Path) -> Result<ImportReport, ImportError> {
+    import_snapshot_with(source, workspace, &ImportOptions::default())
+}
+
+/// `import_snapshot` with progress reports, cancellation and (for tests) a page limit.
+/// Any failure after the staging file is created removes it, so nothing half-built is left.
+pub fn import_snapshot_with(source: &Path, workspace: &Path, options: &ImportOptions) -> Result<ImportReport, ImportError> {
     let snapshot = inspect_snapshot(source)?;
     let staging = workspace.join(STAGING);
     if staging.exists() {
@@ -79,18 +100,51 @@ pub fn import_snapshot(source: &Path, workspace: &Path) -> Result<ImportReport, 
     for stale in [partial.clone(), PathBuf::from(format!("{}-journal", partial.display()))] {
         if stale.exists() { std::fs::remove_file(stale)?; }
     }
-    let mut conn = crate::open(&partial)?;
-    conn.execute("ATTACH DATABASE ?1 AS src", [immutable_uri(&copy)])?;
+    let built = build_staging(&partial, &copy, options).map_err(|e| match e {
+        ImportError::Sqlite(ref s) if s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => ImportError::DiskFull,
+        ImportError::Storage(StorageError::Sqlite(ref s)) if s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => ImportError::DiskFull,
+        other => other,
+    });
+    let (copied, relationship_warnings) = match built {
+        Ok(built) => built,
+        Err(e) => {
+            for leftover in [partial.clone(), PathBuf::from(format!("{}-journal", partial.display()))] {
+                let _ = std::fs::remove_file(leftover);
+            }
+            return Err(e);
+        }
+    };
+
+    if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
+        return Err(ImportError::SourceChanged);
+    }
+    std::fs::rename(&partial, &staging)?;
+    let report = ImportReport { snapshot, staging, tables: copied, relationship_warnings };
+    write_report(&workspace.join(REPORT), &report)?;
+    Ok(report)
+}
+
+/// Builds the staging database at `partial` from the workspace copy: copy, compare, check.
+fn build_staging(partial: &Path, copy: &Path, options: &ImportOptions) -> Result<(Vec<CopiedTable>, Vec<String>), ImportError> {
+    let mut conn = crate::open(partial)?;
+    if let Some(pages) = options.page_limit {
+        let _: i64 = conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |r| r.get(0))?;
+    }
+    conn.execute("ATTACH DATABASE ?1 AS src", [immutable_uri(copy)])?;
 
     let expected = Connection::open_in_memory()?;
     expected.execute_batch(crate::schema::FLUTTER_27_SQL)?;
     let tables: Vec<(String, Vec<String>)> = tables(&expected)?.into_iter().filter(|(n, _)| n != FTS_TABLE).collect();
 
     let tx = conn.transaction()?;
-    for (name, columns) in &tables {
+    for (done, (name, columns)) in tables.iter().enumerate() {
         // Identifiers come from our own schema, never from the backup.
         let list = columns.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
         tx.execute(&format!("INSERT INTO main.\"{name}\" ({list}) SELECT {list} FROM src.\"{name}\" ORDER BY rowid"), [])?;
+        if let Some(report) = options.progress { report(done + 1, tables.len()); }
+        if options.cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) {
+            return Err(ImportError::Cancelled);
+        }
     }
     tx.commit()?;
 
@@ -119,15 +173,7 @@ pub fn import_snapshot(source: &Path, workspace: &Path) -> Result<ImportReport, 
     let relationship_warnings = conn.prepare("SELECT \"table\", rowid, parent FROM pragma_foreign_key_check")?
         .query_map([], |r| Ok(format!("{} row {} refers to a missing {} row", r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?
         .collect::<Result<Vec<_>, _>>()?;
-    drop(conn);
-
-    if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
-        return Err(ImportError::SourceChanged);
-    }
-    std::fs::rename(&partial, &staging)?;
-    let report = ImportReport { snapshot, staging, tables: copied, relationship_warnings };
-    write_report(&workspace.join(REPORT), &report)?;
-    Ok(report)
+    Ok((copied, relationship_warnings))
 }
 
 /// The import report, kept beside the staging database for the preview and for later reference.
