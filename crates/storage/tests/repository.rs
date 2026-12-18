@@ -344,9 +344,34 @@ fn edits_keep_every_live_item_in_full_text_search() {
 fn a_library_damaged_by_the_old_triggers_is_repaired_when_it_opens() {
     let dir = tempfile::tempdir().unwrap();
     let path = imported(dir.path());
+    damaged_schema_1(&path);
+    let conn = scanner_storage::open(&path).unwrap();
+    assert!(index_matches_live_rows(&conn), "opening applies the repair");
+    assert_eq!(ranked(&conn, "Ünïcødé"), ["med-music-1"]);
+}
+
+#[test]
+fn a_schema_1_backup_is_repaired_when_it_is_restored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let backup = imported(tmp.path());
+    damaged_schema_1(&backup);
+    let dir = scanner_storage::DataDir::new(tmp.path().join("data"));
+    dir.open().unwrap().close().unwrap();
+    let staged = dir.stage_restore(&backup, "restore").unwrap();
+    dir.activate(&staged, None).unwrap();
+    let db = dir.open().unwrap();
+    let (repaired, found) =
+        db.call(|conn| (index_matches_live_rows(conn), ranked(conn, "Ünïcødé")));
+    db.close().unwrap();
+    assert!(repaired, "the restored library is repaired as it opens");
+    assert_eq!(found, ["med-music-1"]);
+}
+
+/// Turns a library back into Rust schema 1, MyMediaScanner's triggers in its order included, and
+/// edits one item with them, which damages the full-text index as schema 1 did.
+fn damaged_schema_1(path: &Path) {
     {
-        let conn = scanner_storage::open(&path).unwrap();
-        // Rust schema 1 had MyMediaScanner's triggers, in its order; edits made with them damaged the index.
+        let conn = scanner_storage::open(path).unwrap();
         conn.execute_batch(
             "DROP TRIGGER IF EXISTS media_items_fts_update;
              DROP TRIGGER IF EXISTS media_items_fts_update_insert;
@@ -371,9 +396,6 @@ fn a_library_damaged_by_the_old_triggers_is_repaired_when_it_opens() {
         );
         assert!(ranked(&conn, "Ünïcødé").is_empty());
     }
-    let conn = scanner_storage::open(&path).unwrap();
-    assert!(index_matches_live_rows(&conn), "opening applies the repair");
-    assert_eq!(ranked(&conn, "Ünïcødé"), ["med-music-1"]);
 }
 
 #[test]
@@ -395,15 +417,19 @@ fn a_damaged_mymediascanner_index_is_not_carried_into_the_import() {
             "MyMediaScanner's index is damaged"
         );
     }
-    let conn = scanner_storage::open(
-        &import_snapshot(&source, &dir.path().join("migration"))
-            .unwrap()
-            .staging,
-    )
-    .unwrap();
-    assert!(
-        index_matches_live_rows(&conn),
-        "the import builds its own index"
-    );
+    let staging = import_snapshot(&source, &dir.path().join("migration"))
+        .unwrap()
+        .staging;
+    {
+        // Read only, before anything opens it: the importer's own index, not the repair's.
+        let staged =
+            Connection::open_with_flags(&staging, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+        assert!(
+            index_matches_live_rows(&staged),
+            "the import builds its own index"
+        );
+    }
+    let conn = scanner_storage::open(&staging).unwrap();
     assert_eq!(ranked(&conn, "Ünïcødé"), ["med-music-1"]);
 }
