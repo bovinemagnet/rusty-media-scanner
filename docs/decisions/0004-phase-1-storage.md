@@ -79,6 +79,73 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
      - Search matches each word as a quoted FTS5 string. Matching Flutter's own search semantics (prefixes, the 300 ms debounce) is Phase 2 work.
    - **Port traits.** Domain port traits wait until the first consumer (the Phase 2 collection screen) needs them. Defining them now would guess at their shape.
 
+10. **Backup, restore and activation (P1.5).** Import and restore feed one activation mechanism.
+    - **Closing.** `Database::close()` reports whether the connection really closed. Callers must close, not just drop, before a file moves.
+    - **Backup.** `backup_to` runs on the worker and copies with SQLite's online backup API into `.partial`. It validates the copy and compares every table (values and `typeof`, both ways, ledger included) with the live database. Only then does it rename the copy. It never overwrites.
+    - **Validation.** `validate_backup` never writes, because it opens with `immutable=1`. It refuses MyMediaScanner files (they go through import), foreign files, newer schemas and failed integrity checks. The user's file is only ever validated and copied. The copy is what gets opened.
+    - **Data directory.** `DataDir` derives every path from the data directory, so every rename stays on one volume:
+      - `library.sqlite` is the active database;
+      - `work/<name>/` holds one workspace per import or restore;
+      - `previous/` keeps every replaced database and is never pruned automatically;
+      - `activation.journal` exists only during an activation.
+    - **Activation** works in this order:
+      1. It refuses a staged path outside `work/`, an unfinished activation, and a `-journal` or `-wal` beside either file. SQLite would replay a stale journal into the newly renamed file.
+      2. It writes and fsyncs the journal (the staged and previous paths).
+      3. It moves the active file into `previous/`.
+      4. It renames the staged file in.
+      5. It removes the journal.
+      - Each rename is followed by a directory fsync on Unix. Windows needs another way.
+    - **Recovery** decides only from the journal and which files exist:
+      - If the active file exists, either nothing moved (rolled back) or the swap completed (rolled forward).
+      - If it is missing, the staged file goes in (forward), or failing that the previous one comes back (back).
+      - It is idempotent. `DataDir::open()` is the single startup entry point and recovers before it opens. Otherwise a swap stopped between the renames would leave no active file, and opening would create an empty library.
+    - **Failpoints** are an argument to `activate`, not globals, because tests run in parallel. Removing the recovery step from `open`, or the stale-journal refusal, makes a test fail.
+    - **Not yet covered:** a full disk (the planned test is `max_page_count` on the staging file, which needs a hook into the import), a full-volume rename failure, and Windows directory syncing.
+
+11. **Settings and secrets (P1.6).**
+    - **Settings.** Non-secret settings live in `settings.json` in the data directory, outside the database, so a restore leaves them alone, as MyMediaScanner's does.
+      - The file is versioned. A newer or unreadable file is refused and never overwritten. Writes are atomic: temporary file, sync, rename.
+      - `Settings` uses MyMediaScanner's keys and defaults (SOURCE_AUDIT §2).
+      - Values are normalised on read as well as write: text scale 1.0–1.6, speed 0.5–2.0 and preamp ±6 dB are clamped, unknown choices reset, and an empty GnuDB user means the default.
+      - The split ratio and the theme family stay unchecked, as in MyMediaScanner.
+      - `serde` and `serde_json` join the storage crate's runtime dependencies (MIT/Apache).
+    - **Secrets.** `scanner_domain::secrets` holds the port, `SecretStore`, and `SecretKey` for the ten values that stay secret: eight API keys, `pg_password` and `tmdb.session_id`.
+      - A `Secret` has a redacted `Debug` and no `Display`. That is the first piece of redacted logging (P1.1).
+      - `save_secret` deletes on an empty value, as MyMediaScanner does.
+      - `InMemorySecretStore` serves tests and development. The keychain adapter is deferred to Phase 9 (owner, 2026-12-18).
+    - **Migration inventory.** Nothing is read from MyMediaScanner automatically. A new bundle ID can't read its preferences domain or its keychain items, and a sandboxed app can't read its container.
+
+    | MyMediaScanner data | In Rusty Media Scanner |
+    | --- | --- |
+    | Database (19 tables) | Imported from a Backup-screen file (P1.4) |
+    | 31 preference keys | Same keys and defaults in `settings.json`; carried over only by a future explicit export and import from MyMediaScanner, otherwise set again |
+    | `rip_library_bookmark` | Not migratable: security-scoped bookmarks belong to the app that made them. The user reselects the folder |
+    | `sync_pull_cursor_txid` | Not copied. Sync starts with the source-compatible inclusive pull (ARCHITECTURE §6) |
+    | Postgres host, port, database, user and TLS flags; `flac_binary_path`; `click_detection_sensitivity`; TMDB account ID, username and list ID | Moved out of secure storage into settings |
+    | 8 API keys, `pg_password` | Re-entered by the user |
+    | `tmdb.session_id` | Re-authorised with TMDB |
+    | Legacy secure `rip_library_path` | Ignored. MyMediaScanner already copied it into preferences |
+
+12. **Identity, paths and the exit-gate harness (P1.1, Phase 1 exit gate).**
+    - **Identity.** `BUNDLE_ID` is `com.paulsnow.rustymediascanner`. `default_data_dir()` gives:
+      - macOS: `~/Library/Application Support/<bundle ID>` (the sandbox container when sandboxed);
+      - Windows: `%APPDATA%\Rusty Media Scanner`;
+      - Linux: `$XDG_DATA_HOME` or `~/.local/share` plus `rusty-media-scanner`.
+      A test checks that it never names MyMediaScanner.
+    - **`rms-storage`.** This binary in the storage crate drives `DataDir` with these commands: import, list, search, check, add, rename, delete, backup and restore. Each command is a separate process, so each step is a restart that recovers first.
+    - **The exit-gate test.** `tests/harness.rs` runs the whole cycle on a copy of the schema-26 fixture:
+      - import;
+      - query (a Unicode search);
+      - mutate (add, rename, and soft-delete an imported item);
+      - back up, add again, restore;
+      - query and search again.
+      It then compares the final database with the imported copy, table by table, values and `typeof`, both ways. Only the expected differences may appear: the soft-deleted item and the added album in `media_items`, and three pending rows in `sync_log`. It also checks that the imported copy is byte-for-byte unchanged and that the replaced library is kept. Removing the activation from `restore` makes the test fail.
+    - **Review fixes in the same PR:**
+      - `validate_backup` refuses a non-empty `-wal` or `-journal`, as the inspector does;
+      - `recover` refuses to guess when the active, staged and previous files all exist;
+      - the import writes `import-report.json` (counts, checksum and warnings only).
+    - **Delete parity.** This was checked against `MediaItemRepositoryImpl.softDelete`. MyMediaScanner doesn't cascade to tags, shelf items or loans either: it marks the item and logs one full-row delete. One difference remains. MyMediaScanner re-logs a delete for an item that is already deleted, while Rust returns false and logs nothing. The UI doesn't offer that action, so it stays recorded rather than copied.
+
 ## Consequences and tests
 
 `crates/storage/tests/schema.rs` checks:
@@ -97,7 +164,9 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 
 Mutation checks showed that both the integrity check and the URI encoding are needed for the tests to pass.
 
-`crates/storage/tests/repository.rs` (6 tests) imports the fixture and checks, for every logged entity in all nine types, that the payload built from the imported row equals MyMediaScanner's newest payload byte for byte. It also covers:
+`crates/storage/tests/recovery.rs` (8 tests) stops activation after each stage and checks that recovery leaves exactly one complete library, the new or the old, with the replaced one kept, and that a second recovery does nothing. It also checks that backups are complete, validated and never overwritten, that validation refuses Flutter, junk and newer-schema files without writing, that import followed by activation keeps the previous library, that restore works and refuses a Flutter backup, that `open` recovers rather than creating an empty library, and that activation refuses stale journals and outside paths.
+
+`crates/storage/tests/repository.rs` (7 tests, including `close`) imports the fixture and checks, for every logged entity in all nine types, that the payload built from the imported row equals MyMediaScanner's newest payload byte for byte. It also covers:
 - logging for add, rename and soft delete, and keeping search in step;
 - that a failing log write rolls the change back (a test trigger makes the `sync_log` insert fail);
 - eight threads calling the worker at once;
@@ -111,4 +180,5 @@ Tests use temporary directories only and only ever copy the committed fixture. A
 ## Open
 
 - A populated schema-27 fixture generated by Flutter would replace the derived one. Only the DDL exists today, and the derived fixture covers the 26→27 difference.
+- Redacted logging beyond `Secret` (no logging framework yet), disk-full and permission failures, Windows directory sync, documented enums, units and JSON fields (P1.2), job cancellation and progress, and the import preview. Phase 1 can't exit without the owner deciding which of these block it.
 - P1.1 asks for formatting. The existing code isn't rustfmt-formatted, so a workspace-wide `cargo fmt` is the owner's call.

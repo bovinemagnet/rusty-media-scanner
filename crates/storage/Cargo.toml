@@ -9,13 +9,14 @@ authors = ["Paul Snow"]
 [dependencies]
 # Bundled SQLite 3.54.1 with FTS5; `backup` exposes the online backup API (decision record 0004).
 rusqlite = { version = "=0.43.0", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
 # UUID v7 for new IDs, as MyMediaScanner generates them.
 uuid = { version = "1", features = ["v7"] }
 
 [dev-dependencies]
-serde_json = "1"
 tempfile = "3"
 
 [lints]
