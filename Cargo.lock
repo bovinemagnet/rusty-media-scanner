@@ -6436,6 +6436,8 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "scanner-domain",
+ "scanner-storage",
+ "tempfile",
 ]
 
 [[package]]
@@ -6462,6 +6464,7 @@ name = "scanner-storage"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
+ "scanner-domain",
  "serde",
  "serde_json",
  "sha2 0.10.9",

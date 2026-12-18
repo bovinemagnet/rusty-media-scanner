@@ -1,6 +1,7 @@
 //! Media item repository: each mutation and its `sync_log` entry commit together.
 
 use rusqlite::{Connection, params};
+use scanner_domain::catalogue::{MediaSummary, MediaType};
 
 use crate::sync_log::{Entity, Operation, logged_change};
 
@@ -97,4 +98,28 @@ pub fn search(conn: &Connection, text: &str) -> rusqlite::Result<Vec<MediaItemRo
     }
     conn.prepare(&format!("SELECT {ROW} FROM media_items_fts f JOIN media_items m ON m.rowid = f.rowid WHERE media_items_fts MATCH ?1 AND m.deleted = 0 ORDER BY m.title, m.id"))?
         .query_map([query], row)?.collect()
+}
+
+/// Live items as collection rows. "Creator" is `subtitle`, which MyMediaScanner's table shows as
+/// "Artist / Director"; nulls read as empty, and a year that doesn't fit a `u16` is not shown.
+pub fn summaries(conn: &Connection) -> rusqlite::Result<Vec<MediaSummary>> {
+    conn.prepare(
+        "SELECT id, title, subtitle, media_type, year, barcode, format, description FROM media_items
+         WHERE deleted = 0 ORDER BY title, id",
+    )?
+    .query_map([], |r| {
+        let mut item = MediaSummary::new(
+            r.get(0)?,
+            r.get(1)?,
+            r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            MediaType::from_stored(&r.get::<_, String>(3)?),
+        );
+        item.year = r.get::<_, Option<i64>>(4)?.and_then(|y| u16::try_from(y).ok());
+        item.barcode = r.get(5)?;
+        item.format = r.get::<_, Option<String>>(6)?.unwrap_or_default();
+        item.description = r.get::<_, Option<String>>(7)?.unwrap_or_default();
+        item.reindex();
+        Ok(item)
+    })?
+    .collect()
 }

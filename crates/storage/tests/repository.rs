@@ -237,3 +237,58 @@ fn closing_the_worker_reports_that_the_file_is_released() {
         1
     );
 }
+
+#[test]
+fn summaries_are_the_live_items_read_for_the_collection_view() {
+    use scanner_domain::catalogue::MediaType;
+    let dir = tempfile::tempdir().unwrap();
+    let conn = scanner_storage::open(&imported(dir.path())).unwrap();
+    conn.execute(
+        "UPDATE media_items SET year = 70000 WHERE id = 'med-game-1'",
+        [],
+    )
+    .unwrap();
+    let items = media_items::summaries(&conn).unwrap();
+    let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids.len(), 7, "the fixture's 7 live items: {ids:?}");
+    assert!(
+        !ids.contains(&"med-film-2"),
+        "the soft-deleted item is not shown"
+    );
+    let by_id = |id: &str| items.iter().find(|i| i.id == id).unwrap();
+    let film = by_id("med-film-1");
+    assert_eq!(
+        (
+            film.title.as_str(),
+            film.creator.as_str(),
+            film.media_type,
+            film.year,
+            film.format.as_str(),
+            film.barcode.as_str()
+        ),
+        (
+            "Fixture Film 千と千尋 Café",
+            "Synthetic fixture",
+            MediaType::Film,
+            Some(2001),
+            "Blu-ray",
+            "5012345678900"
+        )
+    );
+    assert_eq!(
+        by_id("med-dvd-legacy").media_type,
+        MediaType::Unknown,
+        "legacy `dvd` reads as Unknown"
+    );
+    let book = by_id("med-book-1");
+    assert_eq!(
+        (book.creator.as_str(), book.year, book.format.as_str()),
+        ("", None, ""),
+        "nulls read as empty"
+    );
+    assert_eq!(
+        by_id("med-game-1").year,
+        None,
+        "a year that doesn't fit is not shown"
+    );
+}

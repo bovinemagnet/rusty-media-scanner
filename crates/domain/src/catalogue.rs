@@ -20,6 +20,20 @@ impl MediaType {
         Self::Unknown,
     ];
 
+    /// Reads `media_items.media_type` as MyMediaScanner's `MediaType.fromString` does: lower-cased,
+    /// and anything else (such as the legacy `dvd`, or `''` from a sync pull) is `Unknown`. The stored
+    /// text itself is never rewritten.
+    pub fn from_stored(stored: &str) -> Self {
+        match stored.to_lowercase().as_str() {
+            "film" => Self::Film,
+            "tv" => Self::Tv,
+            "music" => Self::Music,
+            "book" => Self::Book,
+            "game" => Self::Game,
+            _ => Self::Unknown,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Film => "Film",
@@ -131,6 +145,23 @@ pub fn selected_row(items: &[MediaSummary], rows: &[usize], id: &str) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_media_types_read_as_mymediascanner_reads_them() {
+        // `MediaType.fromString`: lower-cased, and anything unknown (such as the legacy `dvd`) is Unknown.
+        for (stored, kind) in [
+            ("film", MediaType::Film),
+            ("TV", MediaType::Tv),
+            ("Music", MediaType::Music),
+            ("book", MediaType::Book),
+            ("game", MediaType::Game),
+            ("unknown", MediaType::Unknown),
+            ("dvd", MediaType::Unknown),
+            ("", MediaType::Unknown),
+        ] {
+            assert_eq!(MediaType::from_stored(stored), kind, "{stored:?}");
+        }
+    }
 
     fn fixtures() -> Vec<MediaSummary> {
         let mut items = vec![

@@ -1,4 +1,4 @@
-use crate::collection_table::CollectionRows;
+use crate::collection_table::{CollectionRows, Source};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
     ActiveTheme, Selectable, Sizable, Size, Theme, ThemeMode, WindowExt as _,
@@ -14,7 +14,7 @@ use gpui_kit::{
     Action, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
     InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, ParentElement,
     Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, actions,
-    div, img, px,
+    div, img, prelude::FluentBuilder as _, px,
 };
 use scanner_domain::{
     barcode::{self, BarcodeType},
@@ -60,14 +60,18 @@ pub struct CatalogueApp {
 }
 
 impl CatalogueApp {
-    pub fn new(count: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let demo_rows = match source {
+            Source::Demo { count } => count,
+            Source::Library(_) => 0,
+        };
         // The view holds focus by default so its shortcuts work before any control is focused.
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let search = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Search titles, creators, or barcodes…")
         });
-        let table = cx.new(|cx| TableState::new(CollectionRows::new(count), window, cx));
+        let table = cx.new(|cx| TableState::new(CollectionRows::new(source), window, cx));
         let search_events = cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().to_string();
@@ -78,13 +82,13 @@ impl CatalogueApp {
             }
         });
         let table_updates = cx.observe(&table, |_, _, cx| cx.notify());
-        table.update(cx, |table, cx| table.delegate_mut().request(cx));
+        table.update(cx, |table, cx| table.delegate_mut().load(cx));
         let add_title = cx.new(|cx| InputState::new(window, cx));
         let add_barcode =
             cx.new(|cx| InputState::new(window, cx).placeholder("EAN-13, UPC-A or ISBN"));
         Self {
             focus,
-            demo_rows: count,
+            demo_rows,
             search,
             table,
             demo_cover: Arc::new(Image::from_bytes(
@@ -110,7 +114,8 @@ impl CatalogueApp {
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.table.read(cx).delegate().query.media_type;
-        let stress = self.table.read(cx).delegate().desired_count == STRESS_ROWS;
+        let source = self.table.read(cx).delegate().source.clone();
+        let stress = matches!(source, Source::Demo { count } if count == STRESS_ROWS);
         // The filters scroll and the footer stays pinned, so the text-size controls stay reachable
         // in a short window at large text sizes.
         let nav = v_flex()
@@ -188,25 +193,38 @@ impl CatalogueApp {
                             })),
                     ),
             )
-            .child(Label::new("Demo workspace").text_sm())
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(Label::new("Synthetic data · session only")),
-            )
-            .child(
-                Button::new("stress-mode")
-                    .ghost()
-                    .small()
-                    .w_full()
-                    .label(if stress {
-                        "Back to normal demo size"
-                    } else {
-                        "Stress test: 100,000 rows"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_stress_mode(cx))),
-            );
+            .when(source.is_demo(), |footer| {
+                footer
+                    .child(Label::new("Demo workspace").id("demo-label").text_sm())
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(Label::new("Synthetic data · session only")),
+                    )
+                    .child(
+                        Button::new("stress-mode")
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .label(if stress {
+                                "Back to normal demo size"
+                            } else {
+                                "Stress test: 100,000 rows"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_stress_mode(cx))),
+                    )
+            })
+            .when(!source.is_demo(), |footer| {
+                footer
+                    .child(Label::new("Your library").id("library-label").text_sm())
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(Label::new("Read-only for now")),
+                    )
+            });
         v_flex()
             .w(px(200.))
             .h_full()
@@ -237,18 +255,22 @@ impl CatalogueApp {
                     .text_color(cx.theme().muted_foreground)
                     .child(Label::new("ITEM DETAILS")),
             );
+        let demo = data.source.is_demo();
         if let Some(item) = item {
             panel
-                .child(
-                    div()
-                        .id("detail-cover")
-                        .test_support()
-                        .flex_shrink_0()
-                        .w(px(176.))
-                        .h(px(176.))
-                        .child(img(self.demo_cover.clone()).size_full().rounded_lg()),
-                )
-                .child(Label::new("Demo artwork").text_xs())
+                .when(demo, |panel| {
+                    panel
+                        .child(
+                            div()
+                                .id("detail-cover")
+                                .test_support()
+                                .flex_shrink_0()
+                                .w(px(176.))
+                                .h(px(176.))
+                                .child(img(self.demo_cover.clone()).size_full().rounded_lg()),
+                        )
+                        .child(Label::new("Demo artwork").text_xs())
+                })
                 .child(Label::new(item.title.clone()).id("detail-title").text_xl())
                 .child(Label::new(item.creator.clone()).text_sm())
                 .child(
@@ -269,9 +291,12 @@ impl CatalogueApp {
                         .child(Label::new(item.description.clone()).text_sm()),
                 )
                 .child(Label::new(format!("Reference: {}", item.barcode)).text_xs())
-                .child(
-                    Label::new("This entry is synthetic. No user data has been opened.").text_xs(),
-                )
+                .when(demo, |panel| {
+                    panel.child(
+                        Label::new("This entry is synthetic. No user data has been opened.")
+                            .text_xs(),
+                    )
+                })
         } else {
             panel.child(
                 Label::new("Select an item to explore its details.")
@@ -308,12 +333,14 @@ impl CatalogueApp {
         let demo_rows = self.demo_rows;
         self.table.update(cx, |table, cx| {
             let data = table.delegate_mut();
-            data.desired_count = if data.desired_count == STRESS_ROWS {
-                demo_rows
-            } else {
-                STRESS_ROWS
-            };
-            data.request(cx);
+            if let Source::Demo { count } = &mut data.source {
+                *count = if *count == STRESS_ROWS {
+                    demo_rows
+                } else {
+                    STRESS_ROWS
+                };
+            }
+            data.load(cx);
         });
     }
 
@@ -450,19 +477,28 @@ impl CatalogueApp {
             data.query.media_type = None;
             data.session_items.push(item);
             data.pending_select = Some(id);
-            data.request(cx);
+            data.load(cx);
         });
         true
     }
 
     fn show_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.open_dialog(cx, |dialog, _, _| {
-            dialog.title(Label::new("Welcome to the desktop preview").id("help-title"))
-                .child(v_flex().gap_2()
-                    .child(Label::new("This window uses synthetic demo data only. No user data is opened or changed.").text_sm())
-                    .child(Label::new("⌘F / Ctrl+F: search the collection").text_sm())
-                    .child(Label::new("F1: show this help").text_sm())
-                    .child(Label::new("Esc: close this dialog").text_sm()))
+        let about = if self.table.read(cx).delegate().source.is_demo() {
+            "This window uses synthetic demo data only. No user data is opened or changed."
+        } else {
+            "This window shows your library, read-only: nothing in it can be changed from here yet."
+        };
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title(Label::new("Welcome to the desktop preview").id("help-title"))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(Label::new(about).text_sm())
+                        .child(Label::new("⌘F / Ctrl+F: search the collection").text_sm())
+                        .child(Label::new("F1: show this help").text_sm())
+                        .child(Label::new("Esc: close this dialog").text_sm()),
+                )
         });
     }
 }
@@ -476,7 +512,12 @@ impl Focusable for CatalogueApp {
 impl Render for CatalogueApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let data = self.table.read(cx).delegate();
-        let status = format!("{} items", data.rows.len());
+        let demo = data.source.is_demo();
+        let status = if data.failure.is_some() {
+            "Library unavailable".to_string()
+        } else {
+            format!("{} items", data.rows.len())
+        };
         let timing = if data.busy {
             "Updating…".into()
         } else {
@@ -522,13 +563,16 @@ impl Render for CatalogueApp {
                             .child(
                                 h_flex()
                                     .gap_2()
-                                    .child(
-                                        Button::new("add-item").label("Add item").small().on_click(
-                                            cx.listener(|this, _, window, cx| {
-                                                this.open_add_item(window, cx)
-                                            }),
-                                        ),
-                                    )
+                                    .when(demo, |actions| {
+                                        actions.child(
+                                            Button::new("add-item")
+                                                .label("Add item")
+                                                .small()
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.open_add_item(window, cx)
+                                                })),
+                                        )
+                                    })
                                     .child(Button::new("help").label("Help").small().on_click(
                                         cx.listener(|this, _, window, cx| {
                                             this.show_help(window, cx)
@@ -621,6 +665,7 @@ impl Render for CatalogueApp {
 #[cfg(all(test, feature = "ui-tests"))]
 mod tests {
     use super::CatalogueApp;
+    use crate::collection_table::Source;
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
     use gpui_kit::{
         AppContext, Entity, ScrollDelta, TestAppContext, WindowHandle, base, point, px, size,
@@ -632,13 +677,20 @@ mod tests {
     }
 
     fn mount_view(cx: &mut TestAppContext) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
+        mount_source(cx, Source::Demo { count: 8 })
+    }
+
+    fn mount_source(
+        cx: &mut TestAppContext,
+        source: Source,
+    ) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             super::bind_keys(cx);
         });
         let mut content = None;
         let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
-            let view = cx.new(|cx| CatalogueApp::new(8, window, cx));
+            let view = cx.new(|cx| CatalogueApp::new(source, window, cx));
             content = Some(view.clone());
             base::Root::new(view, window, cx)
         });
@@ -1235,5 +1287,104 @@ mod tests {
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
         })
         .unwrap();
+    }
+
+    /// A data folder holding the schema-26 fixture, imported and activated as the app would.
+    fn imported_library() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let backup = tmp.path().join("backup.sqlite");
+        std::fs::copy(
+            "../../tests/fixtures/flutter-schema-26-populated/snapshot.sqlite",
+            &backup,
+        )
+        .unwrap();
+        let dir = scanner_storage::DataDir::new(tmp.path().join("data"));
+        std::fs::create_dir_all(tmp.path().join("data")).unwrap();
+        let report = dir.import(&backup, "import-test").unwrap();
+        dir.activate(&report.staging, None).unwrap();
+        tmp
+    }
+
+    #[gpui_kit::test]
+    fn an_imported_library_is_shown_without_demo_labels_or_demo_controls(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("7 items"));
+            for demo_only in ["add-item", "stress-mode", "demo-label"] {
+                assert!(
+                    window.try_find(demo_only).is_none(),
+                    "{demo_only} is demo-only"
+                );
+            }
+            assert!(window.try_find("library-label").is_some());
+            window.click("search", cx);
+            window.input("Ünïcødé", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn demo_mode_is_labelled_as_demo(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("demo-label").is_some());
+            assert!(window.try_find("library-label").is_none());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_library_that_cannot_be_opened_shows_why_and_no_demo_rows(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("library.sqlite"), vec![0xAB; 8192]).unwrap();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().to_path_buf()));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("collection-status").label(),
+                Some("Library unavailable")
+            );
+            let error = window
+                .find("library-error")
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(error.contains("couldn't be opened"), "{error}");
+            assert!(window.try_find("demo-label").is_none());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_data_folder_starts_an_empty_library_not_the_demo(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().to_path_buf()));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("collection-status").label(), Some("0 items"));
+            assert!(window.try_find("library-error").is_none());
+            assert_eq!(
+                window.find("collection-empty").label(),
+                Some("This library has no items yet.")
+            );
+        })
+        .unwrap();
+        assert!(
+            tmp.path().join("library.sqlite").exists(),
+            "a new library, in the folder given"
+        );
     }
 }
