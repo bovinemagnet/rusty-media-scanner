@@ -117,7 +117,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
 
       - name: Storage tests
-        run: cargo test -p scanner-storage --locked
+        run: cargo test -p scanner-storage --locked --no-fail-fast
 
   platform-probe:
     # Phase 0 (P0.3) evidence only: shows whether the GPUI graph compiles on the
