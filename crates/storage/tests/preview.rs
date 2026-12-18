@@ -108,12 +108,16 @@ fn network_paths_and_paths_leaving_the_rip_library_are_never_touched() {
     {
         let conn = Connection::open(&staging).unwrap();
         conn.execute("UPDATE rip_albums SET library_path = ?1, cue_file_path = ?2 WHERE id = 'rip-a1'", [r"\\attacker.example\share\album", "//attacker.example/share/album.cue"]).unwrap();
-        conn.execute("UPDATE rip_albums SET library_path = ?1 WHERE id = 'rip-a2'", [&escape]).unwrap();
+        conn.execute("UPDATE rip_albums SET library_path = ?1, cue_file_path = ?2 WHERE id = 'rip-a2'", [&escape, r"\??\UNC\attacker.example\share\b.cue"]).unwrap();
+        conn.execute("UPDATE rip_tracks SET file_path = ?1 WHERE rip_album_id = 'rip-a2'", [r"\\?\UNC\attacker.example\share\01.flac"]).unwrap();
+        conn.execute("UPDATE rip_tracks SET file_path = ?1 WHERE rip_album_id = 'rip-a1'", ["C:attacker"]).unwrap();
     }
     let root = dir.path().join("Rips");
     std::fs::create_dir_all(&root).unwrap();
     let media = preview_import(&staging, Some(&root)).unwrap().media;
-    for path in [r"\\attacker.example\share\album", "//attacker.example/share/album.cue", escape.as_str()] {
+    // `\??\` is an NT path prefix Windows accepts; `C:attacker` would replace the folder when joined.
+    for path in [r"\\attacker.example\share\album", "//attacker.example/share/album.cue", escape.as_str(),
+                 r"\??\UNC\attacker.example\share\b.cue", r"\\?\UNC\attacker.example\share\01.flac", "C:attacker"] {
         assert!(media.could_not_check.contains(&path.to_string()), "{path} in {:?}", media.could_not_check);
     }
     assert_eq!(media.found, 0, "the escaping path exists, but it is outside the rip library folder");

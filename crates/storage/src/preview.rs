@@ -3,7 +3,7 @@
 //! saved import report, which holds counts only.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use rusqlite::{Connection, OpenFlags};
 
@@ -70,7 +70,7 @@ pub fn preview_import(staging: &Path, rip_library_root: Option<&Path>) -> Result
         .query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let mut media = MediaCheck { cached_covers, ..MediaCheck::default() };
     for stored in paths {
-        if is_network_or_device(&stored) || leaves_root(&stored) {
+        if !safe_to_look_up(&stored) {
             media.could_not_check.push(stored);
             continue;
         }
@@ -93,16 +93,24 @@ pub fn preview_import(staging: &Path, rip_library_root: Option<&Path>) -> Result
     Ok(ImportPreview { pending_changes, sync_conflicts, tmdb_items, tmdb_unpushed, media, attention })
 }
 
-/// `\\server\share`, `//server/share`, `\\?\…` and `\\.\…`. Looking one up makes Windows sign in to
-/// the server, sending the user's credentials to whoever wrote the backup, so they are never touched.
-fn is_network_or_device(stored: &str) -> bool {
+/// An allowlist: only local absolute paths (`/…`, `\…`, `X:\…`, `X:/…`) and relative paths of plain
+/// names are looked up. A backup may come from anywhere, and looking up a network path
+/// (`\\server\share`, `//server/share`, `\??\UNC\…`, `\\?\UNC\…`) makes Windows sign in to that server,
+/// sending the user's credentials to whoever wrote the backup. `..` could leave the rip library
+/// folder, and `C:name` would replace the folder when joined on Windows.
+fn safe_to_look_up(stored: &str) -> bool {
     let b = stored.as_bytes();
-    b.len() >= 2 && matches!(b[0], b'/' | b'\\') && matches!(b[1], b'/' | b'\\')
-}
-
-/// A relative path with a `..` component could lead outside the rip library folder.
-fn leaves_root(stored: &str) -> bool {
-    !is_absolute(stored) && stored.split(['/', '\\']).any(|c| c == "..")
+    let separator = |c: u8| c == b'/' || c == b'\\';
+    let names = if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && separator(b[2]) { &stored[3..] }
+        else if b.first().copied().is_some_and(separator) { &stored[1..] }
+        else { stored };
+    if names.split(['/', '\\']).any(|c| c.is_empty() || c == "." || c == ".." || c.contains([':', '?', '*'])) { return false }
+    // The platform's own parse must agree: on Windows a prefix other than a drive is refused.
+    Path::new(stored).components().all(|c| match c {
+        Component::Prefix(p) => matches!(p.kind(), std::path::Prefix::Disk(_)),
+        Component::ParentDir => false,
+        _ => true,
+    })
 }
 
 /// Absolute by the stored text, whatever platform reads it: MyMediaScanner may have run on macOS,

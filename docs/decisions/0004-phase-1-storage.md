@@ -195,7 +195,10 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
       - pending `sync_log` changes, sync conflicts, and TMDB rows (and how many of them are unpushed);
       - the rip library files: distinct album folders, CUE sheets and audio files of live albums.
     - **Three outcomes per path:** found; not on this computer (a backup can come from another computer, so this isn't proof of loss); and could not check (permissions or the sandbox).
-    - **Paths never looked up** (reported as could not check): network and device paths (`\\server\share`, `//server/share`), because looking one up makes Windows sign in to that server and send the user's credentials to whoever wrote the backup; and relative paths with a `..` component, which could lead outside the rip library folder.
+    - **Only safe paths are looked up** (an allowlist; anything else is reported as could not check). A path is looked up only if it is a local absolute path (`/…`, `\…`, `X:\…`, `X:/…`) or a relative path of plain names. On Windows the standard library's parse must also find no prefix other than a drive. So these are never looked up:
+      - network and device paths (`\\server\share`, `//server/share`, `\??\UNC\…`, `\\?\UNC\…`), because looking one up makes Windows sign in to that server and send the user's credentials to whoever wrote the backup;
+      - `..` components, which could lead outside the rip library folder;
+      - `C:name`, which would replace the folder when joined on Windows.
     - **Path rules.**
       - Absolute or relative is decided from the stored text (`/`, `\`, `C:\` or `C:/`), not from the platform reading it.
       - Relative paths need the rip library folder, which is a MyMediaScanner preference and not in the backup. Without the folder they are counted, not checked.
