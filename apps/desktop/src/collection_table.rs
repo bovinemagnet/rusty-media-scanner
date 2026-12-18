@@ -8,8 +8,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, Context, InteractiveElement as _, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement as _, Styled, Task, Window, div, prelude::FluentBuilder as _,
+    StatefulInteractiveElement as _, Styled, Task, Window, div, prelude::FluentBuilder as _, px,
 };
+use jiff::{Timestamp, tz::TimeZone};
 use scanner_domain::catalogue::{self, CollectionQuery, MediaSummary, SortField};
 use scanner_storage::{DataDir, Database, media_items};
 
@@ -37,6 +38,65 @@ enum CollectionColumn {
     Type,
     Year,
     Format,
+    Barcode,
+    Added,
+    Rating,
+}
+
+impl CollectionColumn {
+    /// MyMediaScanner's columns, plus Year, which it sorts by from a menu instead.
+    const ALL: [Self; 8] = [
+        Self::Title,
+        Self::Creator,
+        Self::Type,
+        Self::Year,
+        Self::Format,
+        Self::Barcode,
+        Self::Added,
+        Self::Rating,
+    ];
+
+    /// The sort a header click applies; Barcode doesn't sort, as in MyMediaScanner.
+    fn sort(self) -> Option<SortField> {
+        Some(match self {
+            Self::Title => SortField::Title,
+            Self::Creator => SortField::Creator,
+            Self::Type => SortField::MediaType,
+            Self::Year => SortField::Year,
+            Self::Format => SortField::Format,
+            Self::Barcode => return None,
+            Self::Added => SortField::DateAdded,
+            Self::Rating => SortField::UserRating,
+        })
+    }
+}
+
+/// MyMediaScanner's `DateFormat.yMMMd()` in English ("Dec 6, 2025"), in `zone`. A date that
+/// can't be represented is blank.
+pub fn added_label(millis: i64, zone: &TimeZone) -> String {
+    Timestamp::from_millisecond(millis)
+        .map(|at| {
+            at.to_zoned_datetime(zone.clone())
+                .strftime("%b %-d, %Y")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// A star and one decimal, as MyMediaScanner shows a rating; blank without one.
+pub fn rating_label(rating: Option<f64>) -> String {
+    let Some(rating) = rating else {
+        return String::new();
+    };
+    // x.25 and x.75 are exact halves in tenths. Dart's `toStringAsFixed(1)` rounds them away from
+    // zero, and Rust's formatting rounds them to even, so round them here first.
+    let quarters = rating * 4.0;
+    let rating = if quarters.fract() == 0.0 && quarters % 2.0 != 0.0 {
+        (rating * 10.0).abs().ceil().copysign(rating) / 10.0
+    } else {
+        rating
+    };
+    format!("★ {rating:.1}")
 }
 
 pub struct CollectionRows {
@@ -57,6 +117,10 @@ pub struct CollectionRows {
     loaded_items: Arc<Vec<MediaSummary>>,
     /// The columns in their on-screen order; a drag in the header reorders them.
     columns: Vec<CollectionColumn>,
+    /// Read once: jiff re-reads the system zone every few minutes, and `text` runs in `render`.
+    zone: TimeZone,
+    /// The in-app text scale; column widths follow it.
+    pub text_scale: f32,
     database: Option<Arc<Database>>,
     loaded: bool,
     generation: u64,
@@ -111,13 +175,9 @@ impl CollectionRows {
             load_generation: 0,
             task: None,
             load_task: None,
-            columns: vec![
-                CollectionColumn::Title,
-                CollectionColumn::Creator,
-                CollectionColumn::Type,
-                CollectionColumn::Year,
-                CollectionColumn::Format,
-            ],
+            columns: CollectionColumn::ALL.to_vec(),
+            zone: TimeZone::system(),
+            text_scale: 1.0,
         }
     }
 
@@ -224,6 +284,9 @@ impl CollectionRows {
                 .map(|year| year.to_string())
                 .unwrap_or_else(|| "—".into()),
             CollectionColumn::Format => item.format.clone(),
+            CollectionColumn::Barcode => item.barcode.clone(),
+            CollectionColumn::Added => added_label(item.date_added, &self.zone),
+            CollectionColumn::Rating => rating_label(item.user_rating),
         }
     }
 }
@@ -236,18 +299,33 @@ impl TableDelegate for CollectionRows {
         self.rows.len()
     }
     fn column(&self, col: usize, _: &App) -> Column {
-        let (key, label, width) = match self.columns[col] {
-            CollectionColumn::Title => ("title", "Title", 290.),
-            CollectionColumn::Creator => ("creator", "Creator", 200.),
-            CollectionColumn::Type => ("type", "Type", 90.),
-            CollectionColumn::Year => ("year", "Year", 70.),
+        let kind = self.columns[col];
+        let (key, label, width) = match kind {
+            CollectionColumn::Title => ("title", "Title", 240.),
+            // Narrower, and the header's label pushes its sort button past the column's edge.
+            CollectionColumn::Creator => ("creator", "Artist / Director", 200.),
+            CollectionColumn::Type => ("type", "Type", 80.),
+            CollectionColumn::Year => ("year", "Year", 72.),
             CollectionColumn::Format => ("format", "Format", 100.),
+            CollectionColumn::Barcode => ("barcode", "Barcode", 140.),
+            CollectionColumn::Added => ("added", "Added", 120.),
+            CollectionColumn::Rating => ("rating", "Rating", 96.),
         };
-        let column = Column::new(key, label).width(width);
-        if self.columns[col] == CollectionColumn::Format {
-            column
+        let column = Column::new(key, label).width(px(width * self.text_scale));
+        let column = if kind == CollectionColumn::Rating {
+            column.text_right()
         } else {
-            column.sortable()
+            column
+        };
+        // The arrow shows the current sort, which starts as MyMediaScanner's: Added, newest first.
+        match kind.sort() {
+            None => column,
+            Some(field) if field == self.query.sort => column.sort(if self.query.descending {
+                ColumnSort::Descending
+            } else {
+                ColumnSort::Ascending
+            }),
+            Some(_) => column.sortable(),
         }
     }
     fn perform_sort(
@@ -257,13 +335,16 @@ impl TableDelegate for CollectionRows {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
-        self.query.sort = match self.columns[col] {
-            CollectionColumn::Creator => SortField::Creator,
-            CollectionColumn::Type => SortField::MediaType,
-            CollectionColumn::Year => SortField::Year,
-            CollectionColumn::Title | CollectionColumn::Format => SortField::Title,
-        };
-        self.query.descending = sort == ColumnSort::Descending;
+        let default = CollectionQuery::default();
+        match (sort, self.columns[col].sort()) {
+            // Kit's third click clears the arrow; that is MyMediaScanner's default sort.
+            (ColumnSort::Default, _) | (_, None) => {
+                (self.query.sort, self.query.descending) = (default.sort, default.descending);
+            }
+            (sort, Some(field)) => {
+                (self.query.sort, self.query.descending) = (field, sort == ColumnSort::Descending);
+            }
+        }
         self.request(cx);
     }
     fn move_column(
@@ -328,5 +409,40 @@ impl TableDelegate for CollectionRows {
                         .child(Label::new(message)),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{added_label, rating_label};
+    use jiff::tz::{Offset, TimeZone};
+
+    #[test]
+    fn dates_added_read_as_mymediascanner_shows_them() {
+        // MyMediaScanner's `DateFormat.yMMMd()` in English, in local time.
+        let added = 1_765_000_000_000; // 2025-12-06 05:46:40 UTC
+        assert_eq!(added_label(added, &TimeZone::UTC), "Dec 6, 2025");
+        let pacific = TimeZone::fixed(Offset::constant(-8));
+        assert_eq!(added_label(added, &pacific), "Dec 5, 2025");
+        assert_eq!(
+            added_label(i64::MAX, &TimeZone::UTC),
+            "",
+            "a date that can't be represented is blank, not a panic"
+        );
+    }
+
+    #[test]
+    fn ratings_show_one_decimal_as_mymediascanner_does() {
+        assert_eq!(rating_label(Some(4.5)), "★ 4.5");
+        assert_eq!(rating_label(Some(4.0)), "★ 4.0");
+        assert_eq!(rating_label(None), "");
+        // Dart's `toStringAsFixed(1)` rounds an exact half away from zero; Rust rounds it to even.
+        assert_eq!(rating_label(Some(2.25)), "★ 2.3");
+        assert_eq!(rating_label(Some(3.75)), "★ 3.8");
+        assert_eq!(
+            rating_label(Some(0.15)),
+            "★ 0.1",
+            "0.15 is stored just below the half, so it rounds down in both"
+        );
     }
 }

@@ -46,6 +46,14 @@ The library-mode tests cover these cases:
 * The demo is labelled as demo.
 * A damaged library shows why it could not be opened, and no rows.
 * An empty data folder starts an empty library.
+* The library table has MyMediaScanner's columns, newest first, and a third click on a header returns to newest first.
+* Every sort button stays inside its header, including at 160% text.
+* A dragged column keeps its cells and its sort.
+
+Unit tests also cover the cell text:
+
+* Dates added are formatted in fixed zones (UTC and UTC−8), and an unrepresentable date is blank.
+* Ratings round an exact half away from zero, as Dart's `toStringAsFixed` does (2.25 becomes 2.3).
 
 === Storage tests
 

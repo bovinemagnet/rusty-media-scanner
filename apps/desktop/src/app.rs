@@ -326,6 +326,12 @@ impl CatalogueApp {
     fn step_text_scale(&mut self, delta: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.text_scale = ((self.text_scale + delta) * 10.).round().clamp(10., 16.) / 10.;
         Theme::global_mut(cx).font_size = self.base_font_size * self.text_scale;
+        // Column widths are set in pixels, so they grow with the text; this resets any dragged widths.
+        let scale = self.text_scale;
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().text_scale = scale;
+            table.refresh(cx);
+        });
         window.refresh();
     }
 
@@ -1081,7 +1087,7 @@ mod tests {
             drag(window, creator, point(past_type, creator.y), cx);
             assert_eq!(
                 window.find(("col-header", 2usize)).label(),
-                Some("Creator"),
+                Some("Artist / Director"),
                 "the drag moved the header"
             );
             let first_row = window
@@ -1099,7 +1105,10 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find(("col-header", 2usize)).label(), Some("Creator"));
+            assert_eq!(
+                window.find(("col-header", 2usize)).label(),
+                Some("Artist / Director")
+            );
             let first_row = window
                 .find(("row", 0usize))
                 .label()
@@ -1397,6 +1406,110 @@ mod tests {
         let report = dir.import(&backup, "import-test").unwrap();
         dir.activate(&report.staging, None).unwrap();
         tmp
+    }
+
+    #[gpui_kit::test]
+    fn the_library_has_mymediascanners_columns_newest_first(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, view) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // The table renders only the headers in view, so read the columns themselves.
+            let table = view.read(cx).table.read(cx).delegate();
+            let columns: Vec<_> = (0..table.columns_count(cx))
+                .map(|ix| table.column(ix, cx))
+                .collect();
+            let headers: Vec<&str> = columns.iter().map(|c| c.name.as_ref()).collect();
+            assert_eq!(
+                headers,
+                [
+                    "Title",
+                    "Artist / Director",
+                    "Type",
+                    "Year",
+                    "Format",
+                    "Barcode",
+                    "Added",
+                    "Rating"
+                ]
+            );
+            assert_eq!(columns[5].sort, None, "Barcode doesn't sort");
+            assert_eq!(
+                columns[6].sort,
+                Some(ColumnSort::Descending),
+                "the arrow starts on Added, newest first"
+            );
+            assert_eq!(columns[0].sort, Some(ColumnSort::Default));
+            let first = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first.starts_with("Fixture Legacy DVD"),
+                "newest first: {first}"
+            );
+            let added = crate::collection_table::added_label(
+                1_765_000_000_000,
+                &jiff::tz::TimeZone::system(),
+            );
+            let last = window
+                .find(("row", 5usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                last.starts_with("Fixture Film") && last.ends_with(&format!("{added}, ★ 4.5")),
+                "the oldest item, with its date added and rating: {last}"
+            );
+            // Kit cycles a header through descending, ascending and back to no sort. No sort is
+            // MyMediaScanner's default: newest first.
+            for _ in 0..3 {
+                window.click(("icon-sort", 0usize), cx);
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let first = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first.starts_with("Fixture Legacy DVD"),
+                "newest first again: {first}"
+            );
+        })
+        .unwrap();
+        // Found in this test: a narrower header pushed its sort button past the column's edge,
+        // where a click resizes the column instead. The largest text size is the hardest case.
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for _ in 0..6 {
+                window.click("text-larger", cx);
+                window.render_frame(cx);
+            }
+        })
+        .unwrap();
+        for ix in 0..8usize {
+            let table = view.read_with(cx, |view, _| view.table.clone());
+            table.update(cx, |table, cx| table.scroll_to_col(ix, cx));
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                if let Some(icon) = window.try_find(("icon-sort", ix)) {
+                    let header = window.find(("col-header", ix)).bounds();
+                    let icon = icon.bounds();
+                    assert!(
+                        icon.left() >= header.left() && icon.right() <= header.right(),
+                        "column {ix}'s sort button {icon:?} is outside its header {header:?}"
+                    );
+                }
+            })
+            .unwrap();
+        }
     }
 
     #[gpui_kit::test]
