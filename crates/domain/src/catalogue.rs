@@ -191,7 +191,8 @@ pub fn query(items: &[MediaSummary], query: &CollectionQuery) -> Vec<usize> {
             query.media_type.is_none_or(|kind| kind == item.media_type)
                 && match query.text_match {
                     TextMatch::Words => words.iter().all(|word| item.search_text.contains(word)),
-                    TextMatch::Title => item.sort_title.contains(&title_text),
+                    // Text that trims to nothing is no search, as in MyMediaScanner.
+                    TextMatch::Title => text.is_empty() || item.sort_title.contains(&title_text),
                 }
         })
         .map(|(index, _)| index)
@@ -400,6 +401,9 @@ mod tests {
             short("b").is_empty(),
             "creators aren't searched: Björk, ABBA"
         );
+        // Text that trims to nothing is no search at all in MyMediaScanner, not a search for spaces.
+        assert_eq!(short(" "), [1, 2, 0]);
+        assert_eq!(short("  "), [1, 2, 0]);
     }
 
     #[test]
