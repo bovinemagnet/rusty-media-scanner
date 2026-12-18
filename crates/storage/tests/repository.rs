@@ -1,0 +1,123 @@
+use std::path::Path;
+
+use rusqlite::Connection;
+use scanner_storage::{Database, Entity, NewMediaItem, Operation, import_snapshot, media_items, sync_log};
+
+const SNAPSHOT_26: &str = "../../tests/fixtures/flutter-schema-26-populated/snapshot.sqlite";
+
+fn imported(dir: &Path) -> std::path::PathBuf {
+    let source = dir.join("backup.sqlite");
+    std::fs::copy(SNAPSHOT_26, &source).unwrap();
+    import_snapshot(&source, &dir.join("migration")).unwrap().staging
+}
+
+fn album() -> NewMediaItem {
+    NewMediaItem { barcode: "5099749534728".into(), barcode_type: "ean13".into(), media_type: "music".into(), title: "Homogenic".into(), year: Some(1997), ..Default::default() }
+}
+
+fn log(conn: &Connection, entity_id: &str) -> Vec<(String, String, i64, String)> {
+    conn.prepare("SELECT entity_type, operation, created_at, payload_json FROM sync_log WHERE entity_id = ?1 ORDER BY created_at, rowid").unwrap()
+        .query_map([entity_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(Result::unwrap).collect()
+}
+
+#[test]
+fn payloads_match_what_flutter_wrote_byte_for_byte() {
+    // For every logged entity, the newest Flutter payload describes the row as it now stands.
+    let dir = tempfile::tempdir().unwrap();
+    let conn = scanner_storage::open(&imported(dir.path())).unwrap();
+    let latest: Vec<(String, String, String, String)> = conn.prepare(
+        "SELECT entity_type, entity_id, operation, payload_json FROM sync_log s WHERE rowid = (SELECT rowid FROM sync_log t WHERE t.entity_type = s.entity_type AND t.entity_id = s.entity_id ORDER BY created_at DESC, rowid DESC LIMIT 1) ORDER BY entity_type, entity_id").unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(Result::unwrap).collect();
+    assert!(latest.len() >= 20, "{}", latest.len());
+    let mut types = std::collections::BTreeSet::new();
+    for (entity_type, id, operation, flutter) in latest {
+        let entity = Entity::ALL.into_iter().find(|e| e.entity_type() == entity_type).unwrap_or_else(|| panic!("unknown {entity_type}"));
+        let operation = [Operation::Insert, Operation::Update, Operation::Delete].into_iter().find(|o| o.as_str() == operation).unwrap();
+        assert_eq!(sync_log::payload(&conn, entity, &id, operation).unwrap(), flutter, "{entity_type} {id}");
+        types.insert(entity_type);
+    }
+    assert_eq!(types.len(), 9, "{types:?}");
+}
+
+#[test]
+fn adding_an_item_logs_an_insert_with_its_full_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let id = media_items::add(&mut conn, &album(), 1_800_000_000_000).unwrap();
+    assert_eq!(id.len(), 36);
+    assert_eq!(&id[14..15], "7", "UUID v7, as MyMediaScanner uses");
+    let entries = log(&conn, &id);
+    assert_eq!(entries.len(), 1);
+    let (entity_type, operation, created_at, payload) = &entries[0];
+    assert_eq!((entity_type.as_str(), operation.as_str(), *created_at), ("media_item", "insert", 1_800_000_000_000));
+    let json: serde_json::Value = serde_json::from_str(payload).unwrap();
+    assert_eq!(json["title"], "Homogenic");
+    assert_eq!(json["year"], 1997);
+    assert_eq!(json["genres"], "[]", "JSON text stays a string");
+    assert_eq!(json["date_added"], 1_800_000_000_000_i64);
+    assert_eq!(json["deleted"], 0);
+    assert!(json.get("synced_at").is_none());
+    let row: (String, i64) = conn.query_row("SELECT id, synced FROM sync_log WHERE entity_id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!((&row.0[14..15], row.1), ("7", 0));
+    assert_eq!(media_items::list(&conn).unwrap().iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Homogenic"]);
+}
+
+#[test]
+fn renaming_and_soft_deleting_log_updates_and_keep_search_in_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&imported(dir.path())).unwrap();
+    let id = media_items::add(&mut conn, &album(), 1_800_000_000_000).unwrap();
+    assert!(media_items::rename(&mut conn, &id, "Homogenic (Remastered)", 1_800_000_000_100).unwrap());
+    assert_eq!(media_items::search(&conn, "remastered").unwrap().len(), 1);
+    assert!(media_items::soft_delete(&mut conn, &id, 1_800_000_000_200).unwrap());
+    assert!(media_items::search(&conn, "remastered").unwrap().is_empty(), "deleted items leave search");
+    assert!(media_items::list(&conn).unwrap().iter().all(|r| r.id != id));
+    let ops: Vec<(String, i64)> = log(&conn, &id).into_iter().map(|e| (e.1, e.2)).collect();
+    assert_eq!(ops, [("insert".into(), 1_800_000_000_000), ("update".into(), 1_800_000_000_100), ("delete".into(), 1_800_000_000_200)]);
+    let last: serde_json::Value = serde_json::from_str(&log(&conn, &id)[2].3).unwrap();
+    assert_eq!((last["deleted"].as_i64(), last["updated_at"].as_i64(), last["title"].as_str()), (Some(1), Some(1_800_000_000_200), Some("Homogenic (Remastered)")));
+    // A missing item changes nothing and logs nothing.
+    let before = conn.query_row("SELECT count(*) FROM sync_log", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert!(!media_items::rename(&mut conn, "no-such-item", "x", 1).unwrap());
+    assert!(!media_items::soft_delete(&mut conn, "no-such-item", 1).unwrap());
+    assert_eq!(conn.query_row("SELECT count(*) FROM sync_log", [], |r| r.get::<_, i64>(0)).unwrap(), before);
+    // Imported Unicode items are searchable too.
+    assert_eq!(media_items::search(&conn, "Ünïcødé").unwrap().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["med-music-1"]);
+}
+
+#[test]
+fn a_change_and_its_log_entry_commit_together_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    // Make the log write fail after the item write has run.
+    conn.execute_batch("CREATE TRIGGER fail_log BEFORE INSERT ON sync_log BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;").unwrap();
+    assert!(media_items::add(&mut conn, &album(), 1).is_err());
+    assert_eq!(conn.query_row("SELECT count(*) FROM media_items", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
+
+#[test]
+fn the_worker_serialises_calls_and_closes_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.sqlite");
+    let db = std::sync::Arc::new(Database::open(&path).unwrap());
+    let threads: Vec<_> = (0..8).map(|i| {
+        let db = db.clone();
+        std::thread::spawn(move || db.call(move |conn| media_items::add(conn, &NewMediaItem { title: format!("Item {i}"), ..album() }, 1_800_000_000_000 + i).unwrap()))
+    }).collect();
+    let ids: std::collections::BTreeSet<String> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    assert_eq!(ids.len(), 8);
+    assert_eq!(db.call(|conn| media_items::list(conn).unwrap().len()), 8);
+    drop(std::sync::Arc::into_inner(db).unwrap());
+    // Closed: the file is consistent and opens again.
+    let conn = scanner_storage::open(&path).unwrap();
+    assert_eq!(conn.query_row("SELECT count(*) FROM sync_log", [], |r| r.get::<_, i64>(0)).unwrap(), 8);
+    assert!(!Path::new(&format!("{}-journal", path.display())).exists());
+}
+
+#[test]
+fn the_worker_refuses_a_flutter_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("flutter.sqlite");
+    std::fs::copy(SNAPSHOT_26, &path).unwrap();
+    assert!(Database::open(&path).is_err());
+}

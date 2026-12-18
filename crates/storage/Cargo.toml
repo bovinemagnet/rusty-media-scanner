@@ -11,6 +11,8 @@ authors = ["Paul Snow"]
 rusqlite = { version = "=0.43.0", features = ["bundled", "backup"] }
 sha2 = "0.10"
 thiserror = "2"
+# UUID v7 for new IDs, as MyMediaScanner generates them.
+uuid = { version = "1", features = ["v7"] }
 
 [dev-dependencies]
 serde_json = "1"

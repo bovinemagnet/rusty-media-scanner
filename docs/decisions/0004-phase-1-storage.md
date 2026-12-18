@@ -33,7 +33,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
    - The schema declares 10 `REFERENCES` clauses. The populated schema-26 fixture has no violations.
    - Sync can still apply child rows before their parents, and TMDB rows may have no local item (their `media_item_id` has no reference at all).
    - Turning enforcement on would therefore be a change in behaviour, not a fix. Revisit it only with sync tests (Phase 6).
-   - WAL is left open for the database worker (P1.3). It changes the backup and activation steps (P1.5), so it must be decided with them.
+   - **Stay on the rollback journal (decided 2026-12-18, with P1.5 in view).** A cleanly closed rollback-journal database is a single file. That is what activation's same-volume renames rely on. WAL would leave `-wal` and `-shm` files to move or checkpoint at every step. It also matches Flutter. Revisit only if measured write contention calls for it.
 
 7. **Snapshot inspection never writes (P1.4, steps 1–2).** `inspect_snapshot` works like this:
    - It reads the file's bytes once, for the SHA-256 checksum and size.
@@ -59,6 +59,26 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
    - The report is returned as a value. Storing a migration history belongs with the activation journal (P1.5).
    - Schema 27: until a Flutter-generated populated fixture exists, tests derive one from the schema-26 snapshot. They add the three indexes and set `user_version = 27`, which is all Flutter's 26→27 upgrade does. That test fixture is labelled as derived, not Flutter-generated.
 
+9. **Worker, change log and the first repository (P1.3).**
+   - **Worker.** `Database` gives one thread the connection.
+     - `open` runs on the caller's thread, so a refused file is reported there.
+     - `call(|conn| …)` runs work on the worker thread. Calls run one at a time in arrival order, so writes are serialised.
+     - Dropping the `Database` lets queued work finish, then closes the connection and joins the thread.
+     - Work is passed as closures over typed repository functions rather than a command enum. That keeps commands typed without a second layer.
+     - Job cancellation and bounded progress come with the first long job.
+     - `call` blocks its caller until the work finishes. Phase 2 must not call it from the UI thread: run it on a background executor and send the result back.
+   - **Change log.** `sync_log::record_change` writes the outbound row inside the caller's transaction.
+     - The payload is built from the row with `json_object`, so it can't drift from the stored values.
+     - Key order is copied per entity from the payloads MyMediaScanner wrote into the fixture. That order is the mapper's order, not the DDL's: for `media_items`, `ownership_status` comes before the date columns.
+     - Log IDs are UUID v7 (`uuid` with `v7`, MIT/Apache).
+     - The byte-for-byte golden covers integers, nulls and plain and Unicode text. It also covers non-null REAL values, including whole numbers (`87.0` and `15.0` come out as `87.0` and `15.0` on both sides), and escaped quotes inside the nested JSON text. No fixture payload holds a backslash or a control character, so their escaping isn't covered yet.
+     - One quirk is copied on purpose. `ShelfRepositoryImpl.removeItem` logs `position: 0` by hand while the row keeps its position, so a shelf-item delete payload says 0. A golden test found it.
+   - **Repository.** `media_items` has `add`, `rename`, `soft_delete`, `list` and `search`.
+     - Each mutation and its log row share one transaction.
+     - A missing or already-deleted item changes and logs nothing.
+     - Search matches each word as a quoted FTS5 string. Matching Flutter's own search semantics (prefixes, the 300 ms debounce) is Phase 2 work.
+   - **Port traits.** Domain port traits wait until the first consumer (the Phase 2 collection screen) needs them. Defining them now would guess at their shape.
+
 ## Consequences and tests
 
 `crates/storage/tests/schema.rs` checks:
@@ -77,12 +97,18 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 
 Mutation checks showed that both the integrity check and the URI encoding are needed for the tests to pass.
 
+`crates/storage/tests/repository.rs` (6 tests) imports the fixture and checks, for every logged entity in all nine types, that the payload built from the imported row equals MyMediaScanner's newest payload byte for byte. It also covers:
+- logging for add, rename and soft delete, and keeping search in step;
+- that a failing log write rolls the change back (a test trigger makes the `sync_log` insert fail);
+- eight threads calling the worker at once;
+- a clean close and reopen;
+- refusal of a Flutter database.
+
 `crates/storage/tests/import.rs` (7 tests) checks every manifest fact against the staging database: counts, exact and JSON values, nulls, media types, soft deletes and Unicode FTS matches. It also checks that a soft-deleted title can't be found and that the index holds exactly the live items. The tests cover schema 26 and derived schema 27, a repeat import giving identical databases, no overwriting, replacing a left-over partial file, no staging file from a refused backup, and keeping orphaned references. Mutation checks: adding an FTS5 `rebuild` fails the tests (a deleted item becomes searchable), and dropping one row during the copy is reported as a `Mismatch` by the value comparison itself.
 
 Tests use temporary directories only and only ever copy the committed fixture. A mutation check showed that removing the Flutter refusal makes its test fail.
 
 ## Open
 
-- WAL or rollback journal, decided with the worker (P1.3) and the backup and activation steps (P1.5).
 - A populated schema-27 fixture generated by Flutter would replace the derived one. Only the DDL exists today, and the derived fixture covers the 26→27 difference.
 - P1.1 asks for formatting. The existing code isn't rustfmt-formatted, so a workspace-wide `cargo fmt` is the owner's call.

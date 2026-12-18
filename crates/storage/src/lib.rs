@@ -2,9 +2,15 @@
 //! repositories, import and backup. Only this crate depends on `rusqlite`.
 
 pub mod import;
+pub mod media_items;
 pub mod schema;
 pub mod snapshot;
+pub mod sync_log;
+pub mod worker;
 
 pub use import::{CopiedTable, ImportError, ImportReport, import_snapshot};
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, StorageError, open};
+pub use media_items::{MediaItemRow, NewMediaItem};
 pub use snapshot::{SnapshotError, SnapshotReport, TableSummary, inspect_snapshot};
+pub use sync_log::{Entity, Operation};
+pub use worker::Database;
