@@ -111,6 +111,8 @@ impl DataDir {
     /// A workspace for one import or restore, inside the data directory (so renames stay on one volume).
     pub fn workspace(&self, name: &str) -> PathBuf { self.root.join("work").join(name) }
     pub fn previous_dir(&self) -> PathBuf { self.root.join("previous") }
+    /// Non-secret settings. Outside the database, so a restore leaves them alone (as in MyMediaScanner).
+    pub fn settings(&self) -> PathBuf { self.root.join("settings.json") }
     fn journal(&self) -> PathBuf { self.root.join("activation.journal") }
 
     /// The single startup entry point: finishes or undoes an interrupted activation, then opens.

@@ -87,6 +87,9 @@ Other tests cover these cases:
 
 A full disk is not tested yet.
 
+`crates/storage/tests/settings.rs` has 5 tests of the settings file: the defaults, a round trip with the version, normalisation on read, refusing a newer or damaged file without touching it, and a restore leaving settings alone.
+The `secrets` module of `scanner-domain` has 3 unit tests: the key names, empty-value deletion and the redacted `Debug`.
+
 === Real-window checks
 
 The `tests/real-window/check.py` script drives the real debug window, which the GPUI interaction tests cannot do.
