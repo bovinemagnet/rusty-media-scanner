@@ -102,6 +102,30 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
     - **Failpoints** are an argument to `activate`, not globals, because tests run in parallel. Removing the recovery step from `open`, or the stale-journal refusal, makes a test fail.
     - **Not yet covered:** a full disk (the planned test is `max_page_count` on the staging file, which needs a hook into the import), a full-volume rename failure, and Windows directory syncing.
 
+11. **Settings and secrets (P1.6).**
+    - **Settings.** Non-secret settings live in `settings.json` in the data directory, outside the database, so a restore leaves them alone, as MyMediaScanner's does.
+      - The file is versioned. A newer or unreadable file is refused and never overwritten. Writes are atomic: temporary file, sync, rename.
+      - `Settings` uses MyMediaScanner's keys and defaults (SOURCE_AUDIT §2).
+      - Values are normalised on read as well as write: text scale 1.0–1.6, speed 0.5–2.0 and preamp ±6 dB are clamped, unknown choices reset, and an empty GnuDB user means the default.
+      - The split ratio and the theme family stay unchecked, as in MyMediaScanner.
+      - `serde` and `serde_json` join the storage crate's runtime dependencies (MIT/Apache).
+    - **Secrets.** `scanner_domain::secrets` holds the port, `SecretStore`, and `SecretKey` for the ten values that stay secret: eight API keys, `pg_password` and `tmdb.session_id`.
+      - A `Secret` has a redacted `Debug` and no `Display`. That is the first piece of redacted logging (P1.1).
+      - `save_secret` deletes on an empty value, as MyMediaScanner does.
+      - `InMemorySecretStore` serves tests and development. The keychain adapter is deferred to Phase 9 (owner, 2026-12-18).
+    - **Migration inventory.** Nothing is read from MyMediaScanner automatically. A new bundle ID can't read its preferences domain or its keychain items, and a sandboxed app can't read its container.
+
+    | MyMediaScanner data | In Rusty Media Scanner |
+    | --- | --- |
+    | Database (19 tables) | Imported from a Backup-screen file (P1.4) |
+    | 31 preference keys | Same keys and defaults in `settings.json`; carried over only by a future explicit export and import from MyMediaScanner, otherwise set again |
+    | `rip_library_bookmark` | Not migratable: security-scoped bookmarks belong to the app that made them. The user reselects the folder |
+    | `sync_pull_cursor_txid` | Not copied. Sync starts with the source-compatible inclusive pull (ARCHITECTURE §6) |
+    | Postgres host, port, database, user and TLS flags; `flac_binary_path`; `click_detection_sensitivity`; TMDB account ID, username and list ID | Moved out of secure storage into settings |
+    | 8 API keys, `pg_password` | Re-entered by the user |
+    | `tmdb.session_id` | Re-authorised with TMDB |
+    | Legacy secure `rip_library_path` | Ignored. MyMediaScanner already copied it into preferences |
+
 ## Consequences and tests
 
 `crates/storage/tests/schema.rs` checks:

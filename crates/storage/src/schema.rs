@@ -29,6 +29,10 @@ pub enum StorageError {
     Activation(String),
     #[error("activation stopped at {0:?} (test failpoint)")]
     Interrupted(crate::Failpoint),
+    #[error("the settings file is from a newer version (settings version {0})")]
+    NewerSettings(u32),
+    #[error("the settings file can't be read: {0}")]
+    InvalidSettings(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

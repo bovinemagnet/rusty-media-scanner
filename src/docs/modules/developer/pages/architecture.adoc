@@ -15,6 +15,13 @@ Framework-independent read models and rules.
 `barcode.rs` ports the Flutter barcode normalisation and shape-based type detection; it does not validate checksums.
 `catalogue.rs` holds `MediaSummary`, `MediaType`, `CollectionQuery` and the `query` and `selected_row` functions.
 This crate must never depend on GPUI, a database driver, HTTP clients or platform SDKs.
+`secrets.rs` is the port for secure storage.
+`SecretStore` has get, set and delete, each by `SecretKey`.
+`SecretKey` lists the ten values that stay secret, with MyMediaScanner's key names: the eight metadata API keys (`api_key_tmdb`, `api_key_discogs`, `api_key_upcitemdb`, `api_key_google_books`, `api_key_tvdb`, `api_key_fanart`, `api_key_twitch_client_id` and `api_key_twitch_client_secret`), `pg_password` and `tmdb.session_id`.
+A `Secret` value has a redacted `Debug` and no `Display`, so it cannot reach a log by accident; `expose()` gives the value to the one place that needs it.
+`save_secret` follows MyMediaScanner's settings screens: an empty or blank value deletes the key.
+`InMemorySecretStore` is for tests and development. The platform keychain adapter is deferred to Phase 9.
+The domain crate still has no dependencies.
 
 `scanner-storage` (`crates/storage`)::
 The SQLite layer, added when Phase 1 started, and the only crate that depends on SQLite.
@@ -144,6 +151,19 @@ Recovery is idempotent.
 Without that, an activation stopped between its two renames would leave no active file, and opening would create an empty library.
 
 The database stays on the rollback journal, so a cleanly closed database is one file, which the renames rely on.
+
+Non-secret settings live in `settings.json` in the data directory (`DataDir::settings()`), outside the database, so restoring a backup leaves them alone, as in MyMediaScanner.
+The file is versioned (`{"version": 1, "settings": {...}}`).
+A newer version or an unreadable file is refused and never overwritten, and a missing file gives the defaults.
+`Settings` carries MyMediaScanner's preference keys with its defaults: window 1200 × 800, theme `classic` and `system`, grid views, split ratio 0.45, playback speed 1.0, ReplayGain off, GnuDB user `mymediascanner`, Postgres port 5432 with TLS and certificate checks on, TMDB conflict policy `preferLatestTimestamp`, and so on.
+It also carries the values MyMediaScanner kept in secure storage that are not secret: the Postgres host, database and user, the `flac` path, click-detection sensitivity, and the TMDB account ID, username and list ID.
+Values are normalised on read as well as on write:
+
+* Text scale is clamped to 1.0 to 1.6, playback speed to 0.5 to 2.0 and the ReplayGain preamp to ±6 dB.
+* Unknown choices fall back to their defaults.
+* An empty GnuDB user means the default.
+
+Writes are atomic: a temporary file, synced, then renamed.
 
 `rusty-media-scanner` (`apps/desktop`)::
 The GPUI composition root and user interface.
