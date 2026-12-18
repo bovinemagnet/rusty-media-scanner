@@ -120,6 +120,10 @@ All four are done; the owner closed Phase 1 on 2026-12-19.
 
 **Depends on:** Phase 1. **Requirements:** F01/F02/F03/F17, N02–N07.
 
+Started 2026-12-19, when the owner closed Phase 1. Decisions: [record 0005](decisions/0005-phase-2-collection.md).
+
+**Progress:** P2.2 has its first slice: `--data-dir DIR` shows a real library in the window, read-only, loaded once in the background and queried in memory. A failed open shows the error and never demo rows (record 0005). Not yet: FTS5 search, paging, covers, any change from the window, and the default data folder.
+
 ### Work packages
 
 - **P2.1 Shell/design system:** themed sidebar, typed navigation, menus/actions, error/empty/loading states, dialogs and retained input wrappers. A logging framework with redaction (moved from P1.1, owner, 2026-12-19).

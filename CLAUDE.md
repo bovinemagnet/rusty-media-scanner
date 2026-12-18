@@ -20,7 +20,8 @@ The toolchain is pinned to Rust 1.100.1 in `rust-toolchain.toml`, with rustfmt a
 
 ```sh
 cargo check --workspace                              # fast compile check
-cargo run                                            # runs the desktop app (default member: apps/desktop)
+cargo run                                            # runs the desktop app (default member: apps/desktop) with the labelled demo
+cargo run -- --data-dir /tmp/x                       # the window on a real library, read-only (import one first with rms-storage)
 cargo test -p scanner-domain                         # domain unit tests (no GPUI)
 cargo test -p scanner-storage                        # SQLite schema/migration tests (temp dirs; fixture only copied)
 cargo run -p scanner-storage --bin rms-storage -- --data-dir /tmp/x list   # storage harness (import [--rip-library DIR] prints the import preview; import|list|search|check|add|rename|delete|backup|restore); always pass --data-dir in development
@@ -58,6 +59,7 @@ The Cargo workspace (edition 2024, resolver 3) has three members:
   - `app.rs`: `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), plus the UI tests.
   - `collection_table.rs`: `CollectionRows`, the `TableDelegate`. `request()` runs queries on the background executor using a **generation counter**, so stale results are discarded ("latest query wins"). Selection is preserved **by item ID**, not row index, across sort and filter changes.
   - `demo.rs`: a synthetic data generator. Demo data must stay visibly labelled and must never mix with real user data.
+  - `collection_table::Source` is `Demo { count }` (the default) or `Library(path)` (`cargo run -- --data-dir DIR`). A library loads once in the background (`CollectionRows::load`: `DataDir::open`, then `media_items::summaries`), and queries run in memory. Library mode hides every demo label and control, and a failed open shows the error, never demo rows. There is no default data folder yet. See `docs/decisions/0005-phase-2-collection.md`.
 
 `spikes/` holds throwaway Phase 0 spike packages (audio, Vision OCR, keychain, folder grant and camera). Each is its own Cargo workspace, outside the app's graph, lints and `deny.toml`; build them from their own directories. Results are in `docs/decisions/0003-phase-0-native-spikes.md`.
 
