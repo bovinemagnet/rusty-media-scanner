@@ -108,6 +108,11 @@ fn renaming_and_soft_deleting_log_updates_and_keep_search_in_step() {
         media_items::rename(&mut conn, &id, "Homogenic (Remastered)", 1_800_000_000_100).unwrap()
     );
     assert_eq!(media_items::search(&conn, "remastered").unwrap().len(), 1);
+    assert_eq!(
+        media_items::search(&conn, "homogenic").unwrap().len(),
+        1,
+        "a word the old and new titles share stays searchable"
+    );
     assert!(media_items::soft_delete(&mut conn, &id, 1_800_000_000_200).unwrap());
     assert!(
         media_items::search(&conn, "remastered").unwrap().is_empty(),
@@ -236,4 +241,169 @@ fn closing_the_worker_reports_that_the_file_is_released() {
             .len(),
         1
     );
+}
+
+/// Whether the full-text index holds exactly what a freshly filled index of the live rows would:
+/// every word at every position (`fts5vocab` instance tables), and one size row per live item.
+fn index_matches_live_rows(conn: &Connection) -> bool {
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS temp.fresh;
+         DROP TABLE IF EXISTS temp.fresh_words;
+         DROP TABLE IF EXISTS temp.live_words;
+         CREATE VIRTUAL TABLE temp.fresh USING fts5(title, subtitle, description, publisher, genres);
+         INSERT INTO temp.fresh(rowid, title, subtitle, description, publisher, genres)
+           SELECT rowid, title, subtitle, description, publisher, genres FROM media_items WHERE deleted = 0;
+         CREATE VIRTUAL TABLE temp.fresh_words USING fts5vocab(temp, fresh, instance);
+         CREATE VIRTUAL TABLE temp.live_words USING fts5vocab(main, media_items_fts, instance);",
+    )
+    .unwrap();
+    let differences: i64 = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM (SELECT * FROM temp.fresh_words EXCEPT SELECT * FROM temp.live_words))
+                  + (SELECT count(*) FROM (SELECT * FROM temp.live_words EXCEPT SELECT * FROM temp.fresh_words))",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let sizes: i64 = conn
+        .query_row("SELECT count(*) FROM media_items_fts_docsize", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let live: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM media_items WHERE deleted = 0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    differences == 0 && sizes == live
+}
+
+/// Ranked, as MyMediaScanner searches: a missing size row makes this fail as "malformed".
+fn ranked(conn: &Connection, word: &str) -> Vec<String> {
+    conn.prepare(
+        "SELECT m.id FROM media_items_fts f JOIN media_items m ON m.rowid = f.rowid
+         WHERE media_items_fts MATCH ?1 AND m.deleted = 0 ORDER BY f.rank, m.rowid",
+    )
+    .unwrap()
+    .query_map([format!("\"{word}\"")], |r| r.get(0))
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
+}
+
+#[test]
+fn edits_keep_every_live_item_in_full_text_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&imported(dir.path())).unwrap();
+    assert!(
+        index_matches_live_rows(&conn),
+        "the import fills the index correctly"
+    );
+    // Found in Phase 2: MyMediaScanner's two update triggers fire newest first, so the new text was
+    // indexed before the old was removed, and the removal took the shared words and the size row.
+    media_items::rename(
+        &mut conn,
+        "med-music-1",
+        "Fixture Album Ünïcødé (Deluxe)",
+        1,
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE media_items SET updated_at = updated_at WHERE id = 'med-book-1'",
+        [],
+    )
+    .unwrap();
+    media_items::soft_delete(&mut conn, "med-game-1", 2).unwrap();
+    assert!(
+        index_matches_live_rows(&conn),
+        "after a rename, a no-op update and a soft delete"
+    );
+    assert_eq!(
+        ranked(&conn, "Ünïcødé"),
+        ["med-music-1"],
+        "a word the old title shared"
+    );
+    assert_eq!(
+        ranked(&conn, "Ñandú"),
+        ["med-book-1"],
+        "an item updated without a text change"
+    );
+    assert!(!ranked(&conn, "Fixture").contains(&"med-game-1".to_owned()));
+    conn.execute(
+        "UPDATE media_items SET deleted = 0 WHERE id = 'med-game-1'",
+        [],
+    )
+    .unwrap();
+    assert!(index_matches_live_rows(&conn), "after a restore");
+    assert!(ranked(&conn, "Fixture").contains(&"med-game-1".to_owned()));
+}
+
+#[test]
+fn a_library_damaged_by_the_old_triggers_is_repaired_when_it_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = imported(dir.path());
+    {
+        let conn = scanner_storage::open(&path).unwrap();
+        // Rust schema 1 had MyMediaScanner's triggers, in its order; edits made with them damaged the index.
+        conn.execute_batch(
+            "DROP TRIGGER IF EXISTS media_items_fts_update;
+             DROP TRIGGER IF EXISTS media_items_fts_update_insert;
+             CREATE TRIGGER media_items_fts_update
+               AFTER UPDATE ON media_items WHEN old.deleted = 0 BEGIN
+                 INSERT INTO media_items_fts(media_items_fts, rowid, title, subtitle, description, publisher, genres)
+                 VALUES ('delete', old.rowid, old.title, old.subtitle, old.description, old.publisher, old.genres);
+               END;
+             CREATE TRIGGER media_items_fts_update_insert
+               AFTER UPDATE ON media_items WHEN new.deleted = 0 BEGIN
+                 INSERT INTO media_items_fts(rowid, title, subtitle, description, publisher, genres)
+                 VALUES (new.rowid, new.title, new.subtitle, new.description, new.publisher, new.genres);
+               END;
+             UPDATE media_items SET updated_at = updated_at WHERE id = 'med-music-1';
+             DELETE FROM schema_migrations WHERE version > 1;
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        assert!(
+            !index_matches_live_rows(&conn),
+            "the old triggers damage the index"
+        );
+        assert!(ranked(&conn, "Ünïcødé").is_empty());
+    }
+    let conn = scanner_storage::open(&path).unwrap();
+    assert!(index_matches_live_rows(&conn), "opening applies the repair");
+    assert_eq!(ranked(&conn, "Ünïcødé"), ["med-music-1"]);
+}
+
+#[test]
+fn a_damaged_mymediascanner_index_is_not_carried_into_the_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("backup.sqlite");
+    std::fs::copy(SNAPSHOT_26, &source).unwrap();
+    {
+        // An edit in MyMediaScanner, made through its own triggers, on this copy only.
+        let flutter = Connection::open(&source).unwrap();
+        flutter
+            .execute(
+                "UPDATE media_items SET updated_at = updated_at WHERE id = 'med-music-1'",
+                [],
+            )
+            .unwrap();
+        assert!(
+            !index_matches_live_rows(&flutter),
+            "MyMediaScanner's index is damaged"
+        );
+    }
+    let conn = scanner_storage::open(
+        &import_snapshot(&source, &dir.path().join("migration"))
+            .unwrap()
+            .staging,
+    )
+    .unwrap();
+    assert!(
+        index_matches_live_rows(&conn),
+        "the import builds its own index"
+    );
+    assert_eq!(ranked(&conn, "Ünïcødé"), ["med-music-1"]);
 }

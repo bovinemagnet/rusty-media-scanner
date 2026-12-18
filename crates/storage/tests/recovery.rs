@@ -77,7 +77,7 @@ fn a_backup_is_a_complete_validated_copy_and_never_overwrites() {
         copy.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        1
+        i64::from(scanner_storage::SCHEMA_VERSION)
     );
 }
 

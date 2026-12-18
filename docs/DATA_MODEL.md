@@ -1,6 +1,6 @@
 # Data model
 
-Rust schema 1 is MyMediaScanner schema 27, table for table and column for column ([record 0004](decisions/0004-phase-1-storage.md) item 1). This document records what the columns *hold*: the value sets, units and JSON shapes that MyMediaScanner writes. The DDL alone doesn't say. It is P1.2's "document exact enums, nullable values, JSON fields and units".
+Rust schema 1 is MyMediaScanner schema 27, table for table and column for column ([record 0004](decisions/0004-phase-1-storage.md) item 1). Schema 2 changes only the full-text update triggers (record 0004 item 18). This document records what the columns *hold*: the value sets, units and JSON shapes that MyMediaScanner writes. The DDL alone doesn't say. It is P1.2's "document exact enums, nullable values, JSON fields and units".
 
 Sources: the schema in `tests/fixtures/flutter-schema-27/schema.sql`, the timestamp list in the schema-26 fixture's manifest, and a read of MyMediaScanner's Dart source at `b81523a` (repositories, DAOs, mappers, entities and use cases), checked by sampling against the source. Where a value set comes from code, not a constraint, the database will accept anything. Rust must read unknown values the way MyMediaScanner does and must keep the stored text unchanged.
 

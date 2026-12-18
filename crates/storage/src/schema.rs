@@ -7,7 +7,7 @@ use rusqlite::Connection;
 /// `PRAGMA application_id` of a Rusty Media Scanner database ("RMS1"). Flutter's databases use 0.
 pub const APPLICATION_ID: i32 = 0x524D_5331;
 /// The newest Rust schema version this build can open.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -58,11 +58,18 @@ impl StorageError {
 /// MyMediaScanner schema 27, which is also Rust schema 1; the snapshot inspector compares against it.
 pub(crate) const FLUTTER_27_SQL: &str = include_str!("../migrations/0001_initial.sql");
 
-const MIGRATIONS: &[(u32, &str, &str)] = &[(
-    1,
-    "initial: MyMediaScanner schema 27 tables",
-    FLUTTER_27_SQL,
-)];
+const MIGRATIONS: &[(u32, &str, &str)] = &[
+    (
+        1,
+        "initial: MyMediaScanner schema 27 tables",
+        FLUTTER_27_SQL,
+    ),
+    (
+        2,
+        "one full-text update trigger, so edits stay searchable; index refilled",
+        include_str!("../migrations/0002_fts_update_trigger.sql"),
+    ),
+];
 
 /// Opens (creating if needed) a Rusty Media Scanner database and applies pending migrations.
 ///
