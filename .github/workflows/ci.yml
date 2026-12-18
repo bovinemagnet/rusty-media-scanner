@@ -47,6 +47,9 @@ jobs:
       - name: Domain tests
         run: cargo test -p scanner-domain --locked
 
+      - name: Storage tests
+        run: cargo test -p scanner-storage --locked
+
       - name: GPUI interaction tests
         run: cargo test -p rusty-media-scanner --features ui-tests --locked
 

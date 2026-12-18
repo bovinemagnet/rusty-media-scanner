@@ -1,0 +1,18 @@
+[package]
+name = "scanner-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors = ["Paul Snow"]
+
+[dependencies]
+# Bundled SQLite 3.54.1 with FTS5; `backup` exposes the online backup API (decision record 0004).
+rusqlite = { version = "=0.43.0", features = ["bundled", "backup"] }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

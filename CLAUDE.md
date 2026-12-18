@@ -22,6 +22,7 @@ The toolchain is pinned to Rust 1.100.1 in `rust-toolchain.toml`, with rustfmt a
 cargo check --workspace                              # fast compile check
 cargo run                                            # runs the desktop app (default member: apps/desktop)
 cargo test -p scanner-domain                         # domain unit tests (no GPUI)
+cargo test -p scanner-storage                        # SQLite schema/migration tests (temp dirs; fixture only copied)
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests in apps/desktop/src/app.rs
 cargo test -p scanner-domain catalogue::tests::handles_empty_and_no_match_results  # single test
 cargo clippy --workspace --all-targets
@@ -46,9 +47,10 @@ CI (`.github/workflows/ci.yml`) runs clippy with `-D warnings` and both test sui
 
 ## Architecture
 
-The Cargo workspace (edition 2024, resolver 3) has two members:
+The Cargo workspace (edition 2024, resolver 3) has three members:
 
 - `crates/domain` (`scanner-domain`): framework-independent read models and rules. `barcode.rs` ports the Flutter normalisation and shape-based type detection rules (from `lib/core/utils/barcode_utils.dart`; it does not validate checksums). `catalogue.rs` holds `MediaSummary`, `MediaType`, `CollectionQuery` and the `query`/`selected_row` functions. **This crate must never depend on GPUI, a database driver, HTTP clients or platform SDKs.**
+- `crates/storage` (`scanner-storage`): Phase 1 SQLite storage, the only crate allowed `rusqlite` (=0.43.0, bundled SQLite with FTS5). `open()` applies `migrations/` on its own `schema_migrations` ledger; Rust schema 1 is Flutter schema 27 verbatim. Rust databases carry `PRAGMA application_id` "RMS1"; `open()` refuses Flutter (id 0 with tables), foreign and newer files without writing. Flutter's `user_version` (26/27) is only for the importer. See `docs/decisions/0004-phase-1-storage.md`.
 - `apps/desktop` (`rusty-media-scanner`): the GPUI composition root and UI.
   - `app.rs`: `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), plus the UI tests.
   - `collection_table.rs`: `CollectionRows`, the `TableDelegate`. `request()` runs queries on the background executor using a **generation counter**, so stale results are discarded ("latest query wins"). Selection is preserved **by item ID**, not row index, across sort and filter changes.
@@ -56,7 +58,7 @@ The Cargo workspace (edition 2024, resolver 3) has two members:
 
 `spikes/` holds throwaway Phase 0 spike packages (audio, Vision OCR, keychain, folder grant and camera). Each is its own Cargo workspace, outside the app's graph, lints and `deny.toml`; build them from their own directories. Results are in `docs/decisions/0003-phase-0-native-spikes.md`.
 
-`ARCHITECTURE.md` §2 plans more crates: `storage`, `integrations`, `media`, `platform` and `ui`. Create each one only when its owning phase starts; don't scaffold empty crates. Compile-time dependencies point inward to domain port traits.
+`ARCHITECTURE.md` §2 plans more crates: `integrations`, `media`, `platform` and `ui`. Create each one only when its owning phase starts; don't scaffold empty crates. Compile-time dependencies point inward to domain port traits.
 
 ### GPUI specifics
 

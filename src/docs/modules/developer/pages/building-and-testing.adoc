@@ -12,6 +12,7 @@ The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml`, with rustfmt a
 cargo check --workspace                                # fast compile check
 cargo run                                              # run the desktop app
 cargo test -p scanner-domain                           # domain unit tests (no GPUI)
+cargo test -p scanner-storage                          # storage schema and migration tests (SQLite)
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests
 python3 tests/real-window/check.py                     # drive the real debug window (macOS desktop session)
 cargo clippy --workspace --all-targets                 # lint
@@ -36,6 +37,13 @@ In a sandbox, Cargo's network access can fail on DNS lookups.
 The GPUI interaction tests live in `apps/desktop/src/app.rs`.
 They are compiled only with `--features ui-tests`, which enables `gpui-kit/test-support`.
 Without the feature, `cargo test` on the desktop crate silently skips them.
+
+=== Storage tests
+
+The integration tests of `scanner-storage` are in `crates/storage/tests/schema.rs`.
+One test asserts that a new database has exactly the objects of `tests/fixtures/flutter-schema-27/schema.sql`.
+The tests use temporary directories only.
+They only ever copy the committed snapshot `tests/fixtures/flutter-schema-26-populated/snapshot.sqlite` and never open it in place.
 
 === Real-window checks
 
