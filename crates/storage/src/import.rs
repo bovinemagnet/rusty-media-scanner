@@ -1,0 +1,128 @@
+//! Staging import of a Flutter (MyMediaScanner) backup into a new Rust database (P1.4, steps 1–4).
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+
+use crate::snapshot::{FTS_TABLE, immutable_uri, sha256_hex, tables};
+use crate::{SnapshotError, SnapshotReport, StorageError, inspect_snapshot};
+
+/// File names inside a migration workspace.
+pub const SOURCE_COPY: &str = "source.sqlite";
+pub const STAGING: &str = "staging.sqlite";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopiedTable {
+    pub name: String,
+    pub rows: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportReport {
+    /// The inspection of the backup, including its checksum.
+    pub snapshot: SnapshotReport,
+    /// The finished staging database.
+    pub staging: PathBuf,
+    /// Rows copied, per table, in name order; each matched the source value for value.
+    pub tables: Vec<CopiedTable>,
+    /// Rows whose reference has no parent. Flutter doesn't enforce foreign keys, so these are reported, not fixed.
+    pub relationship_warnings: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error(transparent)]
+    Snapshot(#[from] SnapshotError),
+    #[error("a staging database already exists at {0}")]
+    StagingExists(PathBuf),
+    #[error("the backup changed while it was being copied")]
+    SourceChanged,
+    #[error("table {table}: {missing} source rows are missing from the staging copy and {extra} rows differ or are extra")]
+    Mismatch { table: String, missing: u64, extra: u64 },
+    #[error("the staging database failed its checks: {0}")]
+    StagingCheck(String),
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// Imports a backup into `workspace/staging.sqlite`, leaving the backup untouched.
+///
+/// 1. Inspect the backup (refusals happen here, before anything is created).
+/// 2. Copy it into the workspace and check the copy's checksum against the inspection.
+/// 3. Build a new Rust database at `staging.sqlite.partial` and copy every table in one transaction,
+///    letting Flutter's own FTS triggers index the live rows (FTS5 `rebuild` would also index
+///    soft-deleted rows, which Flutter never does).
+/// 4. Compare every value and its storage class in both directions, then run SQLite's integrity,
+///    FTS5 and foreign-key checks.
+/// 5. Rename the partial file to `staging.sqlite`, so an interrupted import never looks complete.
+///
+/// Nothing is written to `sync_log` and no network work starts: pending sync state comes across as is.
+pub fn import_snapshot(source: &Path, workspace: &Path) -> Result<ImportReport, ImportError> {
+    let snapshot = inspect_snapshot(source)?;
+    let staging = workspace.join(STAGING);
+    if staging.exists() {
+        return Err(ImportError::StagingExists(staging));
+    }
+    std::fs::create_dir_all(workspace)?;
+    let copy = workspace.join(SOURCE_COPY);
+    std::fs::copy(source, &copy)?;
+    if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
+        return Err(ImportError::SourceChanged);
+    }
+
+    let partial = workspace.join(format!("{STAGING}.partial"));
+    for stale in [partial.clone(), PathBuf::from(format!("{}-journal", partial.display()))] {
+        if stale.exists() { std::fs::remove_file(stale)?; }
+    }
+    let mut conn = crate::open(&partial)?;
+    conn.execute("ATTACH DATABASE ?1 AS src", [immutable_uri(&copy)])?;
+
+    let expected = Connection::open_in_memory()?;
+    expected.execute_batch(crate::schema::FLUTTER_27_SQL)?;
+    let tables: Vec<(String, Vec<String>)> = tables(&expected)?.into_iter().filter(|(n, _)| n != FTS_TABLE).collect();
+
+    let tx = conn.transaction()?;
+    for (name, columns) in &tables {
+        // Identifiers come from our own schema, never from the backup.
+        let list = columns.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
+        tx.execute(&format!("INSERT INTO main.\"{name}\" ({list}) SELECT {list} FROM src.\"{name}\" ORDER BY rowid"), [])?;
+    }
+    tx.commit()?;
+
+    let mut copied = Vec::new();
+    for (name, columns) in &tables {
+        let typed = columns.iter().map(|c| format!("\"{c}\", typeof(\"{c}\")")).collect::<Vec<_>>().join(", ");
+        let diff = |from: &str, minus: &str| -> rusqlite::Result<u64> {
+            conn.query_row(&format!("SELECT count(*) FROM (SELECT {typed} FROM {from}.\"{name}\" EXCEPT SELECT {typed} FROM {minus}.\"{name}\")"), [], |r| r.get::<_, i64>(0)).map(|n| n as u64)
+        };
+        let (missing, extra) = (diff("src", "main")?, diff("main", "src")?);
+        let count = |db: &str| conn.query_row(&format!("SELECT count(*) FROM {db}.\"{name}\""), [], |r| r.get::<_, i64>(0));
+        let rows = count("main")?;
+        if missing + extra > 0 || rows != count("src")? {
+            return Err(ImportError::Mismatch { table: name.clone(), missing, extra });
+        }
+        copied.push(CopiedTable { name: name.clone(), rows: rows as u64 });
+    }
+    conn.execute("DETACH DATABASE src", [])?;
+
+    let integrity: String = conn.query_row("PRAGMA main.integrity_check", [], |r| r.get(0))?;
+    if integrity != "ok" {
+        return Err(ImportError::StagingCheck(integrity));
+    }
+    conn.execute(&format!("INSERT INTO {FTS_TABLE} ({FTS_TABLE}) VALUES ('integrity-check')"), [])
+        .map_err(|e| ImportError::StagingCheck(format!("full-text index: {e}")))?;
+    let relationship_warnings = conn.prepare("SELECT \"table\", rowid, parent FROM pragma_foreign_key_check")?
+        .query_map([], |r| Ok(format!("{} row {} refers to a missing {} row", r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(conn);
+
+    if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
+        return Err(ImportError::SourceChanged);
+    }
+    std::fs::rename(&partial, &staging)?;
+    Ok(ImportReport { snapshot, staging, tables: copied, relationship_warnings })
+}

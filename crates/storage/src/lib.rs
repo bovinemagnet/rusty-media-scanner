@@ -1,8 +1,10 @@
 //! SQLite storage for Rusty Media Scanner: schema, migrations and (later) the database worker,
 //! repositories, import and backup. Only this crate depends on `rusqlite`.
 
+pub mod import;
 pub mod schema;
 pub mod snapshot;
 
+pub use import::{CopiedTable, ImportError, ImportReport, import_snapshot};
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, StorageError, open};
 pub use snapshot::{SnapshotError, SnapshotReport, TableSummary, inspect_snapshot};

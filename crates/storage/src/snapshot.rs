@@ -75,7 +75,7 @@ pub fn inspect_snapshot(path: &Path) -> Result<SnapshotReport, SnapshotError> {
             return Err(SnapshotError::Incomplete(format!("a {suffix} file")));
         }
     }
-    let sha256 = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let sha256 = sha256_hex(&bytes);
     let size_bytes = bytes.len() as u64;
     drop(bytes);
 
@@ -132,10 +132,10 @@ pub fn inspect_snapshot(path: &Path) -> Result<SnapshotReport, SnapshotError> {
     Ok(SnapshotReport { flutter_schema, sha256, size_bytes, tables: summaries, warnings })
 }
 
-const FTS_TABLE: &str = "media_items_fts";
+pub(crate) const FTS_TABLE: &str = "media_items_fts";
 
 /// User tables (including the FTS5 table, excluding its shadow tables) with their columns, by name.
-fn tables(conn: &Connection) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
+pub(crate) fn tables(conn: &Connection) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
     let names: Vec<String> = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT GLOB 'media_items_fts_*' ORDER BY name")?
         .query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     names.into_iter().map(|name| {
@@ -146,6 +146,11 @@ fn tables(conn: &Connection) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
 
 /// Opens with `immutable=1`: SQLite takes no locks and never writes a journal or WAL beside the file.
 fn open_immutable(path: &Path) -> rusqlite::Result<Connection> {
+    Connection::open_with_flags(immutable_uri(path), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+}
+
+/// A `file:` URI for `path` with `mode=ro&immutable=1`, every unsafe byte percent-encoded.
+pub(crate) fn immutable_uri(path: &Path) -> String {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut uri = String::from("file:");
     let text = absolute.to_string_lossy().replace('\\', "/");
@@ -153,8 +158,8 @@ fn open_immutable(path: &Path) -> rusqlite::Result<Connection> {
     for b in text.bytes() {
         if b.is_ascii_alphanumeric() || b"/._~-:".contains(&b) { uri.push(b as char) } else { uri.push_str(&format!("%{b:02X}")) }
     }
-    uri.push_str("?immutable=1");
-    Connection::open_with_flags(uri, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+    uri.push_str("?mode=ro&immutable=1");
+    uri
 }
 
 /// SQLite's damaged-file errors become `Corrupt`; anything else stays an SQLite error.
@@ -163,4 +168,8 @@ fn corrupt(e: rusqlite::Error) -> SnapshotError {
         Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => SnapshotError::Corrupt(e.to_string()),
         _ => SnapshotError::Sqlite(e),
     }
+}
+
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }

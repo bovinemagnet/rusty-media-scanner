@@ -29,6 +29,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
    - a newer schema than the build supports.
    - A test checks that a refused Flutter copy is left byte-for-byte unchanged.
 6. **Pragmas match Flutter for now.** Drift sets none, so foreign keys are not enforced and the journal is the rollback (`DELETE`) journal.
+   - Flutter's SQLite comes from the Dart `sqlite3` package (3.4.0 in MyMediaScanner's lockfile). Its build hook doesn't define `SQLITE_DEFAULT_FOREIGN_KEYS`, so enforcement is off. `libsqlite3-sys`'s bundled build defines it as 1, so every connection `open()` makes turns foreign keys off explicitly. That is what keeps the behaviour the same.
    - The schema declares 10 `REFERENCES` clauses. The populated schema-26 fixture has no violations.
    - Sync can still apply child rows before their parents, and TMDB rows may have no local item (their `media_item_id` has no reference at all).
    - Turning enforcement on would therefore be a change in behaviour, not a fix. Revisit it only with sync tests (Phase 6).
@@ -43,6 +44,20 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
    - Unknown tables and columns become warnings that say they will not be imported. Rust schema 1 has nowhere to put them, and a genuine schema-26 or schema-27 backup has none.
    - Table names in the count queries come from our own schema, never from the snapshot.
    - The URI builder percent-encodes every byte outside `[A-Za-z0-9/._~:-]`. It is tested with spaces, `&`, non-ASCII letters and `?` in the file name. Windows drive paths get a leading `/`, which still needs checking on Windows.
+
+8. **Staging import (P1.4, steps 1–4).** `import_snapshot(backup, workspace)` runs these steps:
+   1. It inspects the backup first, so a refused backup creates nothing.
+   2. It refuses an existing `staging.sqlite`.
+   3. It copies the backup to `source.sqlite` and checks that copy's SHA-256 against the inspection, before and after the import.
+   4. It builds a new Rust database at `staging.sqlite.partial`, deleting any left-over partial file first.
+   5. It attaches the copy read-only (`immutable=1`) and copies the 19 tables in one transaction. The column lists come from our own schema. The `rowid` is not copied.
+   - Flutter's triggers fill the external-content FTS5 index as rows arrive, and they index only live rows (`deleted = 0`). FTS5's `rebuild` would index soft-deleted items too, so it is **not** used. ARCHITECTURE §5's "rebuild derived FTS state" is met by the triggers. A plain `count(*)` on the FTS table reads the content table; the index's document count is in `media_items_fts_docsize`, which holds 7 in both the source and the staging copy.
+   - Every table's values and storage classes (`typeof`) are compared in both directions with `EXCEPT`, and the row counts too. Any difference is a `Mismatch` naming the table.
+   - Then come `integrity_check` and the FTS5 `integrity-check`. Rows found by `foreign_key_check` become relationship warnings. They are kept, not dropped.
+   - The partial file is renamed to `staging.sqlite` only at the end, so an interrupted import is never mistaken for a complete one.
+   - Nothing is written to `sync_log`, and pending sync state comes across unchanged.
+   - The report is returned as a value. Storing a migration history belongs with the activation journal (P1.5).
+   - Schema 27: until a Flutter-generated populated fixture exists, tests derive one from the schema-26 snapshot. They add the three indexes and set `user_version = 27`, which is all Flutter's 26→27 upgrade does. That test fixture is labelled as derived, not Flutter-generated.
 
 ## Consequences and tests
 
@@ -62,10 +77,12 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 
 Mutation checks showed that both the integrity check and the URI encoding are needed for the tests to pass.
 
+`crates/storage/tests/import.rs` (7 tests) checks every manifest fact against the staging database: counts, exact and JSON values, nulls, media types, soft deletes and Unicode FTS matches. It also checks that a soft-deleted title can't be found and that the index holds exactly the live items. The tests cover schema 26 and derived schema 27, a repeat import giving identical databases, no overwriting, replacing a left-over partial file, no staging file from a refused backup, and keeping orphaned references. Mutation checks: adding an FTS5 `rebuild` fails the tests (a deleted item becomes searchable), and dropping one row during the copy is reported as a `Mismatch` by the value comparison itself.
+
 Tests use temporary directories only and only ever copy the committed fixture. A mutation check showed that removing the Flutter refusal makes its test fail.
 
 ## Open
 
 - WAL or rollback journal, decided with the worker (P1.3) and the backup and activation steps (P1.5).
-- A populated schema-27 fixture is needed before P1.4 can claim schema-27 import. Only the DDL exists today.
+- A populated schema-27 fixture generated by Flutter would replace the derived one. Only the DDL exists today, and the derived fixture covers the 26→27 difference.
 - P1.1 asks for formatting. The existing code isn't rustfmt-formatted, so a workspace-wide `cargo fmt` is the owner's call.
