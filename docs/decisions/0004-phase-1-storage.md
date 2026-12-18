@@ -1,6 +1,6 @@
 # 0004: Phase 1 storage foundation
 
-Status: **proposed**. Date: 2026-12-18. Author: Paul Snow.
+Status: **accepted** (the owner closed Phase 1 on 2026-12-19). Date: 2026-12-18. Author: Paul Snow.
 
 ## Context
 
@@ -199,6 +199,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
       - on every platform these are never looked up: a leading double separator (`\\server\share`, `//server/share`, `\\?\UNC\…`), a `?` or `??` component (`\??\UNC\…`), `..` (it could leave the rip library folder), and drive-relative `C:name` (it would replace the folder when joined on Windows);
       - on Windows also `:`, `?` or `*` inside names (stream and wildcard syntax), and any prefix but a drive in the standard library's parse. On macOS and Linux those characters are legal in album names and are looked up;
       - an absolute path in the other platform's form (`C:\…` read on macOS, `/…` read on Windows) is "not on this computer" without being looked up.
+    - **A known limit.** A relative name starting with a letter and a colon (a folder named `U:Pop`) is refused on every platform, because on Windows it is drive-relative. It is reported as could not check, never as missing.
     - **No other filters needed.** `sync_conflicts` has no resolution column (resolved rows are deleted), so every row counts. `rip_tracks` has no `deleted` column; tracks follow their album's.
     - **What needs attention.** The list is derived from the database, because preferences and secrets aren't in backups:
       - select the rip library folder (when there are rip albums);
@@ -248,5 +249,5 @@ On Windows the same tests use the read-only attribute for files and an `icacls` 
 
 ## Open
 
-- A logging framework: proposed for Phase 2 (record 13). The owner hasn't decided this; the plan lists it with the other proposals after the exit scope.
-- P1.1 asks for formatting. The existing code isn't rustfmt-formatted, so a workspace-wide `cargo fmt` is the owner's call.
+- A logging framework: moved to Phase 2 (owner, 2026-12-19; record 13).
+- P1.1 asks for formatting. The owner decided (2026-12-19) to format the workspace with `cargo fmt` in one formatting-only PR, with a CI check afterwards.
