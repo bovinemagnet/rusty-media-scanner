@@ -195,14 +195,11 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
       - pending `sync_log` changes, sync conflicts, and TMDB rows (and how many of them are unpushed);
       - the rip library files: distinct album folders, CUE sheets and audio files of live albums.
     - **Three outcomes per path:** found; not on this computer (a backup can come from another computer, so this isn't proof of loss); and could not check (permissions or the sandbox).
-    - **Only safe paths are looked up** (an allowlist; anything else is reported as could not check). A path is looked up only if it is a local absolute path (`/…`, `\…`, `X:\…`, `X:/…`) or a relative path of plain names. On Windows the standard library's parse must also find no prefix other than a drive. So these are never looked up:
-      - network and device paths (`\\server\share`, `//server/share`, `\??\UNC\…`, `\\?\UNC\…`), because looking one up makes Windows sign in to that server and send the user's credentials to whoever wrote the backup;
-      - `..` components, which could lead outside the rip library folder;
-      - `C:name`, which would replace the folder when joined on Windows.
-    - **Path rules.**
-      - Absolute or relative is decided from the stored text (`/`, `\`, `C:\` or `C:/`), not from the platform reading it.
-      - Relative paths need the rip library folder, which is a MyMediaScanner preference and not in the backup. Without the folder they are counted, not checked.
-      - Covers in MyMediaScanner's own cache are counted as a cache to rebuild.
+    - **Only safe paths are looked up** (an allowlist; anything refused is reported as could not check). A backup may come from anywhere, and looking up a network path makes Windows sign in to that server, sending the user's credentials to whoever wrote the backup. So:
+      - on every platform these are never looked up: a leading double separator (`\\server\share`, `//server/share`, `\\?\UNC\…`), a `?` or `??` component (`\??\UNC\…`), `..` (it could leave the rip library folder), and drive-relative `C:name` (it would replace the folder when joined on Windows);
+      - on Windows also `:`, `?` or `*` inside names (stream and wildcard syntax), and any prefix but a drive in the standard library's parse. On macOS and Linux those characters are legal in album names and are looked up;
+      - an absolute path in the other platform's form (`C:\…` read on macOS, `/…` read on Windows) is "not on this computer" without being looked up.
+    - **No other filters needed.** `sync_conflicts` has no resolution column (resolved rows are deleted), so every row counts. `rip_tracks` has no `deleted` column; tracks follow their album's.
     - **What needs attention.** The list is derived from the database, because preferences and secrets aren't in backups:
       - select the rip library folder (when there are rip albums);
       - sync stays paused (when there are pending changes or conflicts);

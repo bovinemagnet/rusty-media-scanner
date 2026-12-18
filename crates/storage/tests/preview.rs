@@ -122,3 +122,32 @@ fn network_paths_and_paths_leaving_the_rip_library_are_never_touched() {
     }
     assert_eq!(media.found, 0, "the escaping path exists, but it is outside the rip library folder");
 }
+
+#[cfg(unix)]
+#[test]
+fn names_legal_on_this_platform_are_looked_up() {
+    // `?`, `:` and `*` are fine in macOS and Linux names (album titles use them), and MyMediaScanner
+    // stores an empty `library_path` for an album in the rip library folder itself.
+    let dir = tempfile::tempdir().unwrap();
+    let staging = staging(dir.path());
+    {
+        let conn = Connection::open(&staging).unwrap();
+        conn.execute("UPDATE rip_albums SET library_path = 'The Who/Who''s Next?: Deluxe *', cue_file_path = NULL WHERE id = 'rip-a1'", []).unwrap();
+        conn.execute("UPDATE rip_albums SET library_path = '' WHERE id = 'rip-a2'", []).unwrap();
+        conn.execute("DELETE FROM rip_tracks", []).unwrap();
+    }
+    let root = dir.path().join("Rips");
+    std::fs::create_dir_all(root.join("The Who/Who's Next?: Deluxe *")).unwrap();
+    let media = preview_import(&staging, Some(&root)).unwrap().media;
+    assert_eq!((media.found, media.could_not_check.len(), media.not_on_this_computer.len()), (2, 0, 0), "{media:?}");
+}
+
+#[test]
+fn an_absolute_path_from_the_other_platform_is_not_on_this_computer() {
+    let dir = tempfile::tempdir().unwrap();
+    let staging = staging(dir.path());
+    let foreign = if cfg!(windows) { "/Volumes/Music/Album" } else { r"C:\Music\Album" };
+    Connection::open(&staging).unwrap().execute("UPDATE rip_albums SET library_path = ?1 WHERE id = 'rip-a1'", [foreign]).unwrap();
+    let media = preview_import(&staging, None).unwrap().media;
+    assert!(media.not_on_this_computer.contains(&foreign.to_string()), "{media:?}");
+}

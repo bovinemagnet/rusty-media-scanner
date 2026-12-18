@@ -74,6 +74,10 @@ pub fn preview_import(staging: &Path, rip_library_root: Option<&Path>) -> Result
             media.could_not_check.push(stored);
             continue;
         }
+        if is_absolute(&stored) && foreign_absolute(&stored) {
+            media.not_on_this_computer.push(stored);
+            continue;
+        }
         let resolved = if is_absolute(&stored) { Path::new(&stored).to_path_buf() } else if let Some(root) = rip_library_root { root.join(&stored) } else {
             media.needs_folder += 1;
             continue;
@@ -93,24 +97,33 @@ pub fn preview_import(staging: &Path, rip_library_root: Option<&Path>) -> Result
     Ok(ImportPreview { pending_changes, sync_conflicts, tmdb_items, tmdb_unpushed, media, attention })
 }
 
-/// An allowlist: only local absolute paths (`/…`, `\…`, `X:\…`, `X:/…`) and relative paths of plain
-/// names are looked up. A backup may come from anywhere, and looking up a network path
-/// (`\\server\share`, `//server/share`, `\??\UNC\…`, `\\?\UNC\…`) makes Windows sign in to that server,
-/// sending the user's credentials to whoever wrote the backup. `..` could leave the rip library
-/// folder, and `C:name` would replace the folder when joined on Windows.
+/// An allowlist. A backup may come from anywhere, and looking up a network path (`\\server\share`,
+/// `//server/share`, `\??\UNC\…`, `\\?\UNC\…`) makes Windows sign in to that server, sending the
+/// user's credentials to whoever wrote the backup. So on every platform: no leading double
+/// separator, no `?`/`??` component, no `..` (it could leave the rip library folder), and no drive-
+/// relative `C:name` (it would replace the folder when joined on Windows). On Windows also no `:`,
+/// `?` or `*` inside names (stream and wildcard syntax), and the standard library's parse must find
+/// no prefix but a drive. Elsewhere those characters are legal in album names.
 fn safe_to_look_up(stored: &str) -> bool {
     let b = stored.as_bytes();
     let separator = |c: u8| c == b'/' || c == b'\\';
-    let names = if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && separator(b[2]) { &stored[3..] }
-        else if b.first().copied().is_some_and(separator) { &stored[1..] }
-        else { stored };
-    if names.split(['/', '\\']).any(|c| c.is_empty() || c == "." || c == ".." || c.contains([':', '?', '*'])) { return false }
-    // The platform's own parse must agree: on Windows a prefix other than a drive is refused.
-    Path::new(stored).components().all(|c| match c {
-        Component::Prefix(p) => matches!(p.kind(), std::path::Prefix::Disk(_)),
-        Component::ParentDir => false,
-        _ => true,
-    })
+    if b.len() >= 2 && separator(b[0]) && separator(b[1]) { return false }
+    let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    if drive && !(b.len() >= 3 && separator(b[2])) { return false }
+    let names = stored.split(['/', '\\']).skip(usize::from(drive));
+    if cfg!(windows) {
+        if names.clone().any(|c| c.contains([':', '?', '*'])) { return false }
+        if !Path::new(stored).components().all(|c| !matches!(c, Component::Prefix(p) if !matches!(p.kind(), std::path::Prefix::Disk(_)))) { return false }
+    }
+    !names.into_iter().any(|c| c == ".." || c == "?" || c == "??")
+}
+
+/// An absolute path in the other platform's form (`C:\…` read on macOS, `/…` read on Windows) names
+/// a file on another computer; it isn't looked up.
+fn foreign_absolute(stored: &str) -> bool {
+    let b = stored.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    if cfg!(windows) { !drive } else { drive || b.first() == Some(&b'\\') }
 }
 
 /// Absolute by the stored text, whatever platform reads it: MyMediaScanner may have run on macOS,

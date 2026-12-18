@@ -114,7 +114,8 @@ All four are done, awaiting the owner's review and exit decision.
 - a logging framework, in Phase 2 with the app wiring (record 0004 item 13);
 - the unsupported-version path in the UI, in Phase 2 (P2.4);
 - repositories for the other tables, and domain port traits, as their features arrive;
-- whether to run `cargo fmt` across the workspace.
+- whether to run `cargo fmt` across the workspace;
+- two small storage follow-ups: `open` reports *any* SQLite error in an unwritable folder as `ReadOnly` (narrow it to the read-only and can't-open codes), and `backup_to_with` maps only SQLite's full-disk code to `DiskFull` (also map the OS "no space" error, as the import does).
 
 ## 4. Phase 2 — offline collection vertical slice
 
