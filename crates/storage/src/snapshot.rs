@@ -30,7 +30,9 @@ pub struct SnapshotReport {
 }
 
 impl SnapshotReport {
-    pub fn table(&self, name: &str) -> Option<&TableSummary> { self.tables.iter().find(|t| t.name == name) }
+    pub fn table(&self, name: &str) -> Option<&TableSummary> {
+        self.tables.iter().find(|t| t.name == name)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -39,7 +41,9 @@ pub enum SnapshotError {
     Io(#[from] std::io::Error),
     #[error("not an SQLite database")]
     NotSqlite,
-    #[error("the copy is incomplete: {0} beside it holds changes not yet in the file. Make a backup with MyMediaScanner's Backup screen instead")]
+    #[error(
+        "the copy is incomplete: {0} beside it holds changes not yet in the file. Make a backup with MyMediaScanner's Backup screen instead"
+    )]
     Incomplete(String),
     #[error("the database is damaged: {0}")]
     Corrupt(String),
@@ -47,9 +51,13 @@ pub enum SnapshotError {
     RustDatabase,
     #[error("the file belongs to another application (application id {0:#x})")]
     ForeignApplication(i32),
-    #[error("the backup uses MyMediaScanner schema {found}, newer than this build can import (up to 27)")]
+    #[error(
+        "the backup uses MyMediaScanner schema {found}, newer than this build can import (up to 27)"
+    )]
     NewerSchema { found: u32 },
-    #[error("the backup uses MyMediaScanner schema {found}; only 26 and 27 can be imported. Update MyMediaScanner and make a new backup")]
+    #[error(
+        "the backup uses MyMediaScanner schema {found}; only 26 and 27 can be imported. Update MyMediaScanner and make a new backup"
+    )]
     OlderSchema { found: u32 },
     #[error("not a MyMediaScanner database: {0}")]
     NotFlutter(String),
@@ -80,25 +88,43 @@ pub fn inspect_snapshot(path: &Path) -> Result<SnapshotReport, SnapshotError> {
     drop(bytes);
 
     let conn = open_immutable(path).map_err(corrupt)?;
-    let application_id: i32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0)).map_err(corrupt)?;
+    let application_id: i32 = conn
+        .query_row("PRAGMA application_id", [], |r| r.get(0))
+        .map_err(corrupt)?;
     match application_id {
         0 => {}
         crate::APPLICATION_ID => return Err(SnapshotError::RustDatabase),
         other => return Err(SnapshotError::ForeignApplication(other)),
     }
-    let flutter_schema: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(corrupt)?;
+    let flutter_schema: u32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(corrupt)?;
     match flutter_schema {
-        0 => return Err(SnapshotError::NotFlutter("it has no MyMediaScanner schema version".into())),
-        v if v > *SUPPORTED_FLUTTER_SCHEMAS.end() => return Err(SnapshotError::NewerSchema { found: v }),
-        v if v < *SUPPORTED_FLUTTER_SCHEMAS.start() => return Err(SnapshotError::OlderSchema { found: v }),
+        0 => {
+            return Err(SnapshotError::NotFlutter(
+                "it has no MyMediaScanner schema version".into(),
+            ));
+        }
+        v if v > *SUPPORTED_FLUTTER_SCHEMAS.end() => {
+            return Err(SnapshotError::NewerSchema { found: v });
+        }
+        v if v < *SUPPORTED_FLUTTER_SCHEMAS.start() => {
+            return Err(SnapshotError::OlderSchema { found: v });
+        }
         _ => {}
     }
 
-    let problems: Vec<String> = conn.prepare("PRAGMA integrity_check").and_then(|mut stmt| {
-        stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()
-    }).map_err(corrupt)?;
+    let problems: Vec<String> = conn
+        .prepare("PRAGMA integrity_check")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<_, _>>()
+        })
+        .map_err(corrupt)?;
     if problems != ["ok"] {
-        return Err(SnapshotError::Corrupt(problems.into_iter().take(5).collect::<Vec<_>>().join("; ")));
+        return Err(SnapshotError::Corrupt(
+            problems.into_iter().take(5).collect::<Vec<_>>().join("; "),
+        ));
     }
 
     let expected = Connection::open_in_memory()?;
@@ -110,26 +136,65 @@ pub fn inspect_snapshot(path: &Path) -> Result<SnapshotReport, SnapshotError> {
         match have.iter().find(|(n, _)| n == name) {
             None => missing.push(name.clone()),
             Some((_, got)) => {
-                missing.extend(columns.iter().filter(|c| !got.contains(c)).map(|c| format!("{name}.{c}")));
-                warnings.extend(got.iter().filter(|c| !columns.contains(c)).map(|c| format!("unknown column {name}.{c} will not be imported")));
+                missing.extend(
+                    columns
+                        .iter()
+                        .filter(|c| !got.contains(c))
+                        .map(|c| format!("{name}.{c}")),
+                );
+                warnings.extend(
+                    got.iter()
+                        .filter(|c| !columns.contains(c))
+                        .map(|c| format!("unknown column {name}.{c} will not be imported")),
+                );
             }
         }
     }
-    warnings.extend(have.iter().filter(|(n, _)| !want.iter().any(|(w, _)| w == n)).map(|(n, _)| format!("unknown table {n} will not be imported")));
+    warnings.extend(
+        have.iter()
+            .filter(|(n, _)| !want.iter().any(|(w, _)| w == n))
+            .map(|(n, _)| format!("unknown table {n} will not be imported")),
+    );
     if !missing.is_empty() {
-        return Err(SnapshotError::NotFlutter(format!("missing {}", missing.join(", "))));
+        return Err(SnapshotError::NotFlutter(format!(
+            "missing {}",
+            missing.join(", ")
+        )));
     }
 
     let mut summaries = Vec::new();
     for (name, columns) in want.iter().filter(|(n, _)| n != FTS_TABLE) {
         // `name` comes from our own schema, never from the snapshot, so quoting it is safe.
-        let rows: u64 = conn.query_row(&format!("SELECT count(*) FROM \"{name}\""), [], |r| r.get::<_, i64>(0)).map_err(corrupt)? as u64;
+        let rows: u64 = conn
+            .query_row(&format!("SELECT count(*) FROM \"{name}\""), [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .map_err(corrupt)? as u64;
         let deleted = if columns.iter().any(|c| c == "deleted") {
-            Some(conn.query_row(&format!("SELECT count(*) FROM \"{name}\" WHERE deleted = 1"), [], |r| r.get::<_, i64>(0)).map_err(corrupt)? as u64)
-        } else { None };
-        summaries.push(TableSummary { name: name.clone(), rows, deleted });
+            Some(
+                conn.query_row(
+                    &format!("SELECT count(*) FROM \"{name}\" WHERE deleted = 1"),
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(corrupt)? as u64,
+            )
+        } else {
+            None
+        };
+        summaries.push(TableSummary {
+            name: name.clone(),
+            rows,
+            deleted,
+        });
     }
-    Ok(SnapshotReport { flutter_schema, sha256, size_bytes, tables: summaries, warnings })
+    Ok(SnapshotReport {
+        flutter_schema,
+        sha256,
+        size_bytes,
+        tables: summaries,
+        warnings,
+    })
 }
 
 pub(crate) const FTS_TABLE: &str = "media_items_fts";
@@ -138,15 +203,26 @@ pub(crate) const FTS_TABLE: &str = "media_items_fts";
 pub(crate) fn tables(conn: &Connection) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
     let names: Vec<String> = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT GLOB 'media_items_fts_*' ORDER BY name")?
         .query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    names.into_iter().map(|name| {
-        let columns = conn.prepare("SELECT name FROM pragma_table_info(?1)")?.query_map([&name], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        Ok((name, columns))
-    }).collect()
+    names
+        .into_iter()
+        .map(|name| {
+            let columns = conn
+                .prepare("SELECT name FROM pragma_table_info(?1)")?
+                .query_map([&name], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            Ok((name, columns))
+        })
+        .collect()
 }
 
 /// Opens with `immutable=1`: SQLite takes no locks and never writes a journal or WAL beside the file.
 fn open_immutable(path: &Path) -> rusqlite::Result<Connection> {
-    Connection::open_with_flags(immutable_uri(path), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+    Connection::open_with_flags(
+        immutable_uri(path),
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
 }
 
 /// A `file:` URI for `path` with `mode=ro&immutable=1`, every unsafe byte percent-encoded.
@@ -154,9 +230,15 @@ pub(crate) fn immutable_uri(path: &Path) -> String {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut uri = String::from("file:");
     let text = absolute.to_string_lossy().replace('\\', "/");
-    if !text.starts_with('/') { uri.push('/'); }
+    if !text.starts_with('/') {
+        uri.push('/');
+    }
     for b in text.bytes() {
-        if b.is_ascii_alphanumeric() || b"/._~-:".contains(&b) { uri.push(b as char) } else { uri.push_str(&format!("%{b:02X}")) }
+        if b.is_ascii_alphanumeric() || b"/._~-:".contains(&b) {
+            uri.push(b as char)
+        } else {
+            uri.push_str(&format!("%{b:02X}"))
+        }
     }
     uri.push_str("?mode=ro&immutable=1");
     uri
@@ -165,11 +247,16 @@ pub(crate) fn immutable_uri(path: &Path) -> String {
 /// SQLite's damaged-file errors become `Corrupt`; anything else stays an SQLite error.
 fn corrupt(e: rusqlite::Error) -> SnapshotError {
     match e.sqlite_error_code() {
-        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => SnapshotError::Corrupt(e.to_string()),
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => {
+            SnapshotError::Corrupt(e.to_string())
+        }
         _ => SnapshotError::Sqlite(e),
     }
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }

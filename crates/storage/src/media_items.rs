@@ -39,32 +39,59 @@ pub fn add(conn: &mut Connection, item: &NewMediaItem, now_ms: i64) -> rusqlite:
 
 /// Changes a live item's title and logs the update. Returns false (and logs nothing) if there is no such item.
 pub fn rename(conn: &mut Connection, id: &str, title: &str, now_ms: i64) -> rusqlite::Result<bool> {
-    logged_change(conn, "UPDATE media_items SET title = ?2, updated_at = ?3 WHERE id = ?1 AND deleted = 0", params![id, title, now_ms],
-        Entity::MediaItem, id, Operation::Update, now_ms)
+    logged_change(
+        conn,
+        "UPDATE media_items SET title = ?2, updated_at = ?3 WHERE id = ?1 AND deleted = 0",
+        params![id, title, now_ms],
+        Entity::MediaItem,
+        id,
+        Operation::Update,
+        now_ms,
+    )
 }
 
 /// Soft-deletes a live item (`deleted = 1`, which also removes it from search) and logs the delete with the full row.
 pub fn soft_delete(conn: &mut Connection, id: &str, now_ms: i64) -> rusqlite::Result<bool> {
-    logged_change(conn, "UPDATE media_items SET deleted = 1, updated_at = ?2 WHERE id = ?1 AND deleted = 0", params![id, now_ms],
-        Entity::MediaItem, id, Operation::Delete, now_ms)
+    logged_change(
+        conn,
+        "UPDATE media_items SET deleted = 1, updated_at = ?2 WHERE id = ?1 AND deleted = 0",
+        params![id, now_ms],
+        Entity::MediaItem,
+        id,
+        Operation::Delete,
+        now_ms,
+    )
 }
 
 const ROW: &str = "m.id, m.title, m.media_type, m.year, m.updated_at";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<MediaItemRow> {
-    Ok(MediaItemRow { id: r.get(0)?, title: r.get(1)?, media_type: r.get(2)?, year: r.get(3)?, updated_at: r.get(4)? })
+    Ok(MediaItemRow {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        media_type: r.get(2)?,
+        year: r.get(3)?,
+        updated_at: r.get(4)?,
+    })
 }
 
 /// Live items, by title.
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<MediaItemRow>> {
-    conn.prepare(&format!("SELECT {ROW} FROM media_items m WHERE m.deleted = 0 ORDER BY m.title, m.id"))?
-        .query_map([], row)?.collect()
+    conn.prepare(&format!(
+        "SELECT {ROW} FROM media_items m WHERE m.deleted = 0 ORDER BY m.title, m.id"
+    ))?
+    .query_map([], row)?
+    .collect()
 }
 
 /// Live items whose indexed text matches every word of `text`, by title. Each word is matched as a
 /// quoted FTS5 string, so punctuation in user input can't form query syntax.
 pub fn search(conn: &Connection, text: &str) -> rusqlite::Result<Vec<MediaItemRow>> {
-    let query = text.split_whitespace().map(|w| format!("\"{}\"", w.replace('"', "\"\""))).collect::<Vec<_>>().join(" ");
+    let query = text
+        .split_whitespace()
+        .map(|w| format!("\"{}\"", w.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" ");
     if query.is_empty() {
         return Ok(Vec::new());
     }

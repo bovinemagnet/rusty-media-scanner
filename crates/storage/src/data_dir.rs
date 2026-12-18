@@ -21,11 +21,19 @@ pub struct BackupInfo {
 
 /// A stage at which a test can stop `activate`, as a crash would.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Failpoint { AfterJournal, AfterMovedAside, AfterStagedIn }
+pub enum Failpoint {
+    AfterJournal,
+    AfterMovedAside,
+    AfterStagedIn,
+}
 
 /// What `recover` did with an activation it found unfinished.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Recovery { NothingToDo, RolledBack, RolledForward }
+pub enum Recovery {
+    NothingToDo,
+    RolledBack,
+    RolledForward,
+}
 
 /// Writes a consistent copy of the open database to `dest` (never overwriting), via a `.partial` file.
 ///
@@ -43,12 +51,18 @@ pub fn backup_to(conn: &Connection, dest: &Path) -> Result<BackupInfo, StorageEr
 }
 
 /// `backup_to` with options. Any failure removes the partial file, so nothing half-written is left.
-pub fn backup_to_with(conn: &Connection, dest: &Path, options: &BackupOptions) -> Result<BackupInfo, StorageError> {
+pub fn backup_to_with(
+    conn: &Connection,
+    dest: &Path,
+    options: &BackupOptions,
+) -> Result<BackupInfo, StorageError> {
     if dest.exists() {
         return Err(StorageError::Exists(dest.to_path_buf()));
     }
     let partial = sibling(dest, ".partial");
-    if partial.exists() { std::fs::remove_file(&partial)?; }
+    if partial.exists() {
+        std::fs::remove_file(&partial)?;
+    }
     let written = write_backup(conn, &partial, options).and_then(|info| {
         std::fs::rename(&partial, dest)?;
         sync_dir(dest)?;
@@ -59,17 +73,30 @@ pub fn backup_to_with(conn: &Connection, dest: &Path, options: &BackupOptions) -
             let _ = std::fs::remove_file(leftover);
         }
     }
-    written.map_err(|e| if e.is_disk_full() { StorageError::DiskFull } else { e })
+    written.map_err(|e| {
+        if e.is_disk_full() {
+            StorageError::DiskFull
+        } else {
+            e
+        }
+    })
 }
 
 /// Copies the database to `partial` with SQLite's online backup, then validates and compares the copy.
-fn write_backup(conn: &Connection, partial: &Path, options: &BackupOptions) -> Result<BackupInfo, StorageError> {
+fn write_backup(
+    conn: &Connection,
+    partial: &Path,
+    options: &BackupOptions,
+) -> Result<BackupInfo, StorageError> {
     {
         let mut dst = Connection::open(partial)?;
         if let Some(pages) = options.page_limit {
-            let _: i64 = dst.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |r| r.get(0))?;
+            let _: i64 = dst.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |r| {
+                r.get(0)
+            })?;
         }
-        rusqlite::backup::Backup::new_with_names(conn, MAIN_DB, &mut dst, MAIN_DB)?.run_to_completion(100, std::time::Duration::ZERO, None)?;
+        rusqlite::backup::Backup::new_with_names(conn, MAIN_DB, &mut dst, MAIN_DB)?
+            .run_to_completion(100, std::time::Duration::ZERO, None)?;
     }
     let info = validate_backup(partial)?;
     conn.execute("ATTACH DATABASE ?1 AS bak", [immutable_uri(partial)])?;
@@ -84,14 +111,23 @@ fn compare_with(conn: &Connection, other: &str) -> Result<(), StorageError> {
     let names: Vec<String> = conn.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT GLOB 'media_items_fts*' ORDER BY name")?
         .query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     for name in names {
-        let columns: Vec<String> = conn.prepare("SELECT name FROM pragma_table_info(?1)")?.query_map([&name], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        let typed = columns.iter().map(|c| format!("\"{c}\", typeof(\"{c}\")")).collect::<Vec<_>>().join(", ");
+        let columns: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info(?1)")?
+            .query_map([&name], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let typed = columns
+            .iter()
+            .map(|c| format!("\"{c}\", typeof(\"{c}\")"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let differing: i64 = conn.query_row(&format!(
             "SELECT (SELECT count(*) FROM (SELECT {typed} FROM main.\"{name}\" EXCEPT SELECT {typed} FROM {other}.\"{name}\"))
                   + (SELECT count(*) FROM (SELECT {typed} FROM {other}.\"{name}\" EXCEPT SELECT {typed} FROM main.\"{name}\"))
                   + abs((SELECT count(*) FROM main.\"{name}\") - (SELECT count(*) FROM {other}.\"{name}\"))"), [], |r| r.get(0))?;
         if differing != 0 {
-            return Err(StorageError::InvalidBackup(format!("the copy of {name} differs from the database")));
+            return Err(StorageError::InvalidBackup(format!(
+                "the copy of {name} differs from the database"
+            )));
         }
     }
     Ok(())
@@ -102,7 +138,9 @@ pub fn validate_backup(path: &Path) -> Result<BackupInfo, StorageError> {
     // `immutable=1` would ignore these, so a copied live database could validate with stale content.
     for suffix in ["-wal", "-journal"] {
         if std::fs::metadata(sibling(path, suffix)).is_ok_and(|m| m.len() > 0) {
-            return Err(StorageError::InvalidBackup(format!("a {suffix} file beside it holds changes not yet in the file")));
+            return Err(StorageError::InvalidBackup(format!(
+                "a {suffix} file beside it holds changes not yet in the file"
+            )));
         }
     }
     let bytes = std::fs::read(path)?;
@@ -111,23 +149,48 @@ pub fn validate_backup(path: &Path) -> Result<BackupInfo, StorageError> {
     }
     let sha256 = sha256_hex(&bytes);
     drop(bytes);
-    let conn = Connection::open_with_flags(immutable_uri(path), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI)?;
+    let conn = Connection::open_with_flags(
+        immutable_uri(path),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )?;
     let invalid = |e: rusqlite::Error| StorageError::InvalidBackup(e.to_string());
-    match conn.query_row("PRAGMA application_id", [], |r| r.get::<_, i32>(0)).map_err(invalid)? {
+    match conn
+        .query_row("PRAGMA application_id", [], |r| r.get::<_, i32>(0))
+        .map_err(invalid)?
+    {
         APPLICATION_ID => {}
         0 => return Err(StorageError::NotRustDatabase),
         other => return Err(StorageError::ForeignApplication(other)),
     }
-    let schema_version: u32 = conn.query_row("SELECT coalesce(max(version), 0) FROM schema_migrations", [], |r| r.get(0)).map_err(invalid)?;
+    let schema_version: u32 = conn
+        .query_row(
+            "SELECT coalesce(max(version), 0) FROM schema_migrations",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(invalid)?;
     if schema_version > SCHEMA_VERSION {
-        return Err(StorageError::NewerSchema { found: schema_version, supported: SCHEMA_VERSION });
+        return Err(StorageError::NewerSchema {
+            found: schema_version,
+            supported: SCHEMA_VERSION,
+        });
     }
-    let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(invalid)?;
+    let integrity: String = conn
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .map_err(invalid)?;
     if integrity != "ok" {
         return Err(StorageError::InvalidBackup(integrity));
     }
-    let media_items = conn.query_row("SELECT count(*) FROM media_items", [], |r| r.get::<_, i64>(0)).map_err(invalid)? as u64;
-    Ok(BackupInfo { schema_version, sha256, media_items })
+    let media_items = conn
+        .query_row("SELECT count(*) FROM media_items", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map_err(invalid)? as u64;
+    Ok(BackupInfo {
+        schema_version,
+        sha256,
+        media_items,
+    })
 }
 
 /// The app's data directory. Every path the storage layer moves is derived from it, so every
@@ -137,17 +200,31 @@ pub fn validate_backup(path: &Path) -> Result<BackupInfo, StorageError> {
 /// - `work/<name>/`: one workspace per import or restore.
 /// - `previous/`: each database replaced by an activation. Never deleted automatically.
 /// - `activation.journal`: present only while an activation is in progress.
-pub struct DataDir { root: PathBuf }
+pub struct DataDir {
+    root: PathBuf,
+}
 
 impl DataDir {
-    pub fn new(root: impl Into<PathBuf>) -> DataDir { DataDir { root: root.into() } }
-    pub fn active(&self) -> PathBuf { self.root.join("library.sqlite") }
+    pub fn new(root: impl Into<PathBuf>) -> DataDir {
+        DataDir { root: root.into() }
+    }
+    pub fn active(&self) -> PathBuf {
+        self.root.join("library.sqlite")
+    }
     /// A workspace for one import or restore, inside the data directory (so renames stay on one volume).
-    pub fn workspace(&self, name: &str) -> PathBuf { self.root.join("work").join(name) }
-    pub fn previous_dir(&self) -> PathBuf { self.root.join("previous") }
+    pub fn workspace(&self, name: &str) -> PathBuf {
+        self.root.join("work").join(name)
+    }
+    pub fn previous_dir(&self) -> PathBuf {
+        self.root.join("previous")
+    }
     /// Non-secret settings. Outside the database, so a restore leaves them alone (as in MyMediaScanner).
-    pub fn settings(&self) -> PathBuf { self.root.join("settings.json") }
-    fn journal(&self) -> PathBuf { self.root.join("activation.journal") }
+    pub fn settings(&self) -> PathBuf {
+        self.root.join("settings.json")
+    }
+    fn journal(&self) -> PathBuf {
+        self.root.join("activation.journal")
+    }
 
     /// The single startup entry point: finishes or undoes an interrupted activation, then opens.
     /// Without the recovery step, an activation stopped between its two renames would leave no
@@ -161,8 +238,14 @@ impl DataDir {
     /// Finishes or undoes an unfinished activation, deciding only from the journal and which files exist.
     /// The database must be closed.
     pub fn recover(&self) -> Result<Recovery, StorageError> {
-        let Ok(text) = std::fs::read_to_string(self.journal()) else { return Ok(Recovery::NothingToDo) };
-        let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(PathBuf::from);
+        let Ok(text) = std::fs::read_to_string(self.journal()) else {
+            return Ok(Recovery::NothingToDo);
+        };
+        let field = |key: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(key))
+                .map(PathBuf::from)
+        };
         let (Some(staged), Some(previous)) = (field("staged="), field("previous=")) else {
             // `activate` syncs the whole journal before it moves anything, so a journal cut short
             // by a crash means nothing moved: drop it and keep the library as it is.
@@ -176,7 +259,11 @@ impl DataDir {
         }
         let outcome = if active.exists() {
             // Either nothing moved yet (the staged file is still there) or the swap completed.
-            if staged.exists() { Recovery::RolledBack } else { Recovery::RolledForward }
+            if staged.exists() {
+                Recovery::RolledBack
+            } else {
+                Recovery::RolledForward
+            }
         } else if staged.exists() {
             std::fs::rename(&staged, &active)?;
             Recovery::RolledForward
@@ -184,7 +271,9 @@ impl DataDir {
             std::fs::rename(&previous, &active)?;
             Recovery::RolledBack
         } else {
-            return Err(StorageError::Activation("neither the staged nor the previous database exists".into()));
+            return Err(StorageError::Activation(
+                "neither the staged nor the previous database exists".into(),
+            ));
         };
         sync_dir(&active)?;
         std::fs::remove_file(self.journal())?;
@@ -209,7 +298,9 @@ impl DataDir {
         }
         std::fs::copy(backup, &staged)?;
         if validate_backup(&staged)?.sha256 != info.sha256 {
-            return Err(StorageError::InvalidBackup("the backup changed while it was being copied".into()));
+            return Err(StorageError::InvalidBackup(
+                "the backup changed while it was being copied".into(),
+            ));
         }
         Ok(staged)
     }
@@ -218,18 +309,34 @@ impl DataDir {
     ///
     /// Stages: the journal is written and synced; the active file moves to `previous/`; the staged
     /// file is renamed in; the journal is removed. `recover` can finish or undo any stage.
-    pub fn activate(&self, staged: &Path, failpoint: Option<Failpoint>) -> Result<(), StorageError> {
+    pub fn activate(
+        &self,
+        staged: &Path,
+        failpoint: Option<Failpoint>,
+    ) -> Result<(), StorageError> {
         let work = self.root.join("work");
-        if !staged.starts_with(&work) || staged.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-            return Err(StorageError::Activation(format!("{} is not in this data directory's workspaces", staged.display())));
+        if !staged.starts_with(&work)
+            || staged
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(StorageError::Activation(format!(
+                "{} is not in this data directory's workspaces",
+                staged.display()
+            )));
         }
         if self.journal().exists() {
-            return Err(StorageError::Activation("an earlier activation is unfinished; recover first".into()));
+            return Err(StorageError::Activation(
+                "an earlier activation is unfinished; recover first".into(),
+            ));
         }
         let active = self.active();
         for file in [&active, &staged.to_path_buf()] {
             if sibling(file, "-journal").exists() || sibling(file, "-wal").exists() {
-                return Err(StorageError::Activation(format!("{} has a journal beside it, so it is not closed cleanly", file.display())));
+                return Err(StorageError::Activation(format!(
+                    "{} has a journal beside it, so it is not closed cleanly",
+                    file.display()
+                )));
             }
         }
         validate_backup(staged)?;
@@ -237,7 +344,12 @@ impl DataDir {
         std::fs::create_dir_all(self.previous_dir())?;
         let previous = self.unused_previous_name();
         let mut journal = std::fs::File::create(self.journal())?;
-        writeln!(journal, "staged={}\nprevious={}", staged.display(), previous.display())?;
+        writeln!(
+            journal,
+            "staged={}\nprevious={}",
+            staged.display(),
+            previous.display()
+        )?;
         journal.sync_all()?;
         sync_dir(&self.journal())?;
         stop_at(failpoint, Failpoint::AfterJournal)?;
@@ -258,14 +370,28 @@ impl DataDir {
     }
 
     fn unused_previous_name(&self) -> PathBuf {
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        (0..).map(|n| self.previous_dir().join(if n == 0 { format!("library-{stamp}.sqlite") } else { format!("library-{stamp}-{n}.sqlite") }))
-            .find(|p| !p.exists()).expect("an unused name")
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        (0..)
+            .map(|n| {
+                self.previous_dir().join(if n == 0 {
+                    format!("library-{stamp}.sqlite")
+                } else {
+                    format!("library-{stamp}-{n}.sqlite")
+                })
+            })
+            .find(|p| !p.exists())
+            .expect("an unused name")
     }
 }
 
 fn stop_at(failpoint: Option<Failpoint>, here: Failpoint) -> Result<(), StorageError> {
-    if failpoint == Some(here) { Err(StorageError::Interrupted(here)) } else { Ok(()) }
+    if failpoint == Some(here) {
+        Err(StorageError::Interrupted(here))
+    } else {
+        Ok(())
+    }
 }
 
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
@@ -276,7 +402,9 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 
 /// Makes a rename or removal in `path`'s directory durable by flushing the directory itself.
 fn sync_dir(path: &Path) -> std::io::Result<()> {
-    let Some(dir) = path.parent() else { return Ok(()) };
+    let Some(dir) = path.parent() else {
+        return Ok(());
+    };
     #[cfg(unix)]
     std::fs::File::open(dir)?.sync_all()?;
     #[cfg(windows)]
@@ -285,7 +413,11 @@ fn sync_dir(path: &Path) -> std::io::Result<()> {
         // needs write access to the handle.
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-        std::fs::OpenOptions::new().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir)?.sync_all()?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(dir)?
+            .sync_all()?;
     }
     Ok(())
 }

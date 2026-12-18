@@ -11,7 +11,14 @@ pub enum MediaType {
 }
 
 impl MediaType {
-    pub const ALL: [Self; 6] = [Self::Film, Self::Tv, Self::Music, Self::Book, Self::Game, Self::Unknown];
+    pub const ALL: [Self; 6] = [
+        Self::Film,
+        Self::Tv,
+        Self::Music,
+        Self::Book,
+        Self::Game,
+        Self::Unknown,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -44,9 +51,17 @@ pub struct MediaSummary {
 impl MediaSummary {
     pub fn new(id: String, title: String, creator: String, media_type: MediaType) -> Self {
         let mut item = Self {
-            id, title, creator, media_type, year: None, barcode: String::new(),
-            format: String::new(), description: String::new(),
-            search_text: String::new(), sort_title: String::new(), sort_creator: String::new(),
+            id,
+            title,
+            creator,
+            media_type,
+            year: None,
+            barcode: String::new(),
+            format: String::new(),
+            description: String::new(),
+            search_text: String::new(),
+            sort_title: String::new(),
+            sort_creator: String::new(),
         };
         item.reindex();
         item
@@ -81,7 +96,9 @@ pub struct CollectionQuery {
 pub fn query(items: &[MediaSummary], query: &CollectionQuery) -> Vec<usize> {
     let text = query.text.trim().to_lowercase();
     let words: Vec<_> = text.split_whitespace().collect();
-    let mut rows: Vec<_> = items.iter().enumerate()
+    let mut rows: Vec<_> = items
+        .iter()
+        .enumerate()
         .filter(|(_, item)| {
             query.media_type.is_none_or(|kind| kind == item.media_type)
                 && words.iter().all(|word| item.search_text.contains(word))
@@ -98,7 +115,11 @@ pub fn query(items: &[MediaSummary], query: &CollectionQuery) -> Vec<usize> {
         };
         // A deterministic ID tie-break prevents jumping rows across refreshes.
         let order = order.then_with(|| a.id.cmp(&b.id));
-        if query.descending { order.reverse() } else { order }
+        if query.descending {
+            order.reverse()
+        } else {
+            order
+        }
     });
     rows
 }
@@ -114,8 +135,18 @@ mod tests {
     fn fixtures() -> Vec<MediaSummary> {
         let mut items = vec![
             MediaSummary::new("a".into(), "Échos".into(), "Björk".into(), MediaType::Music),
-            MediaSummary::new("b".into(), "Arrival".into(), "Denis Villeneuve".into(), MediaType::Film),
-            MediaSummary::new("c".into(), "Arrival".into(), "ABBA".into(), MediaType::Music),
+            MediaSummary::new(
+                "b".into(),
+                "Arrival".into(),
+                "Denis Villeneuve".into(),
+                MediaType::Film,
+            ),
+            MediaSummary::new(
+                "c".into(),
+                "Arrival".into(),
+                "ABBA".into(),
+                MediaType::Music,
+            ),
         ];
         items[0].barcode = "001234567890".into();
         items[0].reindex();
@@ -125,9 +156,37 @@ mod tests {
     #[test]
     fn combines_case_insensitive_terms_with_category_and_preserves_barcode_zeroes() {
         let items = fixtures();
-        assert_eq!(query(&items, &CollectionQuery { text: "ÉCHOS BJÖRK".into(), ..Default::default() }), [0]);
-        assert_eq!(query(&items, &CollectionQuery { text: "001234".into(), ..Default::default() }), [0]);
-        assert_eq!(query(&items, &CollectionQuery { text: "Arrival".into(), media_type: Some(MediaType::Music), ..Default::default() }), [2]);
+        assert_eq!(
+            query(
+                &items,
+                &CollectionQuery {
+                    text: "ÉCHOS BJÖRK".into(),
+                    ..Default::default()
+                }
+            ),
+            [0]
+        );
+        assert_eq!(
+            query(
+                &items,
+                &CollectionQuery {
+                    text: "001234".into(),
+                    ..Default::default()
+                }
+            ),
+            [0]
+        );
+        assert_eq!(
+            query(
+                &items,
+                &CollectionQuery {
+                    text: "Arrival".into(),
+                    media_type: Some(MediaType::Music),
+                    ..Default::default()
+                }
+            ),
+            [2]
+        );
     }
 
     #[test]
@@ -136,16 +195,37 @@ mod tests {
         let rows = query(&items, &CollectionQuery::default());
         assert_eq!(rows, [1, 2, 0]);
         assert_eq!(selected_row(&items, &rows, "b"), Some(0));
-        let reversed = query(&items, &CollectionQuery { descending: true, ..Default::default() });
+        let reversed = query(
+            &items,
+            &CollectionQuery {
+                descending: true,
+                ..Default::default()
+            },
+        );
         assert_eq!(selected_row(&items, &reversed, "b"), Some(2));
-        let filtered = query(&items, &CollectionQuery { media_type: Some(MediaType::Music), ..Default::default() });
+        let filtered = query(
+            &items,
+            &CollectionQuery {
+                media_type: Some(MediaType::Music),
+                ..Default::default()
+            },
+        );
         assert_eq!(selected_row(&items, &filtered, "b"), None);
     }
 
     #[test]
     fn handles_empty_and_no_match_results() {
         assert!(query(&[], &CollectionQuery::default()).is_empty());
-        assert!(query(&fixtures(), &CollectionQuery { text: "no such title".into(), ..Default::default() }).is_empty());
+        assert!(
+            query(
+                &fixtures(),
+                &CollectionQuery {
+                    text: "no such title".into(),
+                    ..Default::default()
+                }
+            )
+            .is_empty()
+        );
     }
 
     /// N03 measurement, not a regression test. Run in release:
@@ -154,35 +234,93 @@ mod tests {
     #[ignore = "performance measurement; run explicitly in a release build"]
     fn n03_query_latency_over_10k_and_100k_items() {
         use std::time::{Duration, Instant};
-        const TITLES: [&str; 6] = ["Kind of Blue", "Arrival", "The Left Hand of Darkness", "Homogenic", "千と千尋の神隠し", "Échos"];
-        const CREATORS: [&str; 6] = ["Miles Davis", "Denis Villeneuve", "Ursula K. Le Guin", "Björk", "宮崎 駿", "Unknown creator"];
+        const TITLES: [&str; 6] = [
+            "Kind of Blue",
+            "Arrival",
+            "The Left Hand of Darkness",
+            "Homogenic",
+            "千と千尋の神隠し",
+            "Échos",
+        ];
+        const CREATORS: [&str; 6] = [
+            "Miles Davis",
+            "Denis Villeneuve",
+            "Ursula K. Le Guin",
+            "Björk",
+            "宮崎 駿",
+            "Unknown creator",
+        ];
         let queries = [
             CollectionQuery::default(),
-            CollectionQuery { text: "blue".into(), ..Default::default() },
-            CollectionQuery { text: "björk 00042".into(), ..Default::default() },
-            CollectionQuery { text: "千".into(), media_type: Some(MediaType::Film), ..Default::default() },
-            CollectionQuery { media_type: Some(MediaType::Music), sort: SortField::Year, descending: true, ..Default::default() },
-            CollectionQuery { sort: SortField::Creator, ..Default::default() },
+            CollectionQuery {
+                text: "blue".into(),
+                ..Default::default()
+            },
+            CollectionQuery {
+                text: "björk 00042".into(),
+                ..Default::default()
+            },
+            CollectionQuery {
+                text: "千".into(),
+                media_type: Some(MediaType::Film),
+                ..Default::default()
+            },
+            CollectionQuery {
+                media_type: Some(MediaType::Music),
+                sort: SortField::Year,
+                descending: true,
+                ..Default::default()
+            },
+            CollectionQuery {
+                sort: SortField::Creator,
+                ..Default::default()
+            },
         ];
         let mut p95_10k = Duration::ZERO;
         for count in [10_000, 100_000] {
-            let items: Vec<_> = (0..count).map(|i| {
-                let mut item = MediaSummary::new(format!("id-{i:06}"), format!("{} · edition {i:05}", TITLES[i % 6]), CREATORS[(i / 6) % 6].into(), MediaType::ALL[i % 6]);
-                item.year = Some(1950 + (i % 75) as u16);
-                item.barcode = format!("{:012}", i * 7919);
-                item.reindex();
-                item
-            }).collect();
-            let mut samples: Vec<Duration> = (0..20).flat_map(|_| queries.iter().map(|q| {
-                let start = Instant::now();
-                std::hint::black_box(query(&items, q));
-                start.elapsed()
-            }).collect::<Vec<_>>()).collect();
+            let items: Vec<_> = (0..count)
+                .map(|i| {
+                    let mut item = MediaSummary::new(
+                        format!("id-{i:06}"),
+                        format!("{} · edition {i:05}", TITLES[i % 6]),
+                        CREATORS[(i / 6) % 6].into(),
+                        MediaType::ALL[i % 6],
+                    );
+                    item.year = Some(1950 + (i % 75) as u16);
+                    item.barcode = format!("{:012}", i * 7919);
+                    item.reindex();
+                    item
+                })
+                .collect();
+            let mut samples: Vec<Duration> = (0..20)
+                .flat_map(|_| {
+                    queries
+                        .iter()
+                        .map(|q| {
+                            let start = Instant::now();
+                            std::hint::black_box(query(&items, q));
+                            start.elapsed()
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect();
             samples.sort();
-            let (p50, p95) = (samples[samples.len() / 2], samples[samples.len() * 95 / 100]);
-            println!("N03 {count} items: {} samples, p50 {p50:?}, p95 {p95:?}, max {:?}", samples.len(), samples.last().unwrap());
-            if count == 10_000 { p95_10k = p95; }
+            let (p50, p95) = (
+                samples[samples.len() / 2],
+                samples[samples.len() * 95 / 100],
+            );
+            println!(
+                "N03 {count} items: {} samples, p50 {p50:?}, p95 {p95:?}, max {:?}",
+                samples.len(),
+                samples.last().unwrap()
+            );
+            if count == 10_000 {
+                p95_10k = p95;
+            }
         }
-        assert!(p95_10k <= Duration::from_millis(150), "N03 target is p95 within 150 ms at 10,000 items");
+        assert!(
+            p95_10k <= Duration::from_millis(150),
+            "N03 target is p95 within 150 ms at 10,000 items"
+        );
     }
 }

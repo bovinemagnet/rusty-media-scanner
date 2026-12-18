@@ -12,12 +12,17 @@ pub mod snapshot;
 pub mod sync_log;
 pub mod worker;
 
-pub use data_dir::{BackupInfo, BackupOptions, DataDir, Failpoint, Recovery, backup_to, backup_to_with, validate_backup};
-pub use import::{CopiedTable, ImportError, ImportOptions, ImportReport, import_snapshot, import_snapshot_with};
-pub use schema::{APPLICATION_ID, SCHEMA_VERSION, StorageError, open};
+pub use data_dir::{
+    BackupInfo, BackupOptions, DataDir, Failpoint, Recovery, backup_to, backup_to_with,
+    validate_backup,
+};
+pub use import::{
+    CopiedTable, ImportError, ImportOptions, ImportReport, import_snapshot, import_snapshot_with,
+};
+pub use media_items::{MediaItemRow, NewMediaItem};
 pub use paths::{BUNDLE_ID, default_data_dir};
 pub use preview::{Attention, ImportPreview, MediaCheck, preview_import};
-pub use media_items::{MediaItemRow, NewMediaItem};
+pub use schema::{APPLICATION_ID, SCHEMA_VERSION, StorageError, open};
 pub use settings::{PostgresSettings, Settings, load_settings, save_settings};
 pub use snapshot::{SnapshotError, SnapshotReport, TableSummary, inspect_snapshot};
 pub use sync_log::{Entity, Operation};

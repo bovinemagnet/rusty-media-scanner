@@ -6,7 +6,13 @@ use std::path::Path;
 use scanner_storage::{DataDir, NewMediaItem, StorageError, backup_to, media_items};
 
 fn item(title: &str) -> NewMediaItem {
-    NewMediaItem { barcode: "5099749534728".into(), barcode_type: "ean13".into(), media_type: "music".into(), title: title.into(), ..Default::default() }
+    NewMediaItem {
+        barcode: "5099749534728".into(),
+        barcode_type: "ean13".into(),
+        media_type: "music".into(),
+        title: title.into(),
+        ..Default::default()
+    }
 }
 
 fn library(root: &Path, title: &'static str) -> DataDir {
@@ -19,7 +25,13 @@ fn library(root: &Path, title: &'static str) -> DataDir {
 
 fn titles(dir: &DataDir) -> Vec<String> {
     let db = dir.open().unwrap();
-    let titles = db.call(|c| media_items::list(c).unwrap().into_iter().map(|r| r.title).collect());
+    let titles = db.call(|c| {
+        media_items::list(c)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.title)
+            .collect()
+    });
     db.close().unwrap();
     titles
 }
@@ -70,8 +82,16 @@ impl Drop for Unwritable<'_> {
 
 #[cfg(windows)]
 fn icacls(path: &Path, args: &[&str]) {
-    let out = std::process::Command::new("icacls").arg(path).args(args).output().unwrap();
-    assert!(out.status.success(), "icacls {args:?}: {}", String::from_utf8_lossy(&out.stdout));
+    let out = std::process::Command::new("icacls")
+        .arg(path)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "icacls {args:?}: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
 }
 
 #[test]
@@ -82,7 +102,10 @@ fn a_write_protected_library_is_refused_at_open_not_at_the_first_change() {
     {
         let _mode = Unwritable::set(&active);
         let result = dir.open().map(|db| db.close());
-        assert!(matches!(result, Err(StorageError::ReadOnly(ref p)) if *p == dir.active()), "{result:?}");
+        assert!(
+            matches!(result, Err(StorageError::ReadOnly(ref p)) if *p == dir.active()),
+            "{result:?}"
+        );
     }
     assert_eq!(titles(&dir), ["Kind of Blue"]);
 }
@@ -97,7 +120,9 @@ fn a_read_only_data_directory_fails_activation_and_changes_nothing() {
     let dest = tmp.path().join("other.backup");
     db.call(move |c| backup_to(c, &dest).unwrap());
     db.close().unwrap();
-    let staged = dir.stage_restore(&tmp.path().join("other.backup"), "restore").unwrap();
+    let staged = dir
+        .stage_restore(&tmp.path().join("other.backup"), "restore")
+        .unwrap();
     {
         let _mode = Unwritable::set(tmp.path());
         let result = dir.activate(&staged, None);
@@ -117,7 +142,10 @@ fn a_backup_into_a_read_only_folder_fails_cleanly() {
     {
         let _mode = Unwritable::set(&folder);
         let db = dir.open().unwrap();
-        let result = db.call({ let dest = folder.join("library.backup"); move |c| backup_to(c, &dest) });
+        let result = db.call({
+            let dest = folder.join("library.backup");
+            move |c| backup_to(c, &dest)
+        });
         db.close().unwrap();
         assert!(result.is_err(), "{result:?}");
     }
@@ -133,7 +161,10 @@ fn a_read_only_data_directory_is_refused_at_open_not_at_the_first_change() {
     {
         let _mode = Unwritable::set(tmp.path());
         let result = dir.open().map(|db| db.close());
-        assert!(matches!(result, Err(StorageError::ReadOnly(ref p)) if p == tmp.path()), "{result:?}");
+        assert!(
+            matches!(result, Err(StorageError::ReadOnly(ref p)) if p == tmp.path()),
+            "{result:?}"
+        );
     }
     assert_eq!(titles(&dir), ["Kind of Blue"]);
 }
@@ -147,6 +178,12 @@ fn a_damaged_library_in_a_read_only_folder_is_reported_as_damaged_not_read_only(
     std::fs::write(dir.active(), vec![0xAB; 8192]).unwrap();
     let _mode = Unwritable::set(tmp.path());
     let result = dir.open().map(|db| db.close());
-    assert!(!matches!(result, Err(StorageError::ReadOnly(_))), "{result:?}");
-    assert!(matches!(result, Err(StorageError::Sqlite(ref e)) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::NotADatabase)), "{result:?}");
+    assert!(
+        !matches!(result, Err(StorageError::ReadOnly(_))),
+        "{result:?}"
+    );
+    assert!(
+        matches!(result, Err(StorageError::Sqlite(ref e)) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::NotADatabase)),
+        "{result:?}"
+    );
 }

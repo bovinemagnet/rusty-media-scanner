@@ -9,8 +9,9 @@ fn main() {
     application().with_assets(assets::Assets).run(|cx| {
         init(cx);
         app::bind_keys(cx);
-        open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| app::CatalogueApp::new(10_000, window, cx)))
-            .detach_and_log_err(cx);
+        open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| app::CatalogueApp::new(10_000, window, cx))
+        })
+        .detach_and_log_err(cx);
     });
 }
-

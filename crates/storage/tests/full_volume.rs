@@ -7,12 +7,17 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use scanner_storage::{DataDir, ImportError, StorageError, backup_to, import_snapshot, media_items};
+use scanner_storage::{
+    DataDir, ImportError, StorageError, backup_to, import_snapshot, media_items,
+};
 
 const SNAPSHOT_26: &str = "../../tests/fixtures/flutter-schema-26-populated/snapshot.sqlite";
 
 /// A mounted 4 MB disk image, detached on drop.
-struct Volume { _dir: tempfile::TempDir, mount: PathBuf }
+struct Volume {
+    _dir: tempfile::TempDir,
+    mount: PathBuf,
+}
 
 impl Volume {
     fn new() -> Volume {
@@ -20,15 +25,28 @@ impl Volume {
         let image = dir.path().join("volume.dmg");
         let mount = dir.path().join("mnt");
         std::fs::create_dir(&mount).unwrap();
-        run(Command::new("hdiutil").args(["create", "-size", "4m", "-fs", "HFS+", "-volname", "rmsfull", "-layout", "NONE"]).arg(&image));
-        run(Command::new("hdiutil").arg("attach").arg(&image).arg("-mountpoint").arg(&mount).args(["-nobrowse", "-noverify", "-noautofsck"]));
+        run(Command::new("hdiutil")
+            .args([
+                "create", "-size", "4m", "-fs", "HFS+", "-volname", "rmsfull", "-layout", "NONE",
+            ])
+            .arg(&image));
+        run(Command::new("hdiutil")
+            .arg("attach")
+            .arg(&image)
+            .arg("-mountpoint")
+            .arg(&mount)
+            .args(["-nobrowse", "-noverify", "-noautofsck"]));
         Volume { _dir: dir, mount }
     }
 
     /// Fills the volume, then shrinks the filler so that about `bytes` are free.
     fn leave_free(&self, bytes: u64) {
         let filler = self.mount.join("filler");
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&filler).unwrap();
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&filler)
+            .unwrap();
         let chunk = vec![0u8; 16 * 1024];
         while file.write_all(&chunk).is_ok() {}
         let len = file.metadata().unwrap().len();
@@ -36,16 +54,28 @@ impl Volume {
         file.sync_all().unwrap();
     }
 
-    fn make_room(&self) { std::fs::remove_file(self.mount.join("filler")).unwrap(); }
+    fn make_room(&self) {
+        std::fs::remove_file(self.mount.join("filler")).unwrap();
+    }
 }
 
 impl Drop for Volume {
-    fn drop(&mut self) { let _ = Command::new("hdiutil").arg("detach").arg(&self.mount).arg("-force").output(); }
+    fn drop(&mut self) {
+        let _ = Command::new("hdiutil")
+            .arg("detach")
+            .arg(&self.mount)
+            .arg("-force")
+            .output();
+    }
 }
 
 fn run(command: &mut Command) {
     let out = command.output().unwrap();
-    assert!(out.status.success(), "{command:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{command:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 fn backup(dir: &Path) -> PathBuf {
@@ -55,7 +85,11 @@ fn backup(dir: &Path) -> PathBuf {
 }
 
 fn nothing_staged(workspace: &Path) {
-    for name in ["staging.sqlite", "staging.sqlite.partial", "staging.sqlite.partial-journal"] {
+    for name in [
+        "staging.sqlite",
+        "staging.sqlite.partial",
+        "staging.sqlite.partial-journal",
+    ] {
         assert!(!workspace.join(name).exists(), "{name} left behind");
     }
 }
@@ -71,9 +105,15 @@ fn an_import_onto_a_full_volume_stops_with_disk_full_and_leaves_nothing_half_bui
         let workspace = volume.mount.join("work/migration");
         volume.leave_free(free);
         let result = import_snapshot(&source, &workspace);
-        assert!(matches!(result, Err(ImportError::DiskFull)), "{free} bytes free: {result:?}");
+        assert!(
+            matches!(result, Err(ImportError::DiskFull)),
+            "{free} bytes free: {result:?}"
+        );
         nothing_staged(&workspace);
-        assert!(!workspace.join("source.sqlite").exists(), "the copy of the backup is removed too: it is the largest file");
+        assert!(
+            !workspace.join("source.sqlite").exists(),
+            "the copy of the backup is removed too: it is the largest file"
+        );
         volume.make_room();
         import_snapshot(&source, &workspace).unwrap();
     }
@@ -85,7 +125,18 @@ fn a_backup_onto_a_full_volume_stops_with_disk_full_and_the_library_is_unchanged
     let dir = DataDir::new(volume.mount.join("data"));
     let db = dir.open().unwrap();
     for n in 0..200 {
-        db.call(move |c| media_items::add(c, &scanner_storage::NewMediaItem { title: format!("Item {n}"), media_type: "film".into(), ..Default::default() }, 1).unwrap());
+        db.call(move |c| {
+            media_items::add(
+                c,
+                &scanner_storage::NewMediaItem {
+                    title: format!("Item {n}"),
+                    media_type: "film".into(),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap()
+        });
     }
     volume.leave_free(32 * 1024);
     let dest = volume.mount.join("library.backup");

@@ -12,7 +12,10 @@ pub enum BarcodeType {
 
 /// Preserve leading zeroes and case. Repair an 11-digit UPC as the Flutter app does.
 pub fn canonicalise(raw: &str) -> String {
-    let mut value: String = raw.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    let mut value: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
     if value.len() == 11 && value.bytes().all(|c| c.is_ascii_digit()) {
         value.insert(0, '0');
     }
@@ -58,7 +61,11 @@ mod tests {
     #[test]
     fn matches_flutter_normalisation_and_shape_rules() {
         for (raw, canonical, kind) in [
-            (" 978-0-141 03615-9\r\n", "9780141036159", BarcodeType::Isbn13),
+            (
+                " 978-0-141 03615-9\r\n",
+                "9780141036159",
+                BarcodeType::Isbn13,
+            ),
             ("12345678901", "012345678901", BarcodeType::UpcA),
             ("001234567890", "001234567890", BarcodeType::UpcA),
             ("4006381333931", "4006381333931", BarcodeType::Ean13),

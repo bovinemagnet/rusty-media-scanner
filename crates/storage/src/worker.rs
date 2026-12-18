@@ -25,20 +25,37 @@ impl Database {
     pub fn open(path: &Path) -> Result<Database, StorageError> {
         let mut conn = crate::open(path)?;
         let (jobs, queue) = mpsc::channel::<Job>();
-        let thread = std::thread::Builder::new().name("database".into()).spawn(move || {
-            for job in queue { job(&mut conn); }
-            conn.close().map_err(|(_, e)| e)
-        }).map_err(|e| StorageError::Worker(e.to_string()))?;
-        Ok(Database { jobs: Some(jobs), thread: Some(thread) })
+        let thread = std::thread::Builder::new()
+            .name("database".into())
+            .spawn(move || {
+                for job in queue {
+                    job(&mut conn);
+                }
+                conn.close().map_err(|(_, e)| e)
+            })
+            .map_err(|e| StorageError::Worker(e.to_string()))?;
+        Ok(Database {
+            jobs: Some(jobs),
+            thread: Some(thread),
+        })
     }
 
     /// Runs `work` on the worker thread and waits for its result. Calls run one at a time, in order.
     ///
     /// Panics if the worker has died, which only happens if earlier work panicked.
-    pub fn call<R: Send + 'static>(&self, work: impl FnOnce(&mut Connection) -> R + Send + 'static) -> R {
+    pub fn call<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> R + Send + 'static,
+    ) -> R {
         let (reply, result) = mpsc::sync_channel(1);
-        let job: Job = Box::new(move |conn| { let _ = reply.send(work(conn)); });
-        self.jobs.as_ref().expect("worker open").send(job).expect("database worker stopped");
+        let job: Job = Box::new(move |conn| {
+            let _ = reply.send(work(conn));
+        });
+        self.jobs
+            .as_ref()
+            .expect("worker open")
+            .send(job)
+            .expect("database worker stopped");
         result.recv().expect("database worker stopped")
     }
 }
@@ -46,7 +63,9 @@ impl Database {
 impl Database {
     /// Finishes queued work, closes the connection and joins the worker, reporting whether the
     /// connection really closed. Use this, not `drop`, before moving or replacing the file.
-    pub fn close(mut self) -> Result<(), StorageError> { self.shut_down() }
+    pub fn close(mut self) -> Result<(), StorageError> {
+        self.shut_down()
+    }
 
     fn shut_down(&mut self) -> Result<(), StorageError> {
         drop(self.jobs.take());
@@ -61,5 +80,7 @@ impl Database {
 }
 
 impl Drop for Database {
-    fn drop(&mut self) { let _ = self.shut_down(); }
+    fn drop(&mut self) {
+        let _ = self.shut_down();
+    }
 }
