@@ -137,7 +137,7 @@ Primary key: `id`. Logged to `sync_log` as `media_item`. Soft-deleted rows stay 
 | `date_added` | INTEGER | no |  | Unix time in **milliseconds** |
 | `date_scanned` | INTEGER | no |  | Unix time in **milliseconds** |
 | `updated_at` | INTEGER | no |  | Unix time in **milliseconds** |
-| `synced_at` | INTEGER | yes |  | Not in the `sync_log` payload (record 0004 item 5) |
+| `synced_at` | INTEGER | yes |  | Unix time in **milliseconds** (set when a sync merges the row); not in the `sync_log` payload (record 0004 item 5) |
 | `deleted` | INTEGER | no | `0` | Boolean 0/1 (soft delete) |
 | `ownership_status` | TEXT | no | `'owned'` | `owned`, `wishlist`. Unknown values read as `owned`; sync pull coerces them to `owned` |
 | `condition` | TEXT | yes |  | `mint`, `nearMint`, `good`, `fair`, `poor`. Unknown values read as null |
@@ -200,7 +200,7 @@ Primary key: `id`. Not logged to `sync_log`.
 | `last_scanned_at` | INTEGER | no |  | Unix time in **milliseconds** |
 | `updated_at` | INTEGER | no |  | Unix time in **milliseconds** |
 | `cue_file_path` | TEXT | yes |  | Relative to the rip library root |
-| `gnudb_disc_id` | TEXT | yes |  | 8 lower-case hex digits. **Flutter bug:** a rescan resets it to null (see below) |
+| `gnudb_disc_id` | TEXT | yes |  | 8 lower-case hex digits, set by the GnuDB lookup. **Flutter bug:** a rescan resets it to null (see below) |
 | `cover_path` | TEXT | yes |  |  |
 | `deleted` | INTEGER | no | `0` | Boolean 0/1 |
 
@@ -303,7 +303,7 @@ Primary key: `id`. Not logged to `sync_log`. Written in the same transaction as 
 | `operation` | TEXT | no |  | `insert`, `update`, `delete`, `conflict_resolution` (written already synced, never pushed). Push upserts the payload whatever the operation |
 | `payload_json` | TEXT | no |  | Flat snake_case row in MyMediaScanner's key order; `genres`, `extra_metadata`, `source_apis` nested as strings. Conflict resolutions: `{"fieldName", "resolution": "keepLocal"&#124;"keepRemote"&#124;"keepBoth"}` |
 | `created_at` | INTEGER | no |  | Unix time in **milliseconds** |
-| `attempted_at` | INTEGER | yes |  | Unix time in **milliseconds** (last push attempt; missing from the fixture manifest's timestamp list) |
+| `attempted_at` | INTEGER | yes |  | Unix time in **milliseconds** (last push attempt) |
 | `synced` | INTEGER | no | `0` | Boolean 0/1 |
 | `error_message` | TEXT | yes |  |  |
 | `duration_ms` | INTEGER | yes |  | Push round trip in milliseconds |
@@ -344,7 +344,7 @@ Primary key: `id`. Not logged to `sync_log`. The TMDB "bucket" (watchlist, rated
 | `local_dirty` | INTEGER | no | `0` | Boolean 0/1 (CHECK) |
 | `remote_dirty` | INTEGER | no | `0` | Boolean 0/1 (CHECK) |
 | `last_pulled_at` | INTEGER | yes |  | Unix time in **milliseconds** |
-| `last_pushed_at` | INTEGER | yes |  | Unix time in **milliseconds** (missing from the fixture manifest's timestamp list) |
+| `last_pushed_at` | INTEGER | yes |  | Unix time in **milliseconds** |
 | `last_error` | TEXT | yes |  | Free text. The DAO filters on `conflict:user-resolution-required`, which nothing writes |
 | `created_at` | INTEGER | no |  | Unix time in **milliseconds** |
 | `updated_at` | INTEGER | no |  | Unix time in **milliseconds** |
@@ -365,8 +365,7 @@ Primary key: `version`. Not logged to `sync_log`. The Rust migration ledger (rec
 
 These came out of the read. They are recorded here, not copied as features, and none blocks the port.
 
-- **`rip_albums.gnudb_disc_id` is reset by a rescan (a bug).** On rescan, `scan_rip_library_usecase.dart` rebuilds the `RipAlbum` without `gnudbDiscId`. Then `_albumCompanion` writes `Value(null)` through `rip_library_dao.dart` `updateAlbumAndReplaceTracks`. Rust should keep the disc ID when it ports the rescan.
-- **The manifest's timestamp list is incomplete.** It misses `sync_log.attempted_at` and `tmdb_account_sync_items.last_pushed_at`. Both are milliseconds (`sync_log_dao.dart`, `tmdb_account_sync_dao.dart`).
+- **`rip_albums.gnudb_disc_id` is cleared by a rescan (a bug).** On rescan, `scan_rip_library_usecase.dart` rebuilds the `RipAlbum` without `gnudbDiscId`. Then `_albumCompanion` writes `Value(null)` through `rip_library_dao.dart` `updateAlbumAndReplaceTracks`. The only writer that sets the ID again is the GnuDB lookup the user starts from the album dialog (`lookup_gnudb_for_rip_usecase.dart`), which recalculates it from the CUE sheet. Until then the quality report shows no disc ID. Rust should keep the disc ID when it ports the rescan.
 - **Comments and code disagree:**
   - `series.source` is documented as `musicbrainz`/`google_books`, but the code writes `mb`.
   - `sync_log.resolved_by` is documented as `auto`/`user`, but `remote` is written too.

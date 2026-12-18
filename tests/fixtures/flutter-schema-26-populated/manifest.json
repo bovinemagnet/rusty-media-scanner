@@ -85,13 +85,13 @@
     "\"千と千尋\"": ["med-film-1"]
   },
   "timestamp_columns_ms": {
-    "media_items": ["date_added", "date_scanned", "updated_at", "acquired_at", "current_value_as_of", "started_at", "completed_at"],
+    "media_items": ["date_added", "date_scanned", "updated_at", "acquired_at", "current_value_as_of", "started_at", "completed_at", "synced_at"],
     "tags": ["updated_at"],
     "media_item_tags": ["updated_at"],
     "shelves": ["updated_at"],
     "shelf_items": ["updated_at"],
     "barcode_cache": ["cached_at"],
-    "sync_log": ["created_at"],
+    "sync_log": ["created_at", "attempted_at"],
     "borrowers": ["updated_at"],
     "loans": ["lent_at", "returned_at", "due_at", "updated_at"],
     "rip_albums": ["last_scanned_at", "updated_at"],
@@ -102,7 +102,7 @@
     "playlist_tracks": ["added_at"],
     "locations": ["updated_at"],
     "series": ["updated_at"],
-    "tmdb_account_sync_items": ["last_pulled_at", "created_at", "updated_at"],
+    "tmdb_account_sync_items": ["last_pulled_at", "created_at", "updated_at", "last_pushed_at"],
     "sync_conflicts": ["local_updated_at", "remote_updated_at", "detected_at"]
   },
   "dao_level_rows": {

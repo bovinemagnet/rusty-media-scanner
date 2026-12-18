@@ -167,9 +167,9 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
     - **The same rule for settings.** An unknown TMDB conflict policy becomes `preferLatestTimestamp`, as `TmdbConflictPolicy.fromName` does.
     - **MyMediaScanner findings,** listed in the document:
       - a rescan resets `rip_albums.gnudb_disc_id` to null (a bug);
-      - two millisecond columns are missing from the fixture manifest's timestamp list;
       - three comments disagree with the code;
       - some IDs are not UUIDs.
+    - **Fixture manifest.** Its millisecond list missed `media_items.synced_at`, `sync_log.attempted_at` and `tmdb_account_sync_items.last_pushed_at`. All three are now listed, and `verify.py` checks them.
 
 ## Consequences and tests
 
