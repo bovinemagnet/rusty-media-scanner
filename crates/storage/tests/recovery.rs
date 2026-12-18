@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
-use scanner_storage::{DataDir, Failpoint, NewMediaItem, Recovery, StorageError, backup_to, media_items, validate_backup};
+use scanner_storage::{BackupOptions, DataDir, Failpoint, backup_to_with, NewMediaItem, Recovery, StorageError, backup_to, media_items, validate_backup};
 
 const SNAPSHOT_26: &str = "../../tests/fixtures/flutter-schema-26-populated/snapshot.sqlite";
 
@@ -195,4 +195,35 @@ fn activation_refuses_a_stale_journal_beside_either_file_and_paths_outside_the_d
     assert!(dir.activate(&outside, None).is_err(), "staged files must come from a workspace");
     assert_eq!(titles(&dir), ["Old"], "nothing changed");
     dir.activate(&report.staging, None).unwrap();
+}
+
+#[test]
+fn a_full_disk_stops_a_backup_and_leaves_nothing_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(&tmp.path().join("data"), "Homogenic");
+    let dest = tmp.path().join("rusty.sqlite");
+    let db = dir.open().unwrap();
+    let d = dest.clone();
+    // SQLite's page limit on the destination gives a real SQLITE_FULL partway through the copy.
+    let result = db.call(move |c| backup_to_with(c, &d, &BackupOptions { page_limit: Some(5) }));
+    assert!(matches!(result, Err(StorageError::DiskFull)), "{result:?}");
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "only the data directory: no backup, no partial");
+    // With room, the same destination works afterwards.
+    let d = dest.clone();
+    db.call(move |c| backup_to(c, &d)).unwrap();
+    db.close().unwrap();
+}
+
+#[test]
+fn a_journal_cut_short_by_a_crash_is_discarded_because_nothing_had_moved() {
+    // `activate` writes and syncs the whole journal before it moves anything, so a crash while
+    // writing it leaves an empty or partial journal and an untouched library.
+    for text in ["", "staged=/somewhere/work/restore/resto"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = library(tmp.path(), "Homogenic");
+        std::fs::write(tmp.path().join("activation.journal"), text).unwrap();
+        assert!(matches!(dir.recover(), Ok(Recovery::RolledBack)), "{text:?}");
+        assert!(!tmp.path().join("activation.journal").exists());
+        assert_eq!(titles(&dir), ["Homogenic"], "the app can start: {text:?}");
+    }
 }

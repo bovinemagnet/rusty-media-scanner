@@ -25,6 +25,8 @@ pub enum StorageError {
     InvalidBackup(String),
     #[error("{0} already exists and is never overwritten")]
     Exists(std::path::PathBuf),
+    #[error("the disk is full; nothing was written")]
+    DiskFull,
     #[error("{0} can't be written (check its permissions); it was not opened")]
     ReadOnly(std::path::PathBuf),
     #[error("activation refused: {0}")]
@@ -52,6 +54,15 @@ const MIGRATIONS: &[(u32, &str, &str)] = &[
 /// Anything else is refused before a single write: a Flutter database (application id 0 with
 /// tables) goes through the importer, never an in-place conversion.
 pub fn open(path: &Path) -> Result<Connection, StorageError> {
+    // A writable file in a read-only folder fails on the first write, because SQLite can't create its journal.
+    open_checked(path).map_err(|e| match e {
+        StorageError::Sqlite(rusqlite::Error::SqliteFailure(ref f, _)) if f.extended_code == rusqlite::ffi::SQLITE_READONLY_DIRECTORY =>
+            StorageError::ReadOnly(path.parent().unwrap_or(path).to_path_buf()),
+        other => other,
+    })
+}
+
+fn open_checked(path: &Path) -> Result<Connection, StorageError> {
     let mut conn = Connection::open(path)?;
     let application_id: i32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let objects: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;

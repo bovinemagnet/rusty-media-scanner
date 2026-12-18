@@ -11,7 +11,7 @@ pub mod snapshot;
 pub mod sync_log;
 pub mod worker;
 
-pub use data_dir::{BackupInfo, DataDir, Failpoint, Recovery, backup_to, validate_backup};
+pub use data_dir::{BackupInfo, BackupOptions, DataDir, Failpoint, Recovery, backup_to, backup_to_with, validate_backup};
 pub use import::{CopiedTable, ImportError, ImportOptions, ImportReport, import_snapshot, import_snapshot_with};
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, StorageError, open};
 pub use paths::{BUNDLE_ID, default_data_dir};
