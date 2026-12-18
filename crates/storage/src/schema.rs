@@ -13,7 +13,9 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub enum StorageError {
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
-    #[error("not a Rusty Media Scanner database (it has tables but no application id); import it instead")]
+    #[error(
+        "not a Rusty Media Scanner database (it has tables but no application id); import it instead"
+    )]
     NotRustDatabase,
     #[error("the file belongs to another application (application id {0:#x})")]
     ForeignApplication(i32),
@@ -56,9 +58,11 @@ impl StorageError {
 /// MyMediaScanner schema 27, which is also Rust schema 1; the snapshot inspector compares against it.
 pub(crate) const FLUTTER_27_SQL: &str = include_str!("../migrations/0001_initial.sql");
 
-const MIGRATIONS: &[(u32, &str, &str)] = &[
-    (1, "initial: MyMediaScanner schema 27 tables", FLUTTER_27_SQL),
-];
+const MIGRATIONS: &[(u32, &str, &str)] = &[(
+    1,
+    "initial: MyMediaScanner schema 27 tables",
+    FLUTTER_27_SQL,
+)];
 
 /// Opens (creating if needed) a Rusty Media Scanner database and applies pending migrations.
 ///
@@ -71,8 +75,13 @@ pub fn open(path: &Path) -> Result<Connection, StorageError> {
     // are reported as they are, even in a read-only folder.
     open_checked(path).map_err(|e| match (&e, path.parent()) {
         (StorageError::Sqlite(s), Some(dir))
-            if matches!(s.sqlite_error_code(), Some(rusqlite::ErrorCode::ReadOnly | rusqlite::ErrorCode::CannotOpen)) && !folder_is_writable(dir) =>
-            StorageError::ReadOnly(dir.to_path_buf()),
+            if matches!(
+                s.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::ReadOnly | rusqlite::ErrorCode::CannotOpen)
+            ) && !folder_is_writable(dir) =>
+        {
+            StorageError::ReadOnly(dir.to_path_buf())
+        }
         _ => e,
     })
 }
@@ -80,8 +89,15 @@ pub fn open(path: &Path) -> Result<Connection, StorageError> {
 /// Whether a file can be created in `dir`. Only used after a failure, so a normal open writes nothing extra.
 fn folder_is_writable(dir: &Path) -> bool {
     let probe = dir.join(".rms-write-check");
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
-        Ok(_) => { let _ = std::fs::remove_file(&probe); true }
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
         Err(e) => e.kind() != std::io::ErrorKind::PermissionDenied,
     }
 }
@@ -106,13 +122,23 @@ fn open_checked(path: &Path) -> Result<Connection, StorageError> {
 
     let tx = conn.transaction()?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)")?;
-    let current: u32 = tx.query_row("SELECT coalesce(max(version), 0) FROM schema_migrations", [], |r| r.get(0))?;
+    let current: u32 = tx.query_row(
+        "SELECT coalesce(max(version), 0) FROM schema_migrations",
+        [],
+        |r| r.get(0),
+    )?;
     if current > SCHEMA_VERSION {
-        return Err(StorageError::NewerSchema { found: current, supported: SCHEMA_VERSION });
+        return Err(StorageError::NewerSchema {
+            found: current,
+            supported: SCHEMA_VERSION,
+        });
     }
     for &(version, name, sql) in MIGRATIONS.iter().filter(|m| m.0 > current) {
         tx.execute_batch(sql)?;
-        tx.execute("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)", (version, name, now_ms()))?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            (version, name, now_ms()),
+        )?;
     }
     tx.pragma_update(None, "application_id", APPLICATION_ID)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -121,7 +147,9 @@ fn open_checked(path: &Path) -> Result<Connection, StorageError> {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 #[cfg(test)]
@@ -130,11 +158,22 @@ mod tests {
 
     #[test]
     fn sqlite_and_operating_system_disk_full_errors_are_both_disk_full() {
-        let sqlite = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
+        let sqlite = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+            None,
+        );
         assert!(StorageError::Sqlite(sqlite).is_disk_full());
-        assert!(StorageError::Io(std::io::Error::from(std::io::ErrorKind::StorageFull)).is_disk_full());
-        assert!(!StorageError::Io(std::io::Error::from(std::io::ErrorKind::PermissionDenied)).is_disk_full());
-        let readonly = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_READONLY), None);
+        assert!(
+            StorageError::Io(std::io::Error::from(std::io::ErrorKind::StorageFull)).is_disk_full()
+        );
+        assert!(
+            !StorageError::Io(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                .is_disk_full()
+        );
+        let readonly = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_READONLY),
+            None,
+        );
         assert!(!StorageError::Sqlite(readonly).is_disk_full());
     }
 }

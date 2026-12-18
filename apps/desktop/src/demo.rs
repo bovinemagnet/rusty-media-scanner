@@ -4,13 +4,49 @@ use scanner_domain::catalogue::{MediaSummary, MediaType};
 pub fn catalogue(count: usize) -> Vec<MediaSummary> {
     let templates = [
         ("Kind of Blue", "Miles Davis", MediaType::Music, 1959, "CD"),
-        ("Arrival", "Denis Villeneuve", MediaType::Film, 2016, "Blu-ray"),
-        ("The Left Hand of Darkness", "Ursula K. Le Guin", MediaType::Book, 1969, "Paperback"),
-        ("Breath of the Wild", "Nintendo", MediaType::Game, 2017, "Switch"),
-        ("The Expanse", "Mark Fergus & Hawk Ostby", MediaType::Tv, 2015, "Blu-ray"),
+        (
+            "Arrival",
+            "Denis Villeneuve",
+            MediaType::Film,
+            2016,
+            "Blu-ray",
+        ),
+        (
+            "The Left Hand of Darkness",
+            "Ursula K. Le Guin",
+            MediaType::Book,
+            1969,
+            "Paperback",
+        ),
+        (
+            "Breath of the Wild",
+            "Nintendo",
+            MediaType::Game,
+            2017,
+            "Switch",
+        ),
+        (
+            "The Expanse",
+            "Mark Fergus & Hawk Ostby",
+            MediaType::Tv,
+            2015,
+            "Blu-ray",
+        ),
         ("Homogenic", "Björk", MediaType::Music, 1997, "CD"),
-        ("千と千尋の神隠し", "宮崎 駿", MediaType::Film, 2001, "Blu-ray"),
-        ("Unidentified release", "Unknown creator", MediaType::Unknown, 2020, "Unknown"),
+        (
+            "千と千尋の神隠し",
+            "宮崎 駿",
+            MediaType::Film,
+            2001,
+            "Blu-ray",
+        ),
+        (
+            "Unidentified release",
+            "Unknown creator",
+            MediaType::Unknown,
+            2020,
+            "Unknown",
+        ),
     ];
     (0..count).map(|index| {
         let (title, creator, kind, year, format) = templates[index % templates.len()];

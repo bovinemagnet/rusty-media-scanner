@@ -27,6 +27,7 @@ cargo run -p scanner-storage --bin rms-storage -- --data-dir /tmp/x list   # sto
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests in apps/desktop/src/app.rs
 cargo test -p scanner-domain catalogue::tests::handles_empty_and_no_match_results  # single test
 cargo clippy --workspace --all-targets
+cargo fmt --all --check                              # formatting (CI enforces it)
 cargo test -p scanner-domain --release -- --ignored --nocapture n03   # query-latency measurement (prototype baseline)
 python3 tests/fixtures/flutter-schema-26-populated/verify.py   # checks the populated Flutter snapshot against its manifest
 python3 tests/fixtures/flutter-schema-27/verify.py   # checks schema 27 = schema 26 + the three v27 indexes
@@ -45,7 +46,7 @@ CI (`.github/workflows/ci.yml`) runs clippy with `-D warnings` and both test sui
 
 - UI tests are compiled only with `--features ui-tests`, which enables `gpui-kit/test-support`. Without the feature, `cargo test` on the desktop crate silently skips them.
 - Prefer `--offline` once dependencies are fetched. In a sandbox, Cargo's network access can fail on DNS lookups. Request escalation only for downloads you actually need.
-- Existing code is **not** rustfmt-formatted (`cargo fmt --check` reports many diffs), and there is no `rustfmt.toml`. Don't run `cargo fmt` across the workspace unless asked, because it would rewrite every file. Match the existing dense style instead.
+- The workspace is rustfmt-formatted with the defaults (no `rustfmt.toml`; owner, 2026-12-19). Run `cargo fmt --all` before committing; CI fails on `cargo fmt --all --check`. The `spikes/` workspaces are not covered.
 
 ## Architecture
 

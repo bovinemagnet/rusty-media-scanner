@@ -1,13 +1,26 @@
-use std::{rc::Rc, sync::Arc};
-use gpui_kit::{AppContext, Context, InteractiveElement as _, Action, FocusHandle, Focusable, KeyBinding, KeyBindingContextPredicate, actions, Entity, Image, ImageFormat, IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, img, px};
+use crate::collection_table::CollectionRows;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
-    ActiveTheme, Selectable, WindowExt as _, Sizable, Size, Theme, ThemeMode, h_flex, v_flex, h_resizable, resizable_panel,
-    button::{Button, ButtonVariants}, input::{Input, InputEvent, InputState}, label::Label,
+    ActiveTheme, Selectable, Sizable, Size, Theme, ThemeMode, WindowExt as _,
+    button::{Button, ButtonVariants},
+    h_flex, h_resizable,
+    input::{Input, InputEvent, InputState},
+    label::Label,
+    resizable_panel,
     table::{DataTable, TableState},
+    v_flex,
 };
-use scanner_domain::{barcode::{self, BarcodeType}, catalogue::{MediaSummary, MediaType}};
-use crate::collection_table::CollectionRows;
+use gpui_kit::{
+    Action, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, ParentElement,
+    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, actions,
+    div, img, px,
+};
+use scanner_domain::{
+    barcode::{self, BarcodeType},
+    catalogue::{MediaSummary, MediaType},
+};
+use std::{rc::Rc, sync::Arc};
 
 actions!(catalogue, [FocusSearch, ShowHelp, MoveToResults]);
 
@@ -20,7 +33,8 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
         ("f1", Box::new(ShowHelp), "CatalogueApp"),
         ("down", Box::new(MoveToResults), "CatalogueApp > Input"),
     ];
-    let bindings: Vec<_> = bindings.into_iter()
+    let bindings: Vec<_> = bindings
+        .into_iter()
         .map(|(keys, action, context)| {
             let context = Some(Rc::new(KeyBindingContextPredicate::parse(context).unwrap()));
             KeyBinding::load(keys, action, context, false, None, cx).unwrap()
@@ -50,7 +64,9 @@ impl CatalogueApp {
         // The view holds focus by default so its shortcuts work before any control is focused.
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search titles, creators, or barcodes…"));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search titles, creators, or barcodes…")
+        });
         let table = cx.new(|cx| TableState::new(CollectionRows::new(count), window, cx));
         let search_events = cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -64,12 +80,23 @@ impl CatalogueApp {
         let table_updates = cx.observe(&table, |_, _, cx| cx.notify());
         table.update(cx, |table, cx| table.delegate_mut().request(cx));
         let add_title = cx.new(|cx| InputState::new(window, cx));
-        let add_barcode = cx.new(|cx| InputState::new(window, cx).placeholder("EAN-13, UPC-A or ISBN"));
+        let add_barcode =
+            cx.new(|cx| InputState::new(window, cx).placeholder("EAN-13, UPC-A or ISBN"));
         Self {
-            focus, demo_rows: count, search, table,
-            demo_cover: Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../assets/demo-cover.svg").to_vec())),
-            add_title, add_barcode, add_error: None, session_added: 0,
-            text_scale: 1.0, base_font_size: cx.theme().font_size,
+            focus,
+            demo_rows: count,
+            search,
+            table,
+            demo_cover: Arc::new(Image::from_bytes(
+                ImageFormat::Svg,
+                include_bytes!("../assets/demo-cover.svg").to_vec(),
+            )),
+            add_title,
+            add_barcode,
+            add_error: None,
+            session_added: 0,
+            text_scale: 1.0,
+            base_font_size: cx.theme().font_size,
             _subscriptions: vec![search_events, table_updates],
         }
     }
@@ -86,58 +113,171 @@ impl CatalogueApp {
         let stress = self.table.read(cx).delegate().desired_count == STRESS_ROWS;
         // The filters scroll and the footer stays pinned, so the text-size controls stay reachable
         // in a short window at large text sizes.
-        let nav = v_flex().id("sidebar-nav").test_support().flex_1().min_h_0().overflow_y_scroll().p_4().gap_2()
+        let nav = v_flex()
+            .id("sidebar-nav")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_4()
+            .gap_2()
             .child(Label::new("RUSTY / MEDIA").text_sm())
-            .child(div().mt_6().mb_2().text_xs().text_color(cx.theme().muted_foreground).child(Label::new("COLLECTION")))
-            .child(Button::new("filter-all").ghost().label("All media").selected(current.is_none()).w_full()
-                .on_click(cx.listener(|this, _, _, cx| this.filter(None, cx))))
+            .child(
+                div()
+                    .mt_6()
+                    .mb_2()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(Label::new("COLLECTION")),
+            )
+            .child(
+                Button::new("filter-all")
+                    .ghost()
+                    .label("All media")
+                    .selected(current.is_none())
+                    .w_full()
+                    .on_click(cx.listener(|this, _, _, cx| this.filter(None, cx))),
+            )
             .children(MediaType::ALL.into_iter().map(|kind| {
                 Button::new(SharedString::from(format!("filter-{}", kind.label())))
-                    .ghost().label(kind.label()).selected(current == Some(kind)).w_full()
+                    .ghost()
+                    .label(kind.label())
+                    .selected(current == Some(kind))
+                    .w_full()
                     .on_click(cx.listener(move |this, _, _, cx| this.filter(Some(kind), cx)))
             }));
-        let footer = v_flex().flex_shrink_0().px_4().pb_4().gap_2()
-            .child(div().id("text-size").role(Role::Status).test_support()
-                .aria_label(format!("Text size {}%", (self.text_scale * 100.).round()))
-                .text_xs().text_color(cx.theme().muted_foreground)
-                .child(Label::new(format!("Text size {}%", (self.text_scale * 100.).round()))))
-            .child(v_flex().gap_1()
-                .child(Button::new("text-smaller").ghost().small().w_full().label("Smaller text")
-                    .on_click(cx.listener(|this, _, window, cx| this.step_text_scale(-0.1, window, cx))))
-                .child(Button::new("text-larger").ghost().small().w_full().label("Larger text")
-                    .on_click(cx.listener(|this, _, window, cx| this.step_text_scale(0.1, window, cx)))))
+        let footer = v_flex()
+            .flex_shrink_0()
+            .px_4()
+            .pb_4()
+            .gap_2()
+            .child(
+                div()
+                    .id("text-size")
+                    .role(Role::Status)
+                    .test_support()
+                    .aria_label(format!("Text size {}%", (self.text_scale * 100.).round()))
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(Label::new(format!(
+                        "Text size {}%",
+                        (self.text_scale * 100.).round()
+                    ))),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        Button::new("text-smaller")
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .label("Smaller text")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.step_text_scale(-0.1, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("text-larger")
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .label("Larger text")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.step_text_scale(0.1, window, cx)
+                            })),
+                    ),
+            )
             .child(Label::new("Demo workspace").text_sm())
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(Label::new("Synthetic data · session only")))
-            .child(Button::new("stress-mode").ghost().small().w_full()
-                .label(if stress { "Back to normal demo size" } else { "Stress test: 100,000 rows" })
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_stress_mode(cx))));
-        v_flex().w(px(200.)).h_full().flex_shrink_0()
-            .bg(cx.theme().sidebar).border_r_1().border_color(cx.theme().border)
-            .child(nav).child(footer)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(Label::new("Synthetic data · session only")),
+            )
+            .child(
+                Button::new("stress-mode")
+                    .ghost()
+                    .small()
+                    .w_full()
+                    .label(if stress {
+                        "Back to normal demo size"
+                    } else {
+                        "Stress test: 100,000 rows"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_stress_mode(cx))),
+            );
+        v_flex()
+            .w(px(200.))
+            .h_full()
+            .flex_shrink_0()
+            .bg(cx.theme().sidebar)
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .child(nav)
+            .child(footer)
     }
 
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let table = self.table.read(cx);
         let data = table.delegate();
-        let item = table.selected_row().and_then(|row| data.rows.get(row)).map(|&ix| &data.items[ix]);
-        let panel = v_flex().id("detail-panel").size_full().p_5().gap_4().overflow_y_scroll()
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(Label::new("ITEM DETAILS")));
+        let item = table
+            .selected_row()
+            .and_then(|row| data.rows.get(row))
+            .map(|&ix| &data.items[ix]);
+        let panel = v_flex()
+            .id("detail-panel")
+            .size_full()
+            .p_5()
+            .gap_4()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(Label::new("ITEM DETAILS")),
+            );
         if let Some(item) = item {
             panel
-                .child(div().id("detail-cover").test_support().flex_shrink_0().w(px(176.)).h(px(176.))
-                    .child(img(self.demo_cover.clone()).size_full().rounded_lg()))
+                .child(
+                    div()
+                        .id("detail-cover")
+                        .test_support()
+                        .flex_shrink_0()
+                        .w(px(176.))
+                        .h(px(176.))
+                        .child(img(self.demo_cover.clone()).size_full().rounded_lg()),
+                )
                 .child(Label::new("Demo artwork").text_xs())
                 .child(Label::new(item.title.clone()).id("detail-title").text_xl())
                 .child(Label::new(item.creator.clone()).text_sm())
-                .child(Label::new(match item.year {
-                    Some(year) => format!("{} · {year} · {}", item.media_type.label(), item.format),
-                    None => format!("{} · {}", item.media_type.label(), item.format),
-                }).id("detail-meta").text_sm())
-                .child(div().border_t_1().border_color(cx.theme().border).pt_4().child(Label::new(item.description.clone()).text_sm()))
+                .child(
+                    Label::new(match item.year {
+                        Some(year) => {
+                            format!("{} · {year} · {}", item.media_type.label(), item.format)
+                        }
+                        None => format!("{} · {}", item.media_type.label(), item.format),
+                    })
+                    .id("detail-meta")
+                    .text_sm(),
+                )
+                .child(
+                    div()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .pt_4()
+                        .child(Label::new(item.description.clone()).text_sm()),
+                )
                 .child(Label::new(format!("Reference: {}", item.barcode)).text_xs())
-                .child(Label::new("This entry is synthetic. No user data has been opened.").text_xs())
+                .child(
+                    Label::new("This entry is synthetic. No user data has been opened.").text_xs(),
+                )
         } else {
-            panel.child(Label::new("Select an item to explore its details.").id("detail-empty").text_sm())
+            panel.child(
+                Label::new("Select an item to explore its details.")
+                    .id("detail-empty")
+                    .text_sm(),
+            )
         }
     }
 
@@ -168,7 +308,11 @@ impl CatalogueApp {
         let demo_rows = self.demo_rows;
         self.table.update(cx, |table, cx| {
             let data = table.delegate_mut();
-            data.desired_count = if data.desired_count == STRESS_ROWS { demo_rows } else { STRESS_ROWS };
+            data.desired_count = if data.desired_count == STRESS_ROWS {
+                demo_rows
+            } else {
+                STRESS_ROWS
+            };
             data.request(cx);
         });
     }
@@ -180,33 +324,82 @@ impl CatalogueApp {
     /// A small labelled form: each field has an accessible name, and validation errors are announced as alerts.
     fn open_add_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_error = None;
-        self.add_title.update(cx, |input, cx| input.set_value("", window, cx));
-        self.add_barcode.update(cx, |input, cx| input.set_value("", window, cx));
+        self.add_title
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.add_barcode
+            .update(cx, |input, cx| input.set_value("", window, cx));
         let view = cx.entity();
         window.open_dialog(cx, move |dialog, _, cx| {
             let app = view.read(cx);
             let error = app.add_error.clone();
             let save = view.clone();
             let confirm = view.clone();
-            dialog.title(Label::new("Add an item to the demo collection").id("add-dialog-title"))
-                .child(v_flex().gap_3()
-                    .child(Label::new("Items added here exist only for this session and are never saved.").text_sm())
-                    .child(v_flex().gap_1().child(Label::new("Title").text_sm())
-                        .child(Input::new(&app.add_title).id("add-title").aria_label("Title")))
-                    .child(v_flex().gap_1().child(Label::new("Barcode").text_sm())
-                        .child(Input::new(&app.add_barcode).id("add-barcode").aria_label("Barcode")))
-                    .children(error.map(|message| div().id("add-error").role(Role::Alert).test_support()
-                        .aria_label(message.clone()).text_sm().text_color(cx.theme().danger).child(Label::new(message)))))
-                .footer(h_flex().gap_2().justify_end()
-                    .child(Button::new("add-cancel").label("Cancel").on_click(|_, window, cx| window.close_dialog(cx)))
-                    .child(Button::new("add-save").primary().label("Add to demo collection")
-                        .on_click(move |_, window, cx| {
-                            if save.update(cx, |this, cx| this.add_item(window, cx)) { window.close_dialog(cx); }
-                        })))
+            dialog
+                .title(Label::new("Add an item to the demo collection").id("add-dialog-title"))
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            Label::new(
+                                "Items added here exist only for this session and are never saved.",
+                            )
+                            .text_sm(),
+                        )
+                        .child(
+                            v_flex().gap_1().child(Label::new("Title").text_sm()).child(
+                                Input::new(&app.add_title)
+                                    .id("add-title")
+                                    .aria_label("Title"),
+                            ),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(Label::new("Barcode").text_sm())
+                                .child(
+                                    Input::new(&app.add_barcode)
+                                        .id("add-barcode")
+                                        .aria_label("Barcode"),
+                                ),
+                        )
+                        .children(error.map(|message| {
+                            div()
+                                .id("add-error")
+                                .role(Role::Alert)
+                                .test_support()
+                                .aria_label(message.clone())
+                                .text_sm()
+                                .text_color(cx.theme().danger)
+                                .child(Label::new(message))
+                        })),
+                )
+                .footer(
+                    h_flex()
+                        .gap_2()
+                        .justify_end()
+                        .child(
+                            Button::new("add-cancel")
+                                .label("Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("add-save")
+                                .primary()
+                                .label("Add to demo collection")
+                                .on_click(move |_, window, cx| {
+                                    if save.update(cx, |this, cx| this.add_item(window, cx)) {
+                                        window.close_dialog(cx);
+                                    }
+                                }),
+                        ),
+                )
                 // Enter anywhere in the dialog validates too, and keeps the dialog open on an error.
-                .on_ok(move |_, window, cx| confirm.update(cx, |this, cx| this.add_item(window, cx)))
+                .on_ok(move |_, window, cx| {
+                    confirm.update(cx, |this, cx| this.add_item(window, cx))
+                })
         });
-        self.add_title.update(cx, |input, cx| input.focus(window, cx));
+        self.add_title
+            .update(cx, |input, cx| input.focus(window, cx));
     }
 
     /// Validates the form and adds the item. Returns whether the dialog may close.
@@ -216,7 +409,10 @@ impl CatalogueApp {
         let kind = barcode::detect(&code);
         self.add_error = if title.is_empty() {
             Some("Enter a title.".into())
-        } else if !matches!(kind, BarcodeType::Ean13 | BarcodeType::UpcA | BarcodeType::Isbn13 | BarcodeType::Isbn10) {
+        } else if !matches!(
+            kind,
+            BarcodeType::Ean13 | BarcodeType::UpcA | BarcodeType::Isbn13 | BarcodeType::Isbn10
+        ) {
             Some("Enter an EAN-13, UPC-A or ISBN barcode.".into())
         } else {
             None
@@ -228,14 +424,26 @@ impl CatalogueApp {
         }
         self.session_added += 1;
         let id = format!("session-{:06}", self.session_added);
-        let media_type = if matches!(kind, BarcodeType::Isbn13 | BarcodeType::Isbn10) { MediaType::Book } else { MediaType::Unknown };
-        let mut item = MediaSummary::new(id.clone(), title, "Added in this session (demo)".into(), media_type);
+        let media_type = if matches!(kind, BarcodeType::Isbn13 | BarcodeType::Isbn10) {
+            MediaType::Book
+        } else {
+            MediaType::Unknown
+        };
+        let mut item = MediaSummary::new(
+            id.clone(),
+            title,
+            "Added in this session (demo)".into(),
+            media_type,
+        );
         item.barcode = code;
         item.format = "Demo entry".into();
-        item.description = "Added through the demo form. It exists only for this session and is never saved.".into();
+        item.description =
+            "Added through the demo form. It exists only for this session and is never saved."
+                .into();
         item.reindex();
         // Clear a search or filter that would hide the new item, so it can be shown selected.
-        self.search.update(cx, |input, cx| input.set_value("", window, cx));
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
         self.table.update(cx, |table, cx| {
             let data = table.delegate_mut();
             data.query.text.clear();
@@ -260,67 +468,174 @@ impl CatalogueApp {
 }
 
 impl Focusable for CatalogueApp {
-    fn focus_handle(&self, _: &gpui_kit::App) -> FocusHandle { self.focus.clone() }
+    fn focus_handle(&self, _: &gpui_kit::App) -> FocusHandle {
+        self.focus.clone()
+    }
 }
 
 impl Render for CatalogueApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let data = self.table.read(cx).delegate();
         let status = format!("{} items", data.rows.len());
-        let timing = if data.busy { "Updating…".into() } else { format!("Query: {} ms", data.elapsed_ms) };
-        h_flex().size_full().key_context("CatalogueApp").track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| this.focus_search(window, cx)))
+        let timing = if data.busy {
+            "Updating…".into()
+        } else {
+            format!("Query: {} ms", data.elapsed_ms)
+        };
+        h_flex()
+            .size_full()
+            .key_context("CatalogueApp")
+            .track_focus(&self.focus)
+            .on_action(
+                cx.listener(|this, _: &FocusSearch, window, cx| this.focus_search(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &ShowHelp, window, cx| this.show_help(window, cx)))
-            .on_action(cx.listener(|this, _: &MoveToResults, window, cx| this.move_to_results(window, cx)))
-            .bg(cx.theme().background).text_color(cx.theme().foreground)
+            .on_action(
+                cx.listener(|this, _: &MoveToResults, window, cx| this.move_to_results(window, cx)),
+            )
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
             .child(self.sidebar(cx))
-            .child(v_flex().flex_1().min_w_0().h_full()
-                .child(h_flex().p_5().gap_4().justify_between()
-                    .child(v_flex().gap_1().child(Label::new("Your collection").text_2xl())
-                        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(Label::new("A place for every album, film, book and game."))))
-                    .child(h_flex().gap_2()
-                        .child(Button::new("add-item").label("Add item").small()
-                            .on_click(cx.listener(|this, _, window, cx| this.open_add_item(window, cx))))
-                        .child(Button::new("help").label("Help").small()
-                            .on_click(cx.listener(|this, _, window, cx| this.show_help(window, cx))))
-                        .child(Button::new("toggle-theme").label("Light / dark").small()
-                        .on_click(|_, window, cx| {
-                            let mode = if cx.theme().is_dark() { ThemeMode::Light } else { ThemeMode::Dark };
-                            Theme::change(mode, Some(window), cx);
-                        }))))
-                .child(h_flex().px_5().pb_4().gap_2()
-                    .child(div().flex_1().child(Input::new(&self.search).id("search").aria_label("Search collection")))
-                    .child(Button::new("clear-search").label("Clear search")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.search.update(cx, |input, cx| input.set_value("", window, cx));
-                            this.table.update(cx, |table, cx| {
-                                table.delegate_mut().query.text.clear();
-                                table.delegate_mut().request(cx);
-                            });
-                        }))))
-                .child(div().flex_1().min_h_0().child(h_resizable("collection-split")
-                    .child(resizable_panel().size_range(px(300.)..px(3000.)).child(div().size_full().px_5().child(DataTable::new(&self.table).stripe(true)
-                        // Kit's rows are a fixed 32 px; scale them with the text so descenders are not clipped.
-                        .with_size(Size::Size(px(32.) * self.text_scale)))))
-                    .child(resizable_panel().size(px(300.)).size_range(px(240.)..px(600.)).child(self.detail(cx)))))
-                .child(h_flex().p_4().justify_between().border_t_1().border_color(cx.theme().border)
-                    .child(div().id("collection-status").role(Role::Status).test_support().aria_label(status.clone()).child(Label::new(status)))
-                    .child(div().text_sm().text_color(cx.theme().muted_foreground).child(Label::new(timing)))))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        h_flex()
+                            .p_5()
+                            .gap_4()
+                            .justify_between()
+                            .child(
+                                v_flex()
+                                    .gap_1()
+                                    .child(Label::new("Your collection").text_2xl())
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(Label::new(
+                                                "A place for every album, film, book and game.",
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("add-item").label("Add item").small().on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.open_add_item(window, cx)
+                                            }),
+                                        ),
+                                    )
+                                    .child(Button::new("help").label("Help").small().on_click(
+                                        cx.listener(|this, _, window, cx| {
+                                            this.show_help(window, cx)
+                                        }),
+                                    ))
+                                    .child(
+                                        Button::new("toggle-theme")
+                                            .label("Light / dark")
+                                            .small()
+                                            .on_click(|_, window, cx| {
+                                                let mode = if cx.theme().is_dark() {
+                                                    ThemeMode::Light
+                                                } else {
+                                                    ThemeMode::Dark
+                                                };
+                                                Theme::change(mode, Some(window), cx);
+                                            }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .px_5()
+                            .pb_4()
+                            .gap_2()
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&self.search)
+                                        .id("search")
+                                        .aria_label("Search collection"),
+                                ),
+                            )
+                            .child(Button::new("clear-search").label("Clear search").on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.search
+                                        .update(cx, |input, cx| input.set_value("", window, cx));
+                                    this.table.update(cx, |table, cx| {
+                                        table.delegate_mut().query.text.clear();
+                                        table.delegate_mut().request(cx);
+                                    });
+                                }),
+                            )),
+                    )
+                    .child(
+                        div().flex_1().min_h_0().child(
+                            h_resizable("collection-split")
+                                .child(
+                                    resizable_panel().size_range(px(300.)..px(3000.)).child(
+                                        div().size_full().px_5().child(
+                                            DataTable::new(&self.table)
+                                                .stripe(true)
+                                                // Kit's rows are a fixed 32 px; scale them with the text so descenders are not clipped.
+                                                .with_size(Size::Size(px(32.) * self.text_scale)),
+                                        ),
+                                    ),
+                                )
+                                .child(
+                                    resizable_panel()
+                                        .size(px(300.))
+                                        .size_range(px(240.)..px(600.))
+                                        .child(self.detail(cx)),
+                                ),
+                        ),
+                    )
+                    .child(
+                        h_flex()
+                            .p_4()
+                            .justify_between()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                div()
+                                    .id("collection-status")
+                                    .role(Role::Status)
+                                    .test_support()
+                                    .aria_label(status.clone())
+                                    .child(Label::new(status)),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(Label::new(timing)),
+                            ),
+                    ),
+            )
     }
 }
 
 #[cfg(all(test, feature = "ui-tests"))]
 mod tests {
     use super::CatalogueApp;
-    use gpui_kit::{AppContext, Entity, ScrollDelta, TestAppContext, WindowHandle, base, point, px, size, test::TestWindowExt};
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
+    use gpui_kit::{
+        AppContext, Entity, ScrollDelta, TestAppContext, WindowHandle, base, point, px, size,
+        test::TestWindowExt,
+    };
 
     fn mount(cx: &mut TestAppContext) -> WindowHandle<base::Root> {
         mount_view(cx).0
     }
 
     fn mount_view(cx: &mut TestAppContext) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
-        cx.update(|cx| { gpui_kit::init(cx); super::bind_keys(cx); });
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            super::bind_keys(cx);
+        });
         let mut content = None;
         let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
             let view = cx.new(|cx| CatalogueApp::new(8, window, cx));
@@ -331,7 +646,9 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn searching_unicode_updates_results_and_retains_input_across_theme_change(cx: &mut TestAppContext) {
+    fn searching_unicode_updates_results_and_retains_input_across_theme_change(
+        cx: &mut TestAppContext,
+    ) {
         let handle = mount(cx);
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
@@ -339,80 +656,108 @@ mod tests {
             assert_eq!(window.find("collection-status").label(), Some("8 items"));
             window.click("search", cx);
             window.input("BJÖRK", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
             window.click("toggle-theme", cx);
             assert_eq!(window.find("search").value(), Some("BJÖRK"));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
-    fn category_filter_and_clear_search_have_real_empty_and_recovery_states(cx: &mut TestAppContext) {
+    fn category_filter_and_clear_search_have_real_empty_and_recovery_states(
+        cx: &mut TestAppContext,
+    ) {
         let handle = mount(cx);
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             window.click("filter-Music", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("2 items"));
             window.click("search", cx);
             window.input("no such title", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("0 items"));
             window.click("clear-search", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("2 items"));
             assert_eq!(window.find("search").value(), Some(""));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
-    fn detail_and_selection_follow_identity_after_sort_and_clear_when_hidden(cx: &mut TestAppContext) {
+    fn detail_and_selection_follow_identity_after_sort_and_clear_when_hidden(
+        cx: &mut TestAppContext,
+    ) {
         let (handle, view) = mount_view(cx);
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             view.read(cx).table.clone().update(cx, |table, cx| {
-                let row = table.delegate().rows.iter().position(|&ix| table.delegate().items[ix].id == "demo-000000").unwrap();
+                let row = table
+                    .delegate()
+                    .rows
+                    .iter()
+                    .position(|&ix| table.delegate().items[ix].id == "demo-000000")
+                    .unwrap();
                 table.set_selected_row(row, cx);
             });
             window.render_frame(cx);
             assert_eq!(window.find("detail-title").value(), Some("Kind of Blue"));
             view.read(cx).table.clone().update(cx, |table, cx| {
-                table.delegate_mut().perform_sort(0, ColumnSort::Descending, window, cx);
+                table
+                    .delegate_mut()
+                    .perform_sort(0, ColumnSort::Descending, window, cx);
             });
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             let table = view.read(cx).table.read(cx);
             let data = table.delegate();
             assert!(data.query.descending);
-            assert_eq!(data.items[data.rows[table.selected_row().unwrap()]].id, "demo-000000");
+            assert_eq!(
+                data.items[data.rows[table.selected_row().unwrap()]].id,
+                "demo-000000"
+            );
             window.render_frame(cx);
             assert_eq!(window.find("detail-title").value(), Some("Kind of Blue"));
             window.click("filter-Book", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             assert!(view.read(cx).table.read(cx).selected_row().is_none());
             window.render_frame(cx);
-            assert_eq!(window.find("detail-empty").value(), Some("Select an item to explore its details."));
-        }).unwrap();
+            assert_eq!(
+                window.find("detail-empty").value(),
+                Some("Select an item to explore its details.")
+            );
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
-    fn latest_query_wins_when_inputs_change_before_background_work_finishes(cx: &mut TestAppContext) {
+    fn latest_query_wins_when_inputs_change_before_background_work_finishes(
+        cx: &mut TestAppContext,
+    ) {
         let handle = mount(cx);
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
@@ -423,13 +768,15 @@ mod tests {
             window.click("search", cx);
             window.input("BJÖRK", cx);
             window.click("filter-Music", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
             assert_eq!(window.find("search").value(), Some("BJÖRK"));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -443,12 +790,16 @@ mod tests {
             assert_eq!(window.find("search").focused(), Some(true));
             window.input("Miles", cx);
             window.click("help", cx);
-            assert_eq!(window.find("help-title").value(), Some("Welcome to the desktop preview"));
+            assert_eq!(
+                window.find("help-title").value(),
+                Some("Welcome to the desktop preview")
+            );
             window.press("escape", cx);
             assert_eq!(window.find("search").value(), Some("Miles"));
             window.press("secondary-f", cx);
             assert_eq!(window.find("search").focused(), Some(true));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -475,13 +826,17 @@ mod tests {
             assert_eq!(window.find("add-barcode").focused(), Some(true));
             window.input("12345", cx);
             window.click("add-save", cx);
-            assert_eq!(window.find("add-error").label(), Some("Enter an EAN-13, UPC-A or ISBN barcode."));
+            assert_eq!(
+                window.find("add-error").label(),
+                Some("Enter an EAN-13, UPC-A or ISBN barcode.")
+            );
             assert_eq!(window.find("add-title").value(), Some("Test Pressing"));
 
             window.press("escape", cx);
             assert!(window.try_find("add-title").is_none());
             assert_eq!(window.find("collection-status").label(), Some("8 items"));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -502,7 +857,8 @@ mod tests {
             assert_eq!(window.find("add-save").focused(), Some(true));
             window.press("enter", cx);
             assert!(window.try_find("add-title").is_none());
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -513,16 +869,19 @@ mod tests {
             window.input("9780141036144", cx);
             window.press("enter", cx);
             assert!(window.try_find("add-title").is_none());
-        }).unwrap();
+        })
+        .unwrap();
         // Focus returns to the opener once the closing animation ends.
-        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("10 items"));
             window.press("secondary-f", cx);
             assert_eq!(window.find("search").focused(), Some(true));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -534,7 +893,8 @@ mod tests {
             window.click("filter-Music", cx);
             window.click("search", cx);
             window.input("Miles", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -544,14 +904,16 @@ mod tests {
             window.click("add-barcode", cx);
             window.input("9780141036144", cx);
             window.click("add-save", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("9 items"));
             assert_eq!(window.find("search").value(), Some(""));
             assert_eq!(window.find("detail-title").value(), Some("Test Pressing"));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -566,21 +928,27 @@ mod tests {
             window.input("978-0-14-103614-4", cx);
             window.click("add-save", cx);
             assert!(window.try_find("add-title").is_none());
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("9 items"));
             assert_eq!(window.find("detail-title").value(), Some("Test Pressing"));
             // No year is known, so none is shown (not "0").
-            assert_eq!(window.find("detail-meta").value(), Some("Book · Demo entry"));
+            assert_eq!(
+                window.find("detail-meta").value(),
+                Some("Book · Demo entry")
+            );
             let table = view.read(cx).table.read(cx);
-            let item = &table.delegate().items[table.delegate().rows[table.selected_row().unwrap()]];
+            let item =
+                &table.delegate().items[table.delegate().rows[table.selected_row().unwrap()]];
             assert_eq!(item.id, "session-000001");
             assert_eq!(item.barcode, "9780141036144");
             assert_eq!(item.media_type, scanner_domain::catalogue::MediaType::Book);
             assert_eq!(item.creator, "Added in this session (demo)");
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -591,9 +959,13 @@ mod tests {
             window.render_frame(cx);
             assert!(window.try_find("help-title").is_none());
             window.press("f1", cx);
-            assert_eq!(window.find("help-title").value(), Some("Welcome to the desktop preview"));
+            assert_eq!(
+                window.find("help-title").value(),
+                Some("Welcome to the desktop preview")
+            );
             assert_eq!(window.find("search").focused(), Some(false));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -603,7 +975,8 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             window.click("filter-Music", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -618,32 +991,43 @@ mod tests {
             window.press("up", cx);
             window.render_frame(cx);
             assert_eq!(window.find("detail-title").value(), Some("Homogenic"));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
-    fn stress_mode_switches_between_demo_size_and_one_hundred_thousand_rows(cx: &mut TestAppContext) {
+    fn stress_mode_switches_between_demo_size_and_one_hundred_thousand_rows(
+        cx: &mut TestAppContext,
+    ) {
         let handle = mount(cx);
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             window.click("stress-mode", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("collection-status").label(), Some("100000 items"));
+            assert_eq!(
+                window.find("collection-status").label(),
+                Some("100000 items")
+            );
             window.click("stress-mode", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("8 items"));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
-    fn down_during_ime_composition_stays_in_search_then_moves_after_commit(cx: &mut TestAppContext) {
+    fn down_during_ime_composition_stays_in_search_then_moves_after_commit(
+        cx: &mut TestAppContext,
+    ) {
         use gpui_kit::{ElementInputHandler, test::TestInput};
         let (handle, view) = mount_view(cx);
         cx.run_until_parked();
@@ -652,22 +1036,28 @@ mod tests {
             window.press("secondary-f", cx);
             let search = view.read(cx).search.clone();
             let bounds = window.find("search").bounds();
-            TestInput::new(ElementInputHandler::new(bounds, search.clone()), window).compose_text(None, "せん", None, cx);
+            TestInput::new(ElementInputHandler::new(bounds, search.clone()), window)
+                .compose_text(None, "せん", None, cx);
             assert!(search.read(cx).is_composing());
             window.press("down", cx);
             window.render_frame(cx);
             assert_eq!(window.find("search").focused(), Some(true));
             assert!(view.read(cx).table.read(cx).selected_row().is_none());
             TestInput::new(ElementInputHandler::new(bounds, search), window).commit_text("千", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
             window.press("down", cx);
             window.render_frame(cx);
-            assert_eq!(window.find("detail-title").value(), Some("千と千尋の神隠し"));
-        }).unwrap();
+            assert_eq!(
+                window.find("detail-title").value(),
+                Some("千と千尋の神隠し")
+            );
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -680,17 +1070,24 @@ mod tests {
             window.input("Kind", cx);
             window.press("secondary-a", cx);
             window.press("secondary-c", cx);
-            assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("Kind"));
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("Kind")
+            );
             window.click("clear-search", cx);
             window.press("secondary-f", cx);
             window.press("secondary-v", cx);
             assert_eq!(window.find("search").value(), Some("Kind"));
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -703,46 +1100,89 @@ mod tests {
             window.click("text-smaller", cx);
             assert_eq!(window.find("text-size").label(), Some("Text size 100%"));
             // Flutter's text_scale_factor runs from 1.0 to 1.6; extra presses stay at the limit.
-            for _ in 0..8 { window.click("text-larger", cx); }
+            for _ in 0..8 {
+                window.click("text-larger", cx);
+            }
             window.render_frame(cx);
             assert_eq!(window.find("text-size").label(), Some("Text size 160%"));
             assert_eq!(window.rem_size(), px(25.6));
             let bounds = window.bounds();
-            for id in ["search", "collection-status", "filter-all", "add-item", "text-smaller", "text-larger"] {
+            for id in [
+                "search",
+                "collection-status",
+                "filter-all",
+                "add-item",
+                "text-smaller",
+                "text-larger",
+            ] {
                 let element = window.find(id);
                 assert!(element.visible(), "{id} hidden at 160%");
-                assert!(element.bounds().bottom() <= bounds.size.height && element.bounds().right() <= bounds.size.width, "{id} outside the window at 160%");
+                assert!(
+                    element.bounds().bottom() <= bounds.size.height
+                        && element.bounds().right() <= bounds.size.width,
+                    "{id} outside the window at 160%"
+                );
             }
             // The filter list scrolls when it no longer fits above the pinned footer.
-            window.scroll("sidebar-nav", ScrollDelta::Pixels(point(px(0.), px(-400.))), cx);
+            window.scroll(
+                "sidebar-nav",
+                ScrollDelta::Pixels(point(px(0.), px(-400.))),
+                cx,
+            );
             window.render_frame(cx);
             let last = window.find("filter-Unknown");
-            assert!(last.visible() && last.bounds().bottom() <= bounds.size.height, "the last filter must scroll into view at 160%");
-            window.scroll("sidebar-nav", ScrollDelta::Pixels(point(px(0.), px(400.))), cx);
+            assert!(
+                last.visible() && last.bounds().bottom() <= bounds.size.height,
+                "the last filter must scroll into view at 160%"
+            );
+            window.scroll(
+                "sidebar-nav",
+                ScrollDelta::Pixels(point(px(0.), px(400.))),
+                cx,
+            );
             window.render_frame(cx);
             // Found in the real window at 160%: rows clipped descenders, the cover collapsed and the
             // Larger button overflowed the sidebar.
             let row = window.find(("row", 0usize)).bounds().size.height;
-            assert!(row >= window.rem_size() * 1.5, "table rows must grow with the text ({row:?})");
-            assert!(window.find(("col-header", 0usize)).bounds().size.height >= window.rem_size() * 1.5, "the header must grow with the text");
+            assert!(
+                row >= window.rem_size() * 1.5,
+                "table rows must grow with the text ({row:?})"
+            );
+            assert!(
+                window.find(("col-header", 0usize)).bounds().size.height >= window.rem_size() * 1.5,
+                "the header must grow with the text"
+            );
             window.click("filter-all", cx);
             window.press("secondary-f", cx);
             window.press("down", cx);
             window.render_frame(cx);
-            assert_eq!(window.find("detail-cover").bounds().size.height, px(176.), "the cover must keep its size");
-            assert!(window.find("text-larger").bounds().right() <= px(200.), "Larger must stay inside the sidebar");
+            assert_eq!(
+                window.find("detail-cover").bounds().size.height,
+                px(176.),
+                "the cover must keep its size"
+            );
+            assert!(
+                window.find("text-larger").bounds().right() <= px(200.),
+                "Larger must stay inside the sidebar"
+            );
             window.click("add-item", cx);
             for id in ["add-title", "add-barcode", "add-save", "add-cancel"] {
                 let element = window.find(id);
                 assert!(element.visible(), "{id} hidden at 160%");
-                assert!(element.bounds().bottom() <= bounds.size.height, "{id} below the window at 160%");
+                assert!(
+                    element.bounds().bottom() <= bounds.size.height,
+                    "{id} below the window at 160%"
+                );
             }
             window.press("escape", cx);
-            for _ in 0..8 { window.click("text-smaller", cx); }
+            for _ in 0..8 {
+                window.click("text-smaller", cx);
+            }
             window.render_frame(cx);
             assert_eq!(window.find("text-size").label(), Some("Text size 100%"));
             assert_eq!(window.rem_size(), px(16.));
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -759,9 +1199,13 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(window.find("text-size").label(), Some("Text size 160%"));
             for id in ["text-smaller", "text-larger"] {
-                assert!(window.find(id).bounds().bottom() <= window.bounds().size.height, "{id} below the window at 160%");
+                assert!(
+                    window.find(id).bounds().bottom() <= window.bounds().size.height,
+                    "{id} below the window at 160%"
+                );
             }
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -772,7 +1216,8 @@ mod tests {
             window.render_frame(cx);
             window.click("search", cx);
             window.input("Miles", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
         cx.simulate_window_scale_factor_change(handle.into(), 2.0);
         cx.run_until_parked();
@@ -782,11 +1227,13 @@ mod tests {
             assert!(window.find("filter-Music").visible());
             assert!(window.find("collection-status").visible());
             window.click("filter-Music", cx);
-        }).unwrap();
+        })
+        .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
-        }).unwrap();
+        })
+        .unwrap();
     }
 }

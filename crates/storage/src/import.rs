@@ -38,8 +38,14 @@ pub enum ImportError {
     StagingExists(PathBuf),
     #[error("the backup changed while it was being copied")]
     SourceChanged,
-    #[error("table {table}: {missing} source rows are missing from the staging copy and {extra} rows differ or are extra")]
-    Mismatch { table: String, missing: u64, extra: u64 },
+    #[error(
+        "table {table}: {missing} source rows are missing from the staging copy and {extra} rows differ or are extra"
+    )]
+    Mismatch {
+        table: String,
+        missing: u64,
+        extra: u64,
+    },
     #[error("the disk is full; the import stopped and nothing was kept")]
     DiskFull,
     #[error("the import was cancelled; nothing was kept")]
@@ -83,7 +89,11 @@ pub fn import_snapshot(source: &Path, workspace: &Path) -> Result<ImportReport, 
 
 /// `import_snapshot` with progress reports, cancellation and (for tests) a page limit.
 /// Any failure after the staging file is created removes it, so nothing half-built is left.
-pub fn import_snapshot_with(source: &Path, workspace: &Path, options: &ImportOptions) -> Result<ImportReport, ImportError> {
+pub fn import_snapshot_with(
+    source: &Path,
+    workspace: &Path,
+    options: &ImportOptions,
+) -> Result<ImportReport, ImportError> {
     let snapshot = inspect_snapshot(source)?;
     let staging = workspace.join(STAGING);
     if staging.exists() {
@@ -99,14 +109,21 @@ pub fn import_snapshot_with(source: &Path, workspace: &Path, options: &ImportOpt
             return Err(ImportError::SourceChanged);
         }
         for stale in [&partial, &journal] {
-            if stale.exists() { std::fs::remove_file(stale)?; }
+            if stale.exists() {
+                std::fs::remove_file(stale)?;
+            }
         }
         let (copied, relationship_warnings) = build_staging(&partial, &copy, options)?;
         // The checksum and the report come before the rename, so a failure in either leaves nothing staged.
         if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
             return Err(ImportError::SourceChanged);
         }
-        let report = ImportReport { snapshot: snapshot.clone(), staging: staging.clone(), tables: copied, relationship_warnings };
+        let report = ImportReport {
+            snapshot: snapshot.clone(),
+            staging: staging.clone(),
+            tables: copied,
+            relationship_warnings,
+        };
         write_report(&workspace.join(REPORT), &report)?;
         std::fs::rename(&partial, &staging)?;
         Ok(report)
@@ -116,13 +133,18 @@ pub fn import_snapshot_with(source: &Path, workspace: &Path, options: &ImportOpt
         for leftover in [&partial, &journal, &copy] {
             let _ = std::fs::remove_file(leftover);
         }
-        if is_disk_full(&e) { ImportError::DiskFull } else { e }
+        if is_disk_full(&e) {
+            ImportError::DiskFull
+        } else {
+            e
+        }
     })
 }
 
 /// SQLite's SQLITE_FULL or the operating system's "no space left on device".
 fn is_disk_full(e: &ImportError) -> bool {
-    let sqlite_full = |s: &rusqlite::Error| s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull);
+    let sqlite_full =
+        |s: &rusqlite::Error| s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull);
     match e {
         ImportError::Sqlite(s) => sqlite_full(s),
         ImportError::Io(io) => io.kind() == std::io::ErrorKind::StorageFull,
@@ -132,24 +154,42 @@ fn is_disk_full(e: &ImportError) -> bool {
 }
 
 /// Builds the staging database at `partial` from the workspace copy: copy, compare, check.
-fn build_staging(partial: &Path, copy: &Path, options: &ImportOptions) -> Result<(Vec<CopiedTable>, Vec<String>), ImportError> {
+fn build_staging(
+    partial: &Path,
+    copy: &Path,
+    options: &ImportOptions,
+) -> Result<(Vec<CopiedTable>, Vec<String>), ImportError> {
     let mut conn = crate::open(partial)?;
     if let Some(pages) = options.page_limit {
-        let _: i64 = conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |r| r.get(0))?;
+        let _: i64 = conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |r| {
+            r.get(0)
+        })?;
     }
     conn.execute("ATTACH DATABASE ?1 AS src", [immutable_uri(copy)])?;
 
     let expected = Connection::open_in_memory()?;
     expected.execute_batch(crate::schema::FLUTTER_27_SQL)?;
-    let tables: Vec<(String, Vec<String>)> = tables(&expected)?.into_iter().filter(|(n, _)| n != FTS_TABLE).collect();
+    let tables: Vec<(String, Vec<String>)> = tables(&expected)?
+        .into_iter()
+        .filter(|(n, _)| n != FTS_TABLE)
+        .collect();
 
     let tx = conn.transaction()?;
     for (done, (name, columns)) in tables.iter().enumerate() {
         // Identifiers come from our own schema, never from the backup.
-        let list = columns.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
+        let list = columns
+            .iter()
+            .map(|c| format!("\"{c}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
         tx.execute(&format!("INSERT INTO main.\"{name}\" ({list}) SELECT {list} FROM src.\"{name}\" ORDER BY rowid"), [])?;
-        if let Some(report) = options.progress { report(done + 1, tables.len()); }
-        if options.cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) {
+        if let Some(report) = options.progress {
+            report(done + 1, tables.len());
+        }
+        if options
+            .cancel
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst))
+        {
             return Err(ImportError::Cancelled);
         }
     }
@@ -157,17 +197,32 @@ fn build_staging(partial: &Path, copy: &Path, options: &ImportOptions) -> Result
 
     let mut copied = Vec::new();
     for (name, columns) in &tables {
-        let typed = columns.iter().map(|c| format!("\"{c}\", typeof(\"{c}\")")).collect::<Vec<_>>().join(", ");
+        let typed = columns
+            .iter()
+            .map(|c| format!("\"{c}\", typeof(\"{c}\")"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let diff = |from: &str, minus: &str| -> rusqlite::Result<u64> {
             conn.query_row(&format!("SELECT count(*) FROM (SELECT {typed} FROM {from}.\"{name}\" EXCEPT SELECT {typed} FROM {minus}.\"{name}\")"), [], |r| r.get::<_, i64>(0)).map(|n| n as u64)
         };
         let (missing, extra) = (diff("src", "main")?, diff("main", "src")?);
-        let count = |db: &str| conn.query_row(&format!("SELECT count(*) FROM {db}.\"{name}\""), [], |r| r.get::<_, i64>(0));
+        let count = |db: &str| {
+            conn.query_row(&format!("SELECT count(*) FROM {db}.\"{name}\""), [], |r| {
+                r.get::<_, i64>(0)
+            })
+        };
         let rows = count("main")?;
         if missing + extra > 0 || rows != count("src")? {
-            return Err(ImportError::Mismatch { table: name.clone(), missing, extra });
+            return Err(ImportError::Mismatch {
+                table: name.clone(),
+                missing,
+                extra,
+            });
         }
-        copied.push(CopiedTable { name: name.clone(), rows: rows as u64 });
+        copied.push(CopiedTable {
+            name: name.clone(),
+            rows: rows as u64,
+        });
     }
     conn.execute("DETACH DATABASE src", [])?;
 
@@ -175,10 +230,21 @@ fn build_staging(partial: &Path, copy: &Path, options: &ImportOptions) -> Result
     if integrity != "ok" {
         return Err(ImportError::StagingCheck(integrity));
     }
-    conn.execute(&format!("INSERT INTO {FTS_TABLE} ({FTS_TABLE}) VALUES ('integrity-check')"), [])
-        .map_err(|e| ImportError::StagingCheck(format!("full-text index: {e}")))?;
-    let relationship_warnings = conn.prepare("SELECT \"table\", rowid, parent FROM pragma_foreign_key_check")?
-        .query_map([], |r| Ok(format!("{} row {} refers to a missing {} row", r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?
+    conn.execute(
+        &format!("INSERT INTO {FTS_TABLE} ({FTS_TABLE}) VALUES ('integrity-check')"),
+        [],
+    )
+    .map_err(|e| ImportError::StagingCheck(format!("full-text index: {e}")))?;
+    let relationship_warnings = conn
+        .prepare("SELECT \"table\", rowid, parent FROM pragma_foreign_key_check")?
+        .query_map([], |r| {
+            Ok(format!(
+                "{} row {} refers to a missing {} row",
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?
+            ))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok((copied, relationship_warnings))
 }
@@ -195,6 +261,9 @@ fn write_report(path: &Path, report: &ImportReport) -> Result<(), ImportError> {
         "warnings": report.snapshot.warnings,
         "relationship_warnings": report.relationship_warnings,
     });
-    std::fs::write(path, serde_json::to_string_pretty(&json).unwrap_or_default())?;
+    std::fs::write(
+        path,
+        serde_json::to_string_pretty(&json).unwrap_or_default(),
+    )?;
     Ok(())
 }

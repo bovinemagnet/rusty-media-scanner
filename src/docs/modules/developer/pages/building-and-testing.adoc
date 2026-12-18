@@ -315,9 +315,10 @@ The results and the resulting decisions are recorded in `docs/decisions/0003-pha
 
 == Formatting
 
-The existing code is not formatted with rustfmt, and there is no `rustfmt.toml`.
-Do not run `cargo fmt` across the workspace, because it would rewrite every file.
-Match the existing dense style instead.
+The workspace is formatted with rustfmt's defaults; there is no `rustfmt.toml`.
+Run `cargo fmt --all` before committing.
+CI runs `cargo fmt --all --check` on macOS and fails on any difference.
+The standalone `spikes/` workspaces are not covered.
 
 == Building this documentation
 
