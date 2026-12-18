@@ -37,6 +37,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 7. **Snapshot inspection never writes (P1.4, steps 1–2).** `inspect_snapshot` works like this:
    - It reads the file's bytes once, for the SHA-256 checksum and size.
    - It then opens the file through an SQLite `immutable=1` URI, so SQLite takes no lock and writes no journal or WAL file. That also means a backup on read-only media can be inspected.
+   - Before opening, it refuses a non-empty `-wal` or `-journal` file beside the backup. `immutable=1` would ignore it, so a copy of a live database could pass with stale or torn content. Flutter's Backup screen writes with `VACUUM INTO` (`lib/data/services/backup_service.dart`), so a genuine backup never has one. A WAL-mode header with no `-wal` file is complete, and is accepted.
    - It checks, in order: the header, the application id, Flutter's `user_version` (26–27 only), SQLite's `integrity_check`, and every table and column of schema 27.
    - A missing table or column fails the inspection by name.
    - Unknown tables and columns become warnings that say they will not be imported. Rust schema 1 has nowhere to put them, and a genuine schema-26 or schema-27 backup has none.
@@ -55,7 +56,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 `crates/storage/tests/snapshot.rs` checks the inspector:
 - the populated schema-26 snapshot against `manifest.json`, an independent oracle for row and soft-delete counts, with the file unchanged and no sidecar files afterwards;
 - that an empty schema-27 database is accepted;
-- refusal of newer, older, non-SQLite, missing, truncated, Rust and foreign files;
+- refusal of newer, older, non-SQLite, missing, truncated, Rust and foreign files, and of a copy with a non-empty `-wal` or `-journal` beside it (an empty one, or a checkpointed WAL-mode file, is accepted);
 - that damage only `integrity_check` can see (an index that no longer matches its rows) is reported;
 - that missing tables and columns are named, and that unknown ones become warnings.
 

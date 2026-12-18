@@ -33,6 +33,7 @@ It reads the bytes once for a SHA-256 checksum and the size, then opens the file
 It refuses, in this order:
 
 . A file that is not SQLite (bad or short header), or that does not exist.
+. A copy with unapplied changes: a non-empty `-wal` or `-journal` file beside it. An `immutable=1` open would ignore it, so the file alone could be stale. The message asks for a backup made with MyMediaScanner's Backup screen, which uses `VACUUM INTO` and so never leaves such files.
 . A Rusty Media Scanner database (application ID "RMS1").
 . Another application's database (any other non-zero application ID).
 . A file with no schema version.
@@ -41,6 +42,7 @@ It refuses, in this order:
 . A file missing any table or column of schema 27. The error names each one, for example `tags.colour`.
 
 A corrupt-database error from SQLite at any step is reported as damage too.
+A file whose header says WAL mode but has no `-wal` beside it is complete, and is accepted.
 
 Unknown extra tables and columns do not fail the inspection.
 They become warnings that they will not be imported, for the import preview.

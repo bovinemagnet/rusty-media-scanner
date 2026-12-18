@@ -102,6 +102,33 @@ fn damage_that_only_the_integrity_check_sees_is_reported() {
 }
 
 #[test]
+fn a_copy_with_unapplied_journal_or_wal_content_is_refused() {
+    // `immutable=1` would ignore these files, so a copied live database could pass with stale content.
+    for sidecar in ["-wal", "-journal"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = copy_snapshot(dir.path());
+        let extra = PathBuf::from(format!("{}{sidecar}", path.display()));
+        std::fs::write(&extra, b"pending pages").unwrap();
+        match inspect_snapshot(&path) { Err(SnapshotError::Incomplete(msg)) => assert!(msg.contains(sidecar), "{msg}"), other => panic!("{sidecar}: {other:?}") }
+        // An empty sidecar holds nothing to apply.
+        std::fs::write(&extra, b"").unwrap();
+        assert!(inspect_snapshot(&path).is_ok(), "{sidecar} empty");
+    }
+}
+
+#[test]
+fn a_checkpointed_wal_mode_file_without_a_wal_is_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = copy_snapshot(dir.path());
+    let conn = Connection::open(&path).unwrap();
+    let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
+    drop(conn); // closing checkpoints and removes the -wal and -shm files
+    assert_eq!(std::fs::read(&path).unwrap()[18], 2, "header says WAL");
+    assert!(sidecars(&path).is_empty());
+    assert_eq!(inspect_snapshot(&path).unwrap().table("media_items").unwrap().rows, 8);
+}
+
+#[test]
 fn rust_and_foreign_databases_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let ours = dir.path().join("library.sqlite");

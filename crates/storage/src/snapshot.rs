@@ -39,6 +39,8 @@ pub enum SnapshotError {
     Io(#[from] std::io::Error),
     #[error("not an SQLite database")]
     NotSqlite,
+    #[error("the copy is incomplete: {0} beside it holds changes not yet in the file. Make a backup with MyMediaScanner's Backup screen instead")]
+    Incomplete(String),
     #[error("the database is damaged: {0}")]
     Corrupt(String),
     #[error("this is a Rusty Media Scanner database, not a MyMediaScanner backup")]
@@ -57,13 +59,21 @@ pub enum SnapshotError {
 
 /// Inspects a snapshot without writing to it: no journal, WAL or lock file is created.
 ///
-/// Checks, in order: the SQLite header, the application id, Flutter's schema version, SQLite's
+/// Checks, in order: the SQLite header, that no non-empty `-wal` or `-journal` sits beside it
+/// (`immutable=1` would ignore one), the application id, Flutter's schema version, SQLite's
 /// integrity check, and that every table and column of schema 27 is present. Extra tables and
 /// columns are reported as warnings so the import preview can show what will be left behind.
 pub fn inspect_snapshot(path: &Path) -> Result<SnapshotReport, SnapshotError> {
     let bytes = std::fs::read(path)?;
     if bytes.len() < 100 || &bytes[..16] != b"SQLite format 3\0" {
         return Err(SnapshotError::NotSqlite);
+    }
+    for suffix in ["-wal", "-journal"] {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        if std::fs::metadata(&sidecar).is_ok_and(|m| m.len() > 0) {
+            return Err(SnapshotError::Incomplete(format!("a {suffix} file")));
+        }
     }
     let sha256 = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
     let size_bytes = bytes.len() as u64;
