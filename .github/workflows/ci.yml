@@ -101,6 +101,27 @@ jobs:
       - name: Check the audio golden fixtures
         run: python3 tests/fixtures/flutter-golden/audio/check.py
 
+  storage-other-platforms:
+    # The storage crate has no GPUI dependency, so its tests run on Windows and Linux
+    # (Phase 1 exit: Windows file safety). Blocking, unlike the GPUI compile probes.
+    name: ${{ matrix.os }} storage tests
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Storage tests
+        run: cargo test -p scanner-storage --locked --no-fail-fast
+
   platform-probe:
     # Phase 0 (P0.3) evidence only: shows whether the GPUI graph compiles on the
     # later platforms. Failures are recorded as blockers, not treated as CI failures.
