@@ -28,6 +28,17 @@ impl Source {
     }
 }
 
+/// A table column. The table can reorder its columns, so every lookup goes through
+/// `CollectionRows::columns`, never a fixed index.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CollectionColumn {
+    Title,
+    Creator,
+    Type,
+    Year,
+    Format,
+}
+
 pub struct CollectionRows {
     pub items: Arc<Vec<MediaSummary>>,
     pub rows: Vec<usize>,
@@ -44,6 +55,8 @@ pub struct CollectionRows {
     /// Everything the last load read. `items` changes only with `rows`, when a query finishes, so a
     /// render between a load and its query never pairs old rows with new items.
     loaded_items: Arc<Vec<MediaSummary>>,
+    /// The columns in their on-screen order; a drag in the header reorders them.
+    columns: Vec<CollectionColumn>,
     database: Option<Arc<Database>>,
     loaded: bool,
     generation: u64,
@@ -98,6 +111,13 @@ impl CollectionRows {
             load_generation: 0,
             task: None,
             load_task: None,
+            columns: vec![
+                CollectionColumn::Title,
+                CollectionColumn::Creator,
+                CollectionColumn::Type,
+                CollectionColumn::Year,
+                CollectionColumn::Format,
+            ],
         }
     }
 
@@ -195,36 +215,40 @@ impl CollectionRows {
 
     fn text(&self, row: usize, col: usize) -> String {
         let item = &self.items[self.rows[row]];
-        match col {
-            0 => item.title.clone(),
-            1 => item.creator.clone(),
-            2 => item.media_type.label().into(),
-            3 => item
+        match self.columns[col] {
+            CollectionColumn::Title => item.title.clone(),
+            CollectionColumn::Creator => item.creator.clone(),
+            CollectionColumn::Type => item.media_type.label().into(),
+            CollectionColumn::Year => item
                 .year
                 .map(|year| year.to_string())
                 .unwrap_or_else(|| "—".into()),
-            _ => item.format.clone(),
+            CollectionColumn::Format => item.format.clone(),
         }
     }
 }
 
 impl TableDelegate for CollectionRows {
     fn columns_count(&self, _: &App) -> usize {
-        5
+        self.columns.len()
     }
     fn rows_count(&self, _: &App) -> usize {
         self.rows.len()
     }
     fn column(&self, col: usize, _: &App) -> Column {
-        let (key, label, width) = match col {
-            0 => ("title", "Title", 290.),
-            1 => ("creator", "Creator", 200.),
-            2 => ("type", "Type", 90.),
-            3 => ("year", "Year", 70.),
-            _ => ("format", "Format", 100.),
+        let (key, label, width) = match self.columns[col] {
+            CollectionColumn::Title => ("title", "Title", 290.),
+            CollectionColumn::Creator => ("creator", "Creator", 200.),
+            CollectionColumn::Type => ("type", "Type", 90.),
+            CollectionColumn::Year => ("year", "Year", 70.),
+            CollectionColumn::Format => ("format", "Format", 100.),
         };
         let column = Column::new(key, label).width(width);
-        if col < 4 { column.sortable() } else { column }
+        if self.columns[col] == CollectionColumn::Format {
+            column
+        } else {
+            column.sortable()
+        }
     }
     fn perform_sort(
         &mut self,
@@ -233,14 +257,24 @@ impl TableDelegate for CollectionRows {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
-        self.query.sort = match col {
-            1 => SortField::Creator,
-            2 => SortField::MediaType,
-            3 => SortField::Year,
-            _ => SortField::Title,
+        self.query.sort = match self.columns[col] {
+            CollectionColumn::Creator => SortField::Creator,
+            CollectionColumn::Type => SortField::MediaType,
+            CollectionColumn::Year => SortField::Year,
+            CollectionColumn::Title | CollectionColumn::Format => SortField::Title,
         };
         self.query.descending = sort == ColumnSort::Descending;
         self.request(cx);
+    }
+    fn move_column(
+        &mut self,
+        col: usize,
+        to: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) {
+        let column = self.columns.remove(col);
+        self.columns.insert(to, column);
     }
     fn render_td(
         &mut self,

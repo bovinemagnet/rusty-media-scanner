@@ -1020,6 +1020,99 @@ mod tests {
         .unwrap();
     }
 
+    /// Drags with the mouse as a person would: move, press, move in steps, release.
+    fn drag(
+        window: &mut gpui_kit::Window,
+        start: gpui_kit::Point<gpui_kit::Pixels>,
+        end: gpui_kit::Point<gpui_kit::Pixels>,
+        cx: &mut gpui_kit::App,
+    ) {
+        use gpui_kit::{
+            InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+        };
+        let moved = |position, pressed_button| MouseMoveEvent {
+            position,
+            pressed_button,
+            modifiers: Default::default(),
+        };
+        window.dispatch_event(moved(start, None).to_platform_input(), cx);
+        window.render_frame(cx);
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        for step in 1..=6 {
+            let t = step as f32 / 6.;
+            let position = point(start.x + (end.x - start.x) * t, start.y);
+            window.dispatch_event(
+                moved(position, Some(MouseButton::Left)).to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+        }
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: end,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_moved_column_keeps_its_cells_and_its_sort(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let creator = window.find(("col-header", 1usize)).bounds().center();
+            let past_type = window.find(("col-header", 2usize)).bounds().center().x + px(20.);
+            drag(window, creator, point(past_type, creator.y), cx);
+            assert_eq!(
+                window.find(("col-header", 2usize)).label(),
+                Some("Creator"),
+                "the drag moved the header"
+            );
+            let first_row = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first_row.starts_with("Kind of Blue, Music, Miles Davis"),
+                "the cells follow their header: {first_row}"
+            );
+            window.click(("icon-sort", 2usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find(("col-header", 2usize)).label(), Some("Creator"));
+            let first_row = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first_row.contains("宮崎 駿"),
+                "the moved header sorts by creator, descending first: {first_row}"
+            );
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn down_from_search_moves_into_results_and_arrows_change_the_detail(cx: &mut TestAppContext) {
         let handle = mount(cx);
