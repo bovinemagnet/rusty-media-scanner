@@ -89,6 +89,9 @@ jobs:
       - name: Verify the schema-27 DDL against schema 26
         run: python3 tests/fixtures/flutter-schema-27/verify.py
 
+      - name: Verify the populated schema-27 snapshot
+        run: python3 tests/fixtures/flutter-schema-27-populated/verify.py
+
       - name: Check the sync golden fixtures
         run: python3 tests/fixtures/flutter-golden/sync/check.py
 

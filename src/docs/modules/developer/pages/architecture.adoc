@@ -115,6 +115,8 @@ The `media_items` repository has these functions:
 * `search` is full-text search. Each word is matched as a quoted FTS5 string, so user input cannot form query syntax. Soft-deleted items never appear.
 
 Each mutation and its log row commit together or not at all.
+Every local mutation goes through `sync_log::logged_change`, which runs one statement and, only if it changed a row, writes the `sync_log` entry in the same transaction and commits both together. When no row changed, it returns false and logs nothing.
+New repositories should use it, so that no change can commit without its log entry.
 
 Backup, restore and activation are implemented and tested.
 
