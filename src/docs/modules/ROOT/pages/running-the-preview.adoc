@@ -70,8 +70,13 @@ In this mode the window shows the items you own, as MyMediaScanner's collection 
 The sidebar footer says "Your library" and "Read-only for now".
 
 * The library is loaded once, in the background.
-* Search matches title, creator and barcode. Search, filters and sorting run in memory.
-Full-text search and paging come later.
+* Search works as MyMediaScanner's collection search does. The search box hint is "Search collection…".
+** Text of two or more characters uses the library's full-text index. It searches title, Artist / Director, description, publisher and genres, but not the barcode.
+** Results come best match first, and the chosen column sort is ignored while you search. The sort applies again when you clear the search. The media-type filter still applies.
+** Each word must match from its start, and only the last word may be a prefix. So "nand" finds "Ñandú", but "fix album" finds nothing. Accents are ignored, so "nandu" also finds "Ñandú". A word made only of punctuation is ignored.
+** One character matches anywhere inside the title only, and the chosen sort applies.
+** If the search cannot run, for example in a damaged library, the window shows "The search couldn't run: …" as an alert instead of rows. The next query clears it.
+* Filters and sorting run in memory. Paging comes later.
 * "Artist / Director" is MyMediaScanner's subtitle field.
 * A stored media type that the app does not know, such as the legacy `dvd`, is shown as Unknown.
 * If the library cannot be opened, the window shows the reason as an alert and the status bar says "Library unavailable".

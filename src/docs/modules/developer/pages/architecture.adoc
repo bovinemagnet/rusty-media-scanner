@@ -150,7 +150,8 @@ The `media_items` repository has these functions:
 * `add` creates an item with a new UUID v7 ID and logs an insert.
 * `rename` and `soft_delete` log an update or a delete. They return false and log nothing when the item does not exist or is already deleted.
 * `list` returns the live items by title.
-* `search` is full-text search. Each word is matched as a quoted FTS5 string, so user input cannot form query syntax. Soft-deleted items never appear.
+* `search` is full-text search, using the same query rule as MyMediaScanner's collection search. Every word is a quoted FTS5 string, so user input cannot form query syntax, and the last word is a prefix. Results come best match first (FTS5 rank, then rowid). Soft-deleted items never appear, but wishlist items do.
+* `search_ids` returns only the ranked IDs. It shares the query builder with `search`.
 
 Each mutation and its log row commit together or not at all.
 Every local mutation goes through `sync_log::logged_change`, which runs one statement and, only if it changed a row, writes the `sync_log` entry in the same transaction and commits both together. When no row changed, it returns false and logs nothing.
@@ -254,6 +255,9 @@ The delegate tracks the columns in on-screen order (`move_column`), so a dragged
 Dates are formatted with jiff in the system time zone, which is captured once at start-up.
 `CollectionRows::load` runs `DataDir::open` and then `media_items::summaries` on the background executor, because `Database::call` blocks.
 It has its own load generation, and `items` and `rows` change together when a query finishes.
+A library search of two or more UTF-16 units (after trimming) runs `media_items::search_ids` on the database worker, from the background executor and under the same generation counter, so the latest query wins.
+The domain crate decides the path with `catalogue::uses_full_text`, and `catalogue::ranked` maps the ranked IDs onto the loaded items, applies the media-type filter afterwards and drops IDs that are not loaded.
+Shorter text matches inside the title only (`TextMatch::Title`), and the demo keeps its in-memory word search (`TextMatch::Words`).
 `demo.rs` generates synthetic data.
 `apps/desktop` now depends on `scanner-storage`, and `scanner-storage` depends on `scanner-domain` for `MediaSummary`.
 
