@@ -151,7 +151,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
       - `cancel` is checked after each table;
       - `progress` is called once per table (19 calls, so it's bounded);
       - `page_limit` is a test hook that sets `max_page_count`, giving a real `SQLITE_FULL`.
-    - **Failures.** A full disk becomes `ImportError::DiskFull`. Any failure after the staging file exists removes the partial file and its journal, so the workspace can be reused. Removing that cleanup makes two tests fail.
+    - **Failures.** A full disk becomes `ImportError::DiskFull`. Any failure after the staging file exists removes the partial file and its journal, so the workspace can be reused. That includes the last steps: the second checksum check and the report are done before the rename to `staging.sqlite`, and each has its own test. Removing the cleanup makes five tests fail.
     - **Still untested:** a full disk during `backup_to` and during activation's renames, and a real full volume.
     - **Logging.** There is no logging framework yet. Adding one with no consumer would guess at its shape. It comes with the app wiring in Phase 2 (`tracing` is the likely choice and needs a licence check). Until then, redaction rests on two things:
       - `Secret` has no `Display` and a redacted `Debug`;
