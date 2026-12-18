@@ -95,7 +95,15 @@ Other tests cover these cases:
 * A full disk during a backup (produced with the `BackupOptions` page limit) stops it with `DiskFull` and leaves nothing behind. The same destination works afterwards.
 * An activation journal cut short by a crash (empty, or missing a line) is discarded by recovery, and the library opens unchanged. Activation writes and syncs the whole journal before it moves anything.
 
-A full disk is tested during import (with the `ImportOptions` page limit) and during backup (with the `BackupOptions` page limit). Both stop with `DiskFull` and leave no partial file. A real full volume is not tested.
+A full disk is tested during import (with the `ImportOptions` page limit) and during backup (with the `BackupOptions` page limit). Both stop with `DiskFull` and leave no partial file.
+
+`crates/storage/tests/full_volume.rs` (macOS only) tests a real full volume.
+It mounts a 4 MB HFS+ disk image with `hdiutil` (no root needed, detached afterwards), fills it with a filler file and shrinks the filler to leave a chosen amount free:
+
+* An import with room for the copy of the backup but not for the staging database, and one with no room even for the copy, both stop with `ImportError::DiskFull` and leave no staging file, no partial file and no copy of the backup. Each then succeeds once space is freed.
+* A backup onto the full volume stops with `StorageError::DiskFull`, leaves nothing behind, and the library is unchanged.
+
+It takes a few seconds and runs in the macOS CI job with the other storage tests.
 
 `crates/storage/tests/permissions.rs` tests read-only files and folders.
 They run on Unix only, change file modes and put them back afterwards:
