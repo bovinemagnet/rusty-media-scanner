@@ -8,7 +8,7 @@ Implement the Flutter-to-Rust/GPUI port described in `docs/PRD.md` and `docs/IMP
 
 ## Current position
 
-Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. PRs #12–#16 are merged. On 2026-12-18 the owner accepted `symphonia` (MPL-2.0), the sandbox, one platform crate allowed `unsafe`, the reference hardware and the bundle ID, deferred the AccurateRip licence, and approved filing MyMediaScanner #163–#170. The owner also deferred the signing identity and keychain choice to Phase 9 and kept #157 as an open issue. The folder grant and camera checks passed (2026-12-18). A real Japanese IME passed (2026-12-18, owner). The visible-window keyboard pass passed too. Open, with the owner running them: the unplug check and VoiceOver. The current development target is macOS on Apple Silicon. Neither the Flutter app nor any user database has been modified.
+Phase 0 (GPUI feasibility prototype) is in progress and **not complete**. PRs #12–#16 are merged. On 2026-12-18 the owner accepted `symphonia` (MPL-2.0), the sandbox, one platform crate allowed `unsafe`, the reference hardware and the bundle ID, deferred the AccurateRip licence, and approved filing MyMediaScanner #163–#170. The owner also deferred the signing identity and keychain choice to Phase 9 and kept #157 as an open issue. The folder grant and camera checks passed (2026-12-18). A real Japanese IME passed (2026-12-18, owner). The visible-window keyboard pass passed too. Open: the unplug check and VoiceOver, which the owner will run later (2026-12-18). Phase 0 stays open until they are reported and the owner signs it off. The current development target is macOS on Apple Silicon. Neither the Flutter app nor any user database has been modified.
 
 ### Implemented so far
 
