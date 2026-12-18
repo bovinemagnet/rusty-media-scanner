@@ -90,3 +90,16 @@ fn a_backup_into_a_read_only_folder_fails_cleanly() {
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     assert_eq!(titles(&dir), ["Kind of Blue"]);
 }
+
+#[test]
+fn a_read_only_data_directory_is_refused_at_open_not_at_the_first_change() {
+    // The library file is writable, but SQLite can't create its rollback journal beside it.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(tmp.path(), "Kind of Blue");
+    {
+        let _mode = Mode::set(tmp.path(), 0o555);
+        let result = dir.open().map(|db| db.close());
+        assert!(matches!(result, Err(StorageError::ReadOnly(ref p)) if p == tmp.path()), "{result:?}");
+    }
+    assert_eq!(titles(&dir), ["Kind of Blue"]);
+}

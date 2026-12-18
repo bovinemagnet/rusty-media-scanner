@@ -41,20 +41,21 @@ Without the feature, `cargo test` on the desktop crate silently skips them.
 
 === Storage tests
 
-The integration tests of `scanner-storage` are in `crates/storage/tests/schema.rs`.
+`cargo test -p scanner-storage` reports the number of tests in each file, so this section does not repeat them.
+
+The schema tests of `scanner-storage` are in `crates/storage/tests/schema.rs`.
 One test asserts that a new database has exactly the objects of `tests/fixtures/flutter-schema-27/schema.sql`.
-`schema.rs` has 8 tests.
 One fails if any column of the schema, including the Rust `schema_migrations` ledger, has no row in `docs/DATA_MODEL.md`.
 The tests use temporary directories only.
 They only ever copy the committed snapshot `tests/fixtures/flutter-schema-26-populated/snapshot.sqlite` and never open it in place.
 
-`crates/storage/tests/snapshot.rs` has 11 tests of `inspect_snapshot`.
+`crates/storage/tests/snapshot.rs` tests `inspect_snapshot`.
 They use the `manifest.json` of the populated schema 26 fixture as an independent oracle for the row and soft-delete counts.
 The copy under test is given a file name with spaces, `&`, non-ASCII letters and `?`, which proves the URI encoding.
 One test damages a copy's index so that only `integrity_check` can see it.
 Two tests cover a non-empty `-wal` or `-journal` beside the copy (refused, while an empty one is accepted) and a checkpointed WAL-mode file with no `-wal` (accepted).
 
-`crates/storage/tests/import.rs` has 11 tests of `import_snapshot`.
+`crates/storage/tests/import.rs` tests `import_snapshot`.
 One of them checks the saved `import-report.json`.
 Every fact in the populated fixture's `manifest.json` (row counts, exact and JSON values, nulls, media types, soft deletes and Unicode full-text matches) is checked against the staging database.
 The schema 27 import test uses `tests/fixtures/flutter-schema-27-populated/snapshot.sqlite`, a database written by MyMediaScanner's own repositories at schema 27 (commit `456c25d`), with the same generator and synthetic data as the schema 26 snapshot. The import must match the same manifest facts. `snapshot.rs` also inspects it: schema 27, its SHA-256, no warnings, the same row counts and no sidecar files.
@@ -69,7 +70,7 @@ Other tests cover these cases:
 * Progress is reported once per table, in order (19 calls). Cancelling after the third table stops with `Cancelled` and leaves nothing behind.
 * A failure at the very end of an import also leaves no staging or partial file. Two tests cover it: the workspace copy's checksum changing during the import (`SourceChanged`), and the import report failing to be written. The checksum check and the report both come before the rename.
 
-`crates/storage/tests/repository.rs` has 6 tests of the database worker, the sync log and the `media_items` repository.
+`crates/storage/tests/repository.rs` tests the database worker, the sync log and the `media_items` repository.
 The key test imports the populated schema 26 fixture and checks every logged entity, all nine types.
 For each one, the payload that Rust builds from the imported row must equal MyMediaScanner's newest payload for it, byte for byte.
 Other tests cover these cases:
@@ -79,7 +80,7 @@ Other tests cover these cases:
 * Eight threads calling the worker at once all succeed, and the file reopens cleanly after the worker closes.
 * The worker refuses a Flutter database.
 
-`crates/storage/tests/recovery.rs` has 10 tests of backup, restore and activation, and `repository.rs` also has a test of `Database::close()`.
+`crates/storage/tests/recovery.rs` tests backup, restore and activation, and `repository.rs` also tests `Database::close()`.
 Failpoints are passed to `activate` as an argument, not through environment variables or globals, because tests run in parallel.
 The tests stop activation after each stage (journal written, active moved aside, staged renamed in).
 They check that recovery leaves exactly one complete library, the old one or the new one, with the replaced one kept in `previous/`, and that a second recovery does nothing.
@@ -91,19 +92,22 @@ Other tests cover these cases:
 * A Rusty Media Scanner backup restores into place, and restore refuses a MyMediaScanner backup.
 * Opening after an interruption recovers instead of creating an empty library.
 * Activation refuses a stale journal and paths outside the data directory.
+* A full disk during a backup (produced with the `BackupOptions` page limit) stops it with `DiskFull` and leaves nothing behind. The same destination works afterwards.
+* An activation journal cut short by a crash (empty, or missing a line) is discarded by recovery, and the library opens unchanged. Activation writes and syncs the whole journal before it moves anything.
 
-A full disk is not tested yet.
+A full disk is tested during import (with the `ImportOptions` page limit) and during backup (with the `BackupOptions` page limit). Both stop with `DiskFull` and leave no partial file. A real full volume is not tested.
 
-`crates/storage/tests/permissions.rs` has 3 tests of read-only files and folders.
+`crates/storage/tests/permissions.rs` tests read-only files and folders.
 They run on Unix only, change file modes and put them back afterwards:
 
 * A write-protected `library.sqlite` is refused when it is opened, with `StorageError::ReadOnly` naming the file, rather than failing later on the first change.
+* A read-only data directory (a writable library file, but SQLite cannot create its journal beside it) is refused at open with `StorageError::ReadOnly` naming the directory, rather than failing at the first change.
 * Activation in a read-only data directory fails before it writes its journal, keeps the staged file and leaves the library unchanged.
 * A backup into a read-only folder fails and leaves nothing in the folder.
 
 Windows permissions are not covered.
 
-`crates/storage/tests/harness.rs` has 3 tests that run the `rms-storage` binary (see <<Storage harness>>).
+`crates/storage/tests/harness.rs` runs the `rms-storage` binary (see <<Storage harness>>).
 The main one works through the full cycle on a copy of the schema 26 fixture: import, list and Unicode search, add, rename, soft-delete an imported item, back up, add another item, restore, then list and search again.
 After the restore it compares the final database with the imported copy table by table, values and storage classes in both directions, and requires exactly the expected differences:
 
@@ -112,10 +116,10 @@ After the restore it compares the final database with the imported copy table by
 * Nothing else.
 
 It also checks that the imported copy is byte for byte unchanged and that the replaced library is kept in `previous/`.
-The other two tests check that bad input fails with a message and not a panic, and that the default data directory is the app's own.
+Two further tests check that bad input fails with a message and not a panic, and that the default data directory is the app's own.
 
-`crates/storage/tests/settings.rs` has 5 tests of the settings file: the defaults, a round trip with the version, normalisation on read (an unknown TMDB conflict policy is reset to `preferLatestTimestamp`, as MyMediaScanner's `TmdbConflictPolicy.fromName` does), refusing a newer or damaged file without touching it, and a restore leaving settings alone.
-The `secrets` module of `scanner-domain` has 3 unit tests: the key names, empty-value deletion and the redacted `Debug`.
+`crates/storage/tests/settings.rs` tests the settings file: the defaults, a round trip with the version, normalisation on read (an unknown TMDB conflict policy is reset to `preferLatestTimestamp`, as MyMediaScanner's `TmdbConflictPolicy.fromName` does), refusing a newer or damaged file without touching it, and a restore leaving settings alone.
+The `secrets` module of `scanner-domain` has unit tests for the key names, empty-value deletion and the redacted `Debug`.
 
 === Storage harness
 
