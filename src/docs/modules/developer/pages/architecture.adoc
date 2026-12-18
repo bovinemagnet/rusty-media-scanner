@@ -3,7 +3,7 @@ Paul Snow
 :revnumber: 0.0.0
 :description: The crates, the query model and the planned workspace layout.
 
-This page describes the code as it is in Phase 0, then the crates that are planned.
+This page describes the code as it is now, then the crates that are planned.
 The target design is in `docs/ARCHITECTURE.md`.
 
 == Crates today

@@ -17,13 +17,17 @@ The target order is:
 
 == Current status
 
-Rusty Media Scanner is in *Phase 0*, a feasibility prototype for the GPUI interface.
+Phase 1 (the Rust foundation and data safety) is closed, and Phase 2 (the offline collection vertical slice, with the app working on a real imported library) is starting.
+Phase 0, the GPUI feasibility prototype, is still open: it is waiting only for the owner's last manual checks (an unplug check and VoiceOver).
+
+Phase 1 built the `scanner-storage` crate: SQLite storage, importing MyMediaScanner backups, an import preview, backup and restore, and a command-line harness, `rms-storage`.
+The desktop window is still the prototype, because storage is not wired into it yet.
 
 [IMPORTANT]
 ====
 The prototype shows synthetic demo data only, and it is labelled as such in the window.
 It does not open, import or change any real MyMediaScanner data, and it has no persistence: nothing you do in it is saved.
-Importing a copy of the Flutter database is planned for a later phase and does not exist yet.
+A MyMediaScanner backup can already be imported into a separate Rusty Media Scanner data folder with the developer harness, `rms-storage`, but not yet from the window; that arrives in Phase 2.
 ====
 
 The prototype is not a replacement for MyMediaScanner, and it does not yet offer scanning, metadata lookup, lending, sync or playback.
