@@ -33,6 +33,7 @@ Flutter's schema number (26 or 27) is a separate thing that only the importer, w
 Every Rust database is marked with `PRAGMA application_id = 0x524D5331` ("RMS1").
 Before any write, `open` refuses a Flutter database (application ID 0 but with tables), which must go through the importer and is never converted in place; another application's database (any other non-zero ID); and a database with a newer schema version than the build supports.
 It then refuses a write-protected database file with `StorageError::ReadOnly(path)`, because SQLite would otherwise open it read-only without saying so.
+The same refusal covers a read-only folder: SQLite's read-only-directory error is translated to `ReadOnly` naming the folder.
 The identity checks come first, then the read-only check, then the pragmas and migrations.
 The pragmas match Flutter, where Drift sets none: foreign keys are not enforced and the journal is the rollback (DELETE) journal.
 The database stays on SQLite's rollback (`DELETE`) journal, as MyMediaScanner does: a cleanly closed rollback-journal database is a single file, which the planned activation step relies on when it swaps files by renaming them.
@@ -121,6 +122,10 @@ Use it, not dropping, before a database file is moved.
 
 `backup_to(conn, dest)` runs on the worker and writes a consistent copy with SQLite's online backup API:
 
+`backup_to_with(conn, dest, &BackupOptions)` has a `page_limit` test hook like the import's. A full disk becomes `StorageError::DiskFull`, and any failure removes the partial file.
+
+The steps are:
+
 . It writes to `dest.partial` and validates the copy.
 . It compares every table with the live database, values and storage classes in both directions, plus the migration ledger.
 . Only then does it rename the file to `dest`. It never overwrites an existing file.
@@ -174,6 +179,7 @@ It decides only from the journal and from which files exist:
 
 * If the active file exists, either nothing moved (rolled back) or the swap completed (rolled forward).
 * If the active file is missing, the staged file is renamed in (rolled forward) or, failing that, the previous file is put back (rolled back).
+* A journal cut short by a crash (missing its `staged=` or `previous=` line) is discarded and reported as rolled back, since nothing moves until the whole journal is synced.
 
 Recovery is idempotent.
 It refuses to guess, and moves nothing, if the active, staged and previous databases all exist, because no activation leaves that state.

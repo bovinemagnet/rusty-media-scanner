@@ -152,7 +152,10 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
       - `progress` is called once per table (19 calls, so it's bounded);
       - `page_limit` is a test hook that sets `max_page_count`, giving a real `SQLITE_FULL`.
     - **Failures.** A full disk becomes `ImportError::DiskFull`. Any failure after the staging file exists removes the partial file and its journal, so the workspace can be reused. That includes the last steps: the second checksum check and the report are done before the rename to `staging.sqlite`, and each has its own test. Removing the cleanup makes five tests fail.
-    - **Still untested:** a full disk during `backup_to` and during activation's renames, and a real full volume.
+    - **Backup.** `backup_to_with` takes a `BackupOptions` page limit in the same way. A full disk during a backup becomes `StorageError::DiskFull`, and any failure removes the partial file. Before this, only a failed comparison cleaned up.
+    - **Activation.** It writes and syncs the whole journal before it moves anything. So `recover` discards a journal cut short by a crash, leaving the library as it was. Before this, such a journal stopped the app from starting.
+    - **Read-only data directory.** `open` names it with `StorageError::ReadOnly`, instead of returning SQLite's raw read-only-directory error.
+    - **Still untested:** a real full volume. Activation's renames need no new space.
     - **Logging.** There is no logging framework yet. Adding one with no consumer would guess at its shape. It comes with the app wiring in Phase 2 (`tracing` is the likely choice and needs a licence check). Until then, redaction rests on two things:
       - `Secret` has no `Display` and a redacted `Debug`;
       - storage errors carry counts, table and column names, and paths, never row values.
@@ -189,20 +192,20 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 
 Mutation checks showed that both the integrity check and the URI encoding are needed for the tests to pass.
 
-`crates/storage/tests/recovery.rs` (8 tests) stops activation after each stage and checks that recovery leaves exactly one complete library, the new or the old, with the replaced one kept, and that a second recovery does nothing. It also checks that backups are complete, validated and never overwritten, that validation refuses Flutter, junk and newer-schema files without writing, that import followed by activation keeps the previous library, that restore works and refuses a Flutter backup, that `open` recovers rather than creating an empty library, and that activation refuses stale journals and outside paths.
+`crates/storage/tests/recovery.rs` stops activation after each stage and checks that recovery leaves exactly one complete library, the new or the old, with the replaced one kept, and that a second recovery does nothing. It also checks that backups are complete, validated and never overwritten, that validation refuses Flutter, junk and newer-schema files without writing, that import followed by activation keeps the previous library, that restore works and refuses a Flutter backup, that `open` recovers rather than creating an empty library, and that activation refuses stale journals and outside paths.
 
-`crates/storage/tests/repository.rs` (7 tests, including `close`) imports the fixture and checks, for every logged entity in all nine types, that the payload built from the imported row equals MyMediaScanner's newest payload byte for byte. It also covers:
+`crates/storage/tests/repository.rs` (including `close`) imports the fixture and checks, for every logged entity in all nine types, that the payload built from the imported row equals MyMediaScanner's newest payload byte for byte. It also covers:
 - logging for add, rename and soft delete, and keeping search in step;
 - that a failing log write rolls the change back (a test trigger makes the `sync_log` insert fail);
 - eight threads calling the worker at once;
 - a clean close and reopen;
 - refusal of a Flutter database.
 
-`crates/storage/tests/import.rs` (7 tests) checks every manifest fact against the staging database: counts, exact and JSON values, nulls, media types, soft deletes and Unicode FTS matches. It also checks that a soft-deleted title can't be found and that the index holds exactly the live items. The tests cover schema 26 and derived schema 27, a repeat import giving identical databases, no overwriting, replacing a left-over partial file, no staging file from a refused backup, and keeping orphaned references. Mutation checks: adding an FTS5 `rebuild` fails the tests (a deleted item becomes searchable), and dropping one row during the copy is reported as a `Mismatch` by the value comparison itself.
+`crates/storage/tests/import.rs` checks every manifest fact against the staging database: counts, exact and JSON values, nulls, media types, soft deletes and Unicode FTS matches. It also checks that a soft-deleted title can't be found and that the index holds exactly the live items. The tests cover schema 26 and derived schema 27, a repeat import giving identical databases, no overwriting, replacing a left-over partial file, no staging file from a refused backup, and keeping orphaned references. Mutation checks: adding an FTS5 `rebuild` fails the tests (a deleted item becomes searchable), and dropping one row during the copy is reported as a `Mismatch` by the value comparison itself.
 
 Tests use temporary directories only and only ever copy the committed fixture. A mutation check showed that removing the Flutter refusal makes its test fail.
 
-`crates/storage/tests/permissions.rs` (3 tests, Unix file modes) covers permission failures:
+`crates/storage/tests/permissions.rs` (Unix file modes) covers permission failures:
 - **A write-protected library.** It is refused at `open` with `StorageError::ReadOnly(path)`. SQLite opens such a file read-only without saying so; before the check, the failure surfaced as a raw "attempt to write a readonly database".
 - **A read-only data directory.** Activation fails before writing its journal. The staged file stays, and the library is unchanged.
 - **A read-only backup folder.** The backup fails and leaves nothing in the folder.
@@ -212,5 +215,5 @@ Windows ACLs are not covered.
 ## Open
 
 - A populated schema-27 fixture generated by Flutter would replace the derived one. Only the DDL exists today, and the derived fixture covers the 26→27 difference.
-- A logging framework (Phase 2, record 13), disk-full outside the import, permission failures on Windows, Windows directory sync, documented enums, units and JSON fields (P1.2), and the import preview. Phase 1 can't exit without the owner deciding which of these block it.
+- A logging framework (Phase 2, record 13), a real full volume, permission failures on Windows, Windows directory sync, and the import preview. Phase 1 can't exit without the owner deciding which of these block it.
 - P1.1 asks for formatting. The existing code isn't rustfmt-formatted, so a workspace-wide `cargo fmt` is the owner's call.

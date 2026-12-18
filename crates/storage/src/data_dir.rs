@@ -31,23 +31,54 @@ pub enum Recovery { NothingToDo, RolledBack, RolledForward }
 ///
 /// SQLite's online backup API copies the pages; the copy is then validated and compared table by
 /// table, value and storage class, with the live database before it is renamed into place.
+/// Controls for `backup_to_with`; the default is a plain `backup_to`.
+#[derive(Debug, Default)]
+pub struct BackupOptions {
+    /// Test hook: SQLite's `max_page_count` for the destination, to make a full disk happen on demand.
+    pub page_limit: Option<u32>,
+}
+
 pub fn backup_to(conn: &Connection, dest: &Path) -> Result<BackupInfo, StorageError> {
+    backup_to_with(conn, dest, &BackupOptions::default())
+}
+
+/// `backup_to` with options. Any failure removes the partial file, so nothing half-written is left.
+pub fn backup_to_with(conn: &Connection, dest: &Path, options: &BackupOptions) -> Result<BackupInfo, StorageError> {
     if dest.exists() {
         return Err(StorageError::Exists(dest.to_path_buf()));
     }
     let partial = sibling(dest, ".partial");
     if partial.exists() { std::fs::remove_file(&partial)?; }
-    conn.backup(MAIN_DB, &partial, None::<fn(rusqlite::backup::Progress)>)?;
-    let info = validate_backup(&partial)?;
-    conn.execute("ATTACH DATABASE ?1 AS bak", [immutable_uri(&partial)])?;
+    let written = write_backup(conn, &partial, options).and_then(|info| {
+        std::fs::rename(&partial, dest)?;
+        sync_dir(dest)?;
+        Ok(info)
+    });
+    if written.is_err() {
+        for leftover in [partial.clone(), sibling(&partial, "-journal")] {
+            let _ = std::fs::remove_file(leftover);
+        }
+    }
+    written.map_err(|e| match e {
+        StorageError::Sqlite(ref s) if s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => StorageError::DiskFull,
+        other => other,
+    })
+}
+
+/// Copies the database to `partial` with SQLite's online backup, then validates and compares the copy.
+fn write_backup(conn: &Connection, partial: &Path, options: &BackupOptions) -> Result<BackupInfo, StorageError> {
+    {
+        let mut dst = Connection::open(partial)?;
+        if let Some(pages) = options.page_limit {
+            let _: i64 = dst.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |r| r.get(0))?;
+        }
+        rusqlite::backup::Backup::new_with_names(conn, MAIN_DB, &mut dst, MAIN_DB)?.run_to_completion(100, std::time::Duration::ZERO, None)?;
+    }
+    let info = validate_backup(partial)?;
+    conn.execute("ATTACH DATABASE ?1 AS bak", [immutable_uri(partial)])?;
     let compared = compare_with(conn, "bak");
     conn.execute("DETACH DATABASE bak", [])?;
-    if let Err(e) = compared {
-        let _ = std::fs::remove_file(&partial);
-        return Err(e);
-    }
-    std::fs::rename(&partial, dest)?;
-    sync_dir(dest)?;
+    compared?;
     Ok(info)
 }
 
@@ -134,9 +165,14 @@ impl DataDir {
     /// The database must be closed.
     pub fn recover(&self) -> Result<Recovery, StorageError> {
         let Ok(text) = std::fs::read_to_string(self.journal()) else { return Ok(Recovery::NothingToDo) };
-        let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(PathBuf::from)
-            .ok_or_else(|| StorageError::Activation(format!("the activation journal has no {key}")));
-        let (staged, previous) = (field("staged=")?, field("previous=")?);
+        let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(PathBuf::from);
+        let (Some(staged), Some(previous)) = (field("staged="), field("previous=")) else {
+            // `activate` syncs the whole journal before it moves anything, so a journal cut short
+            // by a crash means nothing moved: drop it and keep the library as it is.
+            std::fs::remove_file(self.journal())?;
+            sync_dir(&self.journal())?;
+            return Ok(Recovery::RolledBack);
+        };
         let active = self.active();
         if active.exists() && staged.exists() && previous.exists() {
             return Err(StorageError::Activation("the active, staged and previous databases all exist; no activation leaves that state, so nothing was moved".into()));
