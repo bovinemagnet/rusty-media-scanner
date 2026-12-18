@@ -80,7 +80,8 @@ The report gives the Flutter schema version (26 or 27), the checksum, the size, 
 * `page_limit` is a test hook that sets SQLite's `max_page_count` on the staging file, so that a full disk can be produced on demand.
 
 A full disk is reported as `ImportError::DiskFull`.
-Any failure after the staging file is created (a full disk, a cancellation or a failed check) removes the partial file and its journal, so nothing half-built is left and the same workspace can be used again.
+Any failure after the staging file is created (a full disk, a cancellation or a failed check) removes the partial file and its journal, and the workspace copy of the backup (`source.sqlite`) too, so nothing half-built is left and the same workspace can be used again.
+The operating system's "no space left on device" error is reported as `ImportError::DiskFull`, like SQLite's own full-disk error.
 
 There is no logging framework yet; it is planned with the app in Phase 2.
 Until then, redaction rests on `Secret` having no `Display` and a redacted `Debug`, and on storage errors carrying counts, table and column names and paths, never row values.
