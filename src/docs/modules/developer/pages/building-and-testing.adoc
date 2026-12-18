@@ -106,14 +106,17 @@ It mounts a 4 MB HFS+ disk image with `hdiutil` (no root needed, detached afterw
 It takes a few seconds and runs in the macOS CI job with the other storage tests.
 
 `crates/storage/tests/permissions.rs` tests read-only files and folders.
-They run on Unix only, change file modes and put them back afterwards:
+They run on Unix and on Windows and put the permissions back afterwards.
+On Unix they change file modes.
+On Windows a file is made read-only with the read-only attribute, and a folder with an `icacls` deny rule (Everyone may not add files or folders), which is removed afterwards:
 
 * A write-protected `library.sqlite` is refused when it is opened, with `StorageError::ReadOnly` naming the file, rather than failing later on the first change.
 * A read-only data directory (a writable library file, but SQLite cannot create its journal beside it) is refused at open with `StorageError::ReadOnly` naming the directory, rather than failing at the first change.
 * Activation in a read-only data directory fails before it writes its journal, keeps the staged file and leaves the library unchanged.
 * A backup into a read-only folder fails and leaves nothing in the folder.
 
-Windows permissions are not covered.
+NOTE: Windows checkouts may have CRLF line endings, so a test that parses a committed text file must normalise them first.
+Test file names cannot contain `?` on Windows.
 
 `crates/storage/tests/harness.rs` runs the `rms-storage` binary (see <<Storage harness>>).
 The main one works through the full cycle on a copy of the schema 26 fixture: import, list and Unicode search, add, rename, soft-delete an imported item, back up, add another item, restore, then list and search again.
@@ -228,7 +231,8 @@ It measures the in-memory `query()` function only, so it is a prototype baseline
 `.github/workflows/ci.yml` runs on pushes to `main` and on every pull request.
 
 * A required job on Apple Silicon macOS runs clippy with `-D warnings` (with and without the UI test configuration), the domain tests and the GPUI interaction tests. It also runs the real-window checks as a non-blocking step.
-* Windows and Linux jobs run `cargo check --workspace --all-targets` as compile probes. They are non-blocking (`continue-on-error`), so read their logs rather than relying on a green tick.
+* Blocking "<os> storage tests" jobs run `cargo test -p scanner-storage --locked --no-fail-fast` on `windows-latest` and `ubuntu-latest`. The storage crate has no GPUI dependency, so it needs no UI setup.
+* Windows and Linux jobs run `cargo check --workspace --all-targets` as compile probes. They stay non-blocking (`continue-on-error`), so read their logs rather than relying on a green tick.
 * A "Licences, advisories and sources" job on `ubuntu-latest` runs `cargo deny check` through `EmbarkStudios/cargo-deny-action`. See <<Dependency policy>>.
 * A "Fixtures" job on `ubuntu-latest` runs all six fixture checks: `python3 tests/fixtures/flutter-schema-26-populated/verify.py` for the populated schema-26 snapshot, `python3 tests/fixtures/flutter-schema-27/verify.py` for the schema-27 DDL, `python3 tests/fixtures/flutter-schema-27-populated/verify.py` for the populated schema-27 snapshot, `python3 tests/fixtures/flutter-golden/sync/check.py` for the sync golden fixtures, `python3 tests/fixtures/flutter-golden/cue/check.py` for the CUE sheet golden fixtures and `python3 tests/fixtures/flutter-golden/audio/check.py` for the audio golden fixtures. See <<Test fixtures>>.
 
