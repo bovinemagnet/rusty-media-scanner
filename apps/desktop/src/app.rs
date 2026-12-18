@@ -1036,13 +1036,14 @@ mod tests {
             window.press("down", cx);
             window.render_frame(cx);
             assert_eq!(window.find("search").focused(), Some(false));
-            assert_eq!(window.find("detail-title").value(), Some("Homogenic"));
+            // Newest first, as in MyMediaScanner: the demo's first items are its newest.
+            assert_eq!(window.find("detail-title").value(), Some("Kind of Blue"));
             window.press("down", cx);
             window.render_frame(cx);
-            assert_eq!(window.find("detail-title").value(), Some("Kind of Blue"));
+            assert_eq!(window.find("detail-title").value(), Some("Homogenic"));
             window.press("up", cx);
             window.render_frame(cx);
-            assert_eq!(window.find("detail-title").value(), Some("Homogenic"));
+            assert_eq!(window.find("detail-title").value(), Some("Kind of Blue"));
         })
         .unwrap();
     }

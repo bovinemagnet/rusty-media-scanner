@@ -34,6 +34,18 @@ impl MediaType {
         }
     }
 
+    /// MyMediaScanner's Dart enum name, which its collection sorts by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Film => "film",
+            Self::Tv => "tv",
+            Self::Music => "music",
+            Self::Book => "book",
+            Self::Game => "game",
+            Self::Unknown => "unknown",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Film => "Film",
@@ -57,9 +69,14 @@ pub struct MediaSummary {
     pub barcode: String,
     pub format: String,
     pub description: String,
+    /// `media_items.date_added`: Unix time in milliseconds.
+    pub date_added: i64,
+    /// `media_items.user_rating`, on a 0–5 scale.
+    pub user_rating: Option<f64>,
     search_text: String,
     sort_title: String,
     sort_creator: String,
+    sort_format: String,
 }
 
 impl MediaSummary {
@@ -73,9 +90,12 @@ impl MediaSummary {
             barcode: String::new(),
             format: String::new(),
             description: String::new(),
+            date_added: 0,
+            user_rating: None,
             search_text: String::new(),
             sort_title: String::new(),
             sort_creator: String::new(),
+            sort_format: String::new(),
         };
         item.reindex();
         item
@@ -85,25 +105,44 @@ impl MediaSummary {
     pub fn reindex(&mut self) {
         self.sort_title = self.title.to_lowercase();
         self.sort_creator = self.creator.to_lowercase();
+        self.sort_format = self.format.to_lowercase();
         self.search_text = format!("{} {} {}", self.sort_title, self.sort_creator, self.barcode);
     }
 }
 
+/// MyMediaScanner's collection sorts: text is compared lower-cased, a missing year or rating reads
+/// as 0, and the media type sorts by its stored name. Creator and format are sorted here by their
+/// own text; in MyMediaScanner those two headers fall back to the date added.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SortField {
     #[default]
+    DateAdded,
     Title,
     Creator,
     MediaType,
+    Format,
     Year,
+    UserRating,
 }
 
-#[derive(Clone, Debug, Default)]
+/// The default is MyMediaScanner's: newest first.
+#[derive(Clone, Debug)]
 pub struct CollectionQuery {
     pub text: String,
     pub media_type: Option<MediaType>,
     pub sort: SortField,
     pub descending: bool,
+}
+
+impl Default for CollectionQuery {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            media_type: None,
+            sort: SortField::DateAdded,
+            descending: true,
+        }
+    }
 }
 
 /// Returns indices into an immutable snapshot. Run off the UI thread for large collections.
@@ -122,10 +161,16 @@ pub fn query(items: &[MediaSummary], query: &CollectionQuery) -> Vec<usize> {
     rows.sort_unstable_by(|&a, &b| {
         let (a, b) = (&items[a], &items[b]);
         let order = match query.sort {
+            SortField::DateAdded => a.date_added.cmp(&b.date_added),
             SortField::Title => a.sort_title.cmp(&b.sort_title),
             SortField::Creator => a.sort_creator.cmp(&b.sort_creator),
-            SortField::MediaType => a.media_type.cmp(&b.media_type),
-            SortField::Year => a.year.cmp(&b.year),
+            SortField::MediaType => a.media_type.name().cmp(b.media_type.name()),
+            SortField::Format => a.sort_format.cmp(&b.sort_format),
+            SortField::Year => a.year.unwrap_or(0).cmp(&b.year.unwrap_or(0)),
+            SortField::UserRating => a
+                .user_rating
+                .unwrap_or(0.0)
+                .total_cmp(&b.user_rating.unwrap_or(0.0)),
         };
         // A deterministic ID tie-break prevents jumping rows across refreshes.
         let order = order.then_with(|| a.id.cmp(&b.id));
@@ -221,16 +266,81 @@ mod tests {
     }
 
     #[test]
+    fn sorts_as_mymediascanner_sorts_its_collection() {
+        let default = CollectionQuery::default();
+        assert_eq!(
+            (default.sort, default.descending),
+            (SortField::DateAdded, true),
+            "newest first, as in MyMediaScanner"
+        );
+        let mut items = vec![
+            MediaSummary::new("a".into(), "beta".into(), "Zed".into(), MediaType::Tv),
+            MediaSummary::new("b".into(), "Alpha".into(), "adams".into(), MediaType::Book),
+            MediaSummary::new("c".into(), "gamma".into(), "".into(), MediaType::Unknown),
+        ];
+        (
+            items[0].date_added,
+            items[1].date_added,
+            items[2].date_added,
+        ) = (300, 100, 200);
+        items[0].user_rating = Some(4.5);
+        items[1].user_rating = Some(0.0);
+        items[0].year = Some(1999);
+        items[0].format = "vinyl".into();
+        items[1].format = "Blu-ray".into();
+        items[2].format = "CD".into();
+        for item in &mut items {
+            item.reindex();
+        }
+        let sorted = |sort, descending| {
+            query(
+                &items,
+                &CollectionQuery {
+                    sort,
+                    descending,
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(query(&items, &default), [0, 2, 1], "newest first");
+        assert_eq!(sorted(SortField::DateAdded, false), [1, 2, 0]);
+        assert_eq!(sorted(SortField::Title, false), [1, 0, 2], "lower-cased");
+        assert_eq!(sorted(SortField::Creator, false), [2, 1, 0], "lower-cased");
+        assert_eq!(sorted(SortField::Format, false), [1, 2, 0], "lower-cased");
+        assert_eq!(
+            sorted(SortField::MediaType, false),
+            [1, 0, 2],
+            "by the stored name (book, tv, unknown), not the declaration order"
+        );
+        assert_eq!(
+            sorted(SortField::Year, false),
+            [1, 2, 0],
+            "no year reads as 0"
+        );
+        assert_eq!(
+            sorted(SortField::UserRating, false),
+            [1, 2, 0],
+            "no rating reads as 0, so it ties with 0.0 and the ID decides"
+        );
+        assert_eq!(sorted(SortField::UserRating, true), [0, 2, 1]);
+    }
+
+    #[test]
     fn identity_survives_sort_and_disappears_when_filtered_out() {
         let items = fixtures();
-        let rows = query(&items, &CollectionQuery::default());
+        let by_title = CollectionQuery {
+            sort: SortField::Title,
+            descending: false,
+            ..Default::default()
+        };
+        let rows = query(&items, &by_title);
         assert_eq!(rows, [1, 2, 0]);
         assert_eq!(selected_row(&items, &rows, "b"), Some(0));
         let reversed = query(
             &items,
             &CollectionQuery {
                 descending: true,
-                ..Default::default()
+                ..by_title.clone()
             },
         );
         assert_eq!(selected_row(&items, &reversed, "b"), Some(2));
@@ -281,30 +391,36 @@ mod tests {
             "宮崎 駿",
             "Unknown creator",
         ];
+        // Pinned to the queries behind the Phase 0 baseline: ascending by title unless stated.
+        let base = CollectionQuery {
+            sort: SortField::Title,
+            descending: false,
+            ..Default::default()
+        };
         let queries = [
-            CollectionQuery::default(),
+            base.clone(),
             CollectionQuery {
                 text: "blue".into(),
-                ..Default::default()
+                ..base.clone()
             },
             CollectionQuery {
                 text: "björk 00042".into(),
-                ..Default::default()
+                ..base.clone()
             },
             CollectionQuery {
                 text: "千".into(),
                 media_type: Some(MediaType::Film),
-                ..Default::default()
+                ..base.clone()
             },
             CollectionQuery {
                 media_type: Some(MediaType::Music),
                 sort: SortField::Year,
                 descending: true,
-                ..Default::default()
+                ..base.clone()
             },
             CollectionQuery {
                 sort: SortField::Creator,
-                ..Default::default()
+                ..base.clone()
             },
         ];
         let mut p95_10k = Duration::ZERO;

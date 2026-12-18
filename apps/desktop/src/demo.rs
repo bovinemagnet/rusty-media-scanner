@@ -56,6 +56,9 @@ pub fn catalogue(count: usize) -> Vec<MediaSummary> {
         // These are identifiers for synthetic rows, not purported valid product barcodes.
         item.barcode = format!("DEMO{index:09}");
         item.format = format.into();
+        // Synthetic dates, newest first: one a minute back from 2026-12-01 00:00 UTC.
+        item.date_added = 1_796_083_200_000 - index as i64 * 60_000;
+        item.user_rating = (index % 3 != 2).then(|| (index % 11) as f64 / 2.0);
         item.description = "A synthetic catalogue entry for testing the desktop interface. Search, sort, resize columns, and use the arrow keys to explore. Demo edits last only for this session.".into();
         item.reindex();
         item
