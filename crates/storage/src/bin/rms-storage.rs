@@ -4,7 +4,7 @@
 //! any interrupted activation before doing anything else. Usage:
 //!
 //! ```text
-//! rms-storage [--data-dir DIR] import <mymediascanner-backup>
+//! rms-storage [--data-dir DIR] import <mymediascanner-backup> [--rip-library DIR]
 //!                              list | search <text> | check
 //!                              add <media-type> <title> | rename <id> <title> | delete <id>
 //!                              backup <dest> | restore <rusty-backup>
@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use scanner_storage::{DataDir, MediaItemRow, NewMediaItem, backup_to, default_data_dir, media_items};
+use scanner_storage::{Attention, DataDir, ImportPreview, MediaItemRow, NewMediaItem, backup_to, default_data_dir, media_items, preview_import};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -42,6 +42,26 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
+fn preview_lines(p: &ImportPreview) -> String {
+    let m = &p.media;
+    let mut out = format!("media\tfound {}, not on this computer {}, could not check {}, need the rip library folder {}, cached covers {}\n",
+        m.found, m.not_on_this_computer.len(), m.could_not_check.len(), m.needs_folder, m.cached_covers);
+    for path in &m.not_on_this_computer { out += &format!("media\tnot on this computer\t{path}\n"); }
+    for path in &m.could_not_check { out += &format!("media\tcould not check\t{path}\n"); }
+    for a in &p.attention {
+        out += "attention\t";
+        out += &match a {
+            Attention::SelectRipLibraryFolder { albums } => format!("select the rip library folder ({albums} albums)"),
+            Attention::SyncStaysPaused { pending_changes, conflicts } => format!("sync stays paused ({pending_changes} pending changes, {conflicts} conflicts)"),
+            Attention::SignInToTmdb { items } => format!("sign in to TMDB again ({items} items)"),
+            Attention::PreferencesStartFromDefaults => "preferences start from defaults".into(),
+            Attention::ReenterApiKeys => "re-enter API keys".into(),
+        };
+        out += "\n";
+    }
+    out
+}
+
 fn rows(rows: Vec<MediaItemRow>) -> String {
     rows.into_iter().map(|r| format!("{}\t{}\t{}\n", r.id, r.title, r.media_type)).collect()
 }
@@ -49,15 +69,16 @@ fn rows(rows: Vec<MediaItemRow>) -> String {
 /// Runs one command. `Ok(None)` means the command was not recognised.
 fn run(dir: &DataDir, args: &[&str]) -> Result<Option<String>, Failure> {
     let output = match *args {
-        ["import", backup] => {
+        ["import", backup] | ["import", backup, "--rip-library", _] => {
             std::fs::create_dir_all(dir.active().parent().unwrap_or(dir.active().as_path()))?;
             dir.recover()?;
             let report = dir.import(backup.as_ref(), &format!("import-{}", now_ms()))?;
+            let preview = preview_import(&report.staging, args.get(3).map(std::path::Path::new))?;
             dir.activate(&report.staging, None)?;
             let mut out = format!("imported MyMediaScanner schema {} (sha256 {})\n", report.snapshot.flutter_schema, report.snapshot.sha256);
             for t in &report.tables { out += &format!("{}\t{}\n", t.name, t.rows); }
             for w in report.snapshot.warnings.iter().chain(&report.relationship_warnings) { out += &format!("warning\t{w}\n"); }
-            out
+            out + &preview_lines(&preview)
         }
         ["restore", backup] => {
             std::fs::create_dir_all(dir.active().parent().unwrap_or(dir.active().as_path()))?;

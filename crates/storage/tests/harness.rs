@@ -32,6 +32,10 @@ fn the_fixture_survives_import_mutation_backup_restore_and_restarts() {
 
     let imported = run(&data, &["import", backup_source.to_str().unwrap()]);
     assert!(imported.contains("media_items\t8"), "{imported}");
+    // The preview comes before activation: pending work and what needs attention.
+    assert!(imported.contains("attention\tselect the rip library folder (2 albums)"), "{imported}");
+    assert!(imported.contains("attention\tsync stays paused (35 pending changes, 2 conflicts)"), "{imported}");
+    assert!(imported.contains("media\tnot on this computer\t/fixtures/library/Fixture Various/Fixture Double Album"), "{imported}");
     let listing = run(&data, &["list"]);
     assert_eq!(titles(&listing).len(), 7, "7 live items: {listing}");
     assert_eq!(run(&data, &["search", "Ünïcødé"]).lines().count(), 1);
