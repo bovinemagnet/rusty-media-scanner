@@ -25,6 +25,8 @@ pub enum StorageError {
     InvalidBackup(String),
     #[error("{0} already exists and is never overwritten")]
     Exists(std::path::PathBuf),
+    #[error("{0} can't be written (check its permissions); it was not opened")]
+    ReadOnly(std::path::PathBuf),
     #[error("activation refused: {0}")]
     Activation(String),
     #[error("activation stopped at {0:?} (test failpoint)")]
@@ -58,6 +60,10 @@ pub fn open(path: &Path) -> Result<Connection, StorageError> {
         0 if objects == 0 => {}
         0 => return Err(StorageError::NotRustDatabase),
         other => return Err(StorageError::ForeignApplication(other)),
+    }
+    // SQLite opens a write-protected file read-only without saying so; refuse it here with the path.
+    if conn.is_readonly(rusqlite::MAIN_DB)? {
+        return Err(StorageError::ReadOnly(path.to_path_buf()));
     }
     // As in Flutter (Drift sets no pragmas): foreign keys unenforced, rollback journal.
     conn.pragma_update(None, "foreign_keys", false)?;
