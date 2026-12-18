@@ -9,7 +9,8 @@ const FLUTTER_27: &str = include_str!("../../../tests/fixtures/flutter-schema-27
 const SNAPSHOT_26_SHA256: &str = "46ef3567933a4f88c9d77de43643b27cfe3b949b4c6a16888834352f420dc709";
 
 fn copy_snapshot(dir: &Path) -> PathBuf {
-    let path = dir.join("backup with spaces & ünïcode?.sqlite");
+    // Characters a SQLite URI must encode. Windows doesn't allow `?` in a file name, so it gets `#`.
+    let path = dir.join(if cfg!(windows) { "backup with spaces & ünïcode #.sqlite" } else { "backup with spaces & ünïcode?#.sqlite" });
     std::fs::copy(SNAPSHOT_26, &path).unwrap();
     path
 }
