@@ -164,6 +164,76 @@ fn renaming_and_soft_deleting_log_updates_and_keep_search_in_step() {
 }
 
 #[test]
+fn restoring_an_item_logs_an_update_and_puts_it_back_in_search_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&imported(dir.path())).unwrap();
+    let id = media_items::add(&mut conn, &album(), 1_800_000_000_000).unwrap();
+    let found = |conn: &Connection| media_items::search_ids(conn, "homogenic").unwrap();
+    assert!(
+        !media_items::restore(&mut conn, &id, 1_800_000_000_050).unwrap(),
+        "a live item has nothing to restore"
+    );
+    assert!(media_items::soft_delete(&mut conn, &id, 1_800_000_000_100).unwrap());
+    assert!(found(&conn).is_empty());
+    assert!(media_items::restore(&mut conn, &id, 1_800_000_000_200).unwrap());
+    assert_eq!(found(&conn), [id.as_str()], "found once, not twice");
+    assert!(media_items::list(&conn).unwrap().iter().any(|r| r.id == id));
+    // MyMediaScanner logs a restore as an update with the whole row, so other devices bring it back.
+    let entries = log(&conn, &id);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|e| (e.1.as_str(), e.2))
+            .collect::<Vec<_>>(),
+        [
+            ("insert", 1_800_000_000_000),
+            ("delete", 1_800_000_000_100),
+            ("update", 1_800_000_000_200)
+        ]
+    );
+    let last: serde_json::Value = serde_json::from_str(&entries[2].3).unwrap();
+    assert_eq!(
+        (&last["deleted"], &last["updated_at"], &last["title"]),
+        (
+            &serde_json::json!(0),
+            &serde_json::json!(1_800_000_000_200_i64),
+            &serde_json::json!("Homogenic")
+        )
+    );
+    assert!(media_items::soft_delete(&mut conn, &id, 1_800_000_000_300).unwrap());
+    assert!(found(&conn).is_empty(), "deleting it again leaves no trace");
+    assert!(!media_items::restore(&mut conn, "no-such-item", 1).unwrap());
+    assert_eq!(log(&conn, &id).len(), 4);
+    assert!(log(&conn, "no-such-item").is_empty());
+}
+
+#[test]
+fn the_trash_lists_deleted_items_newest_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let ids: Vec<String> = (0..3)
+        .map(|n| media_items::add(&mut conn, &album(), 1_000 + n).unwrap())
+        .collect();
+    // A wishlist item is listed too, as in MyMediaScanner.
+    conn.execute(
+        "UPDATE media_items SET ownership_status = 'wishlist' WHERE id = ?1",
+        [&ids[2]],
+    )
+    .unwrap();
+    assert!(media_items::trash(&conn).unwrap().is_empty());
+    media_items::soft_delete(&mut conn, &ids[2], 2_000).unwrap();
+    media_items::soft_delete(&mut conn, &ids[0], 3_000).unwrap();
+    assert_eq!(
+        media_items::trash(&conn)
+            .unwrap()
+            .iter()
+            .map(|r| (r.id.clone(), r.updated_at))
+            .collect::<Vec<_>>(),
+        [(ids[0].clone(), 3_000), (ids[2].clone(), 2_000)]
+    );
+}
+
+#[test]
 fn a_change_and_its_log_entry_commit_together_or_not_at_all() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
@@ -488,6 +558,19 @@ fn edits_keep_every_live_item_in_full_text_search() {
     .unwrap();
     assert!(index_matches_live_rows(&conn), "after a restore");
     assert!(ranked(&conn, "Fixture").contains(&"med-game-1".to_owned()));
+    // An item that was already deleted when it was imported has never been in the index.
+    assert!(media_items::restore(&mut conn, "med-film-2", 3).unwrap());
+    assert!(
+        index_matches_live_rows(&conn),
+        "after its first restore here"
+    );
+    assert_eq!(ranked(&conn, "Sequel"), ["med-film-2"]);
+    assert!(media_items::soft_delete(&mut conn, "med-film-2", 4).unwrap());
+    assert!(
+        index_matches_live_rows(&conn),
+        "and after deleting it again"
+    );
+    assert!(ranked(&conn, "Sequel").is_empty());
 }
 
 #[test]

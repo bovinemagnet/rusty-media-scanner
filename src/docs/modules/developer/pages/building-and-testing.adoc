@@ -11,7 +11,7 @@ The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml`, with rustfmt a
 ----
 cargo check --workspace                                # fast compile check
 cargo run                                              # run the desktop app (labelled demo data)
-cargo run -- --data-dir DIR                            # show the library in DIR, read-only
+cargo run -- --data-dir DIR                            # show the library in DIR (delete and restore only)
 cargo test -p scanner-domain                           # domain unit tests (no GPUI)
 cargo test -p scanner-storage                          # storage schema and migration tests (SQLite)
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests
@@ -55,14 +55,24 @@ The library-mode tests cover these cases:
 * `more_filters_narrow_a_library_as_mymediascanners_facets_do` checks that the year, rating and genre filters narrow a library as MyMediaScanner's do.
 * `more_filters_stay_reachable_in_a_small_window_at_large_text` checks the button and dialog in an 800×500 window at 160% text.
 * `more_filters_show_what_is_chosen_and_work_from_the_keyboard` checks that the chosen rating and genre are exposed as pressed, that Tab and Space choose a genre, and that Esc closes the dialog and the search shortcut still works.
-* `active_filters_leave_the_search_row_usable_in_a_small_window` checks an 800×500 window at 160% text with a year, a rating and two genres set.
+* `active_filters_leave_the_search_row_usable_in_a_small_window` checks an 800×500 window at 160% text with a year, a rating and two genres set. The filter summary stays on one line, so the table keeps room for a row.
 * `the_sort_menu_orders_the_collection_as_mymediascanners_does` checks the four menu choices, that choosing a field keeps the direction, that the button and the headers stay in step, including a header field the menu doesn't offer, that a dragged column keeps its width, and that the menu works from the keyboard.
+* The `the_grid_` tests check that the grid shows the same items and keeps the selection when switching views, that the arrow keys, Home, End, Page Up, Page Down and Esc work and follow the column count, that only the cards in view are drawn, that an empty result says why, that the wheel scrolls it, that resizing keeps the selected card in view, and that the grid stays usable in a small window at large text.
+* `a_library_that_cannot_be_opened_shows_why_in_the_grid_too` checks that a damaged library shows its error in the grid.
 * The add-item visibility test also sets a year filter, which adding an item must clear.
+* `an_item_is_deleted_after_a_question_and_restored_from_the_trash` checks that the question names the item and Cancel changes nothing, that a delete clears the selection and leaves focus in the results, that Trash lists the most recently deleted first with its type and date, that restoring brings an item back and into search, that Esc closes Trash, and that a second window on the folder shows the same.
+* `delete_and_backspace_ask_only_from_the_results` checks that both keys ask in the table and the grid, that nothing is asked with no selection, and that in the search box they only edit the text.
+* `deleting_and_restoring_work_with_the_keyboard_alone` checks the Tab, Space and Enter path, that Enter presses the focused button (Cancel first), and that focus moves on as Trash empties.
+* `restore_stays_in_reach_beside_a_long_title_at_large_text` checks the Delete and Restore buttons in an 800×500 window at 160% text.
+* `the_demo_has_nothing_to_delete` checks that the demo has no Delete button, Trash or question.
+* `a_change_that_cannot_be_saved_says_so_and_changes_nothing` makes the log write fail with a trigger, and checks the message, that nothing changes and that Dismiss clears it.
+* `deleting_far_down_a_long_list_keeps_your_place` checks that a delete keeps the list where it was, in both views, and that a new search starts at the top.
 
 Unit tests also cover the cell text:
 
 * Dates added are formatted in fixed zones (UTC and UTC−8), and an unrepresentable date is blank.
 * Ratings round an exact half away from zero, as Dart's `toStringAsFixed` does (2.25 becomes 2.3).
+* The grid's layout (columns and card width as Flutter's grid works them out), its key movement and its card labels are unit-tested in `collection_grid.rs`, and every icon the app draws is checked to be bundled in `icons.rs`.
 
 === Storage tests
 
@@ -74,6 +84,8 @@ One fails if any column of the schema, including the Rust `schema_migrations` le
 The tests use temporary directories only.
 They only ever copy the committed snapshot `tests/fixtures/flutter-schema-26-populated/snapshot.sqlite` and never open it in place.
 
+* `restoring_an_item_logs_an_update_and_puts_it_back_in_search_once` (in `repository.rs`) checks that `restore` logs an update with the full row and `deleted` 0, does nothing to a live or unknown item, and leaves the item in search once.
+* `the_trash_lists_deleted_items_newest_first` (in `repository.rs`) checks the order, and that a deleted wishlist item is listed.
 * Edits (rename, a no-op update, soft delete and restore) leave the full-text index equal to a freshly built one, compared word by word with `fts5vocab`. A library damaged by the old triggers is repaired when it opens, and a schema-1 backup is repaired when it is restored (staged, activated and opened). A damaged index in a MyMediaScanner backup is not imported, and the import test checks the staged file read-only before anything opens it.
 
 `crates/storage/tests/snapshot.rs` tests `inspect_snapshot`.
@@ -199,8 +211,9 @@ It builds the debug app with the desktop crate's `driver` feature, which forward
 It then runs the app with the environment variable `GPUI_KIT_DRIVER=stdin` and sends one line-protocol command per step: find, key, type, click, wait, screenshot and quit.
 It checks each JSON reply against the expected accessibility facts: role, label, value and focused state.
 
-The script has 74 steps (78 when it takes screenshots), which cover these behaviours:
+The script has 132 steps (139 when it takes screenshots), which cover these behaviours:
 
+* Switching to the grid, moving in it with the arrow keys, scrolling it with the wheel, and switching back to the table with the selection kept.
 * ⌘F focuses the search input.
 * Typing 千 filters the 10,000 demo rows to 1,250.
 * Down moves into the results.
@@ -208,6 +221,7 @@ The script has 74 steps (78 when it takes screenshots), which cover these behavi
 * The 100,000-row stress toggle works, and the table scrolls to the end of the 100,000 rows.
 * The keyboard path of the add-item dialog works: Enter on an empty form shows the error with the alert role, Tab moves to Barcode, and Enter adds the item.
 * "Larger text" raises the in-app text size to its maximum of 160%, and the window stays usable.
+* On a real library, a temporary import of the schema 26 fixture, deleting with the keyboard and with the button, Enter on Cancel, Trash and restoring all work, and the window shows the right counts. The script then starts the app again on the same folder and checks that the deleted item is still in Trash and the restored one is back. Last, it reads the database and checks that `sync_log` holds two deletes and an update for the items changed, in that order.
 * The system clipboard works in both directions.
 The script puts a marker on the macOS pasteboard, and pasting it with ⌘V shows it in the search field.
 It then copies text from the search field with ⌘C, and the macOS pasteboard holds that text.
