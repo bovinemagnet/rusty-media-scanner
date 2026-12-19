@@ -69,7 +69,7 @@ Implement the Flutter-to-Rust/GPUI port described in `docs/PRD.md` and `docs/IMP
 
 ## Phase 0 exit checklist (closed 2026-12-19)
 
-**Phase 0 was signed off by the owner on 2026-12-19**, after running the two checks that were left: unplugging the audio device (P0.4) and VoiceOver (exit gate). The owner reported the result, not each line, so no further detail is recorded. Records 0001 and 0003 are accepted. The table is the evidence behind the sign-off.
+**Phase 0 was signed off by the owner on 2026-12-19**, after running the two checks that were left: unplugging the audio device (P0.4) and VoiceOver (exit gate). The owner didn't say what each check showed, so no outcome is recorded here. Records 0001 and 0003 are accepted. The table is the evidence behind the sign-off.
 
 | Clause | Evidence / state | Owner |
 | --- | --- | --- |
