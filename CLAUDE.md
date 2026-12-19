@@ -21,7 +21,7 @@ The toolchain is pinned to Rust 1.100.1 in `rust-toolchain.toml`, with rustfmt a
 ```sh
 cargo check --workspace                              # fast compile check
 cargo run                                            # runs the desktop app (default member: apps/desktop) with the labelled demo
-cargo run -- --data-dir /tmp/x                       # the window on a real library; it can delete and restore items, so use a copy (import one first with rms-storage)
+cargo run -- --data-dir /tmp/x                       # the window on a real library; it can add, edit, delete and restore items, so use a copy (import one first with rms-storage)
 cargo test -p scanner-domain                         # domain unit tests (no GPUI)
 cargo test -p scanner-storage                        # SQLite schema/migration tests (temp dirs; fixture only copied)
 cargo run -p scanner-storage --bin rms-storage -- --data-dir /tmp/x list   # storage harness (import [--rip-library DIR] prints the import preview; import|list|search|check|add|rename|delete|backup|restore); always pass --data-dir in development
@@ -59,6 +59,7 @@ The Cargo workspace (edition 2024, resolver 3) has three members:
   - `app.rs`: `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), plus the UI tests.
   - `collection_table.rs`: `CollectionRows`, the `TableDelegate`. `request()` runs queries on the background executor using a **generation counter**, so stale results are discarded ("latest query wins"). Selection is preserved **by item ID**, not row index, across sort and filter changes.
   - `collection_grid.rs`: `CollectionGrid`, a second view over the same `TableState` (rows, query and selection live only there). Its columns depend on the space, so it builds its list inside a `canvas` prepaint. Cards have no covers yet.
+  - `item_form.rs`: `ItemForm`, the form for adding by hand and editing (its rules are in `scanner_domain::item_form`). It saves through `media_items::edit`, which writes only the fields that differ, so compare with the item as it was read and never save from a `MediaSummary`. Kit's `Textarea` takes no `.id()`; tests find it as `("input", entity_id)`. Focus-driven scrolling in a dialog happens between updates, so assert it in a later `turn`.
   - `logging.rs`: the log (standard error, plus `DIR/logs/` for a library), through `tracing`. Log where a result is handled in the app, never in the storage or domain crates. Log item IDs and counts, never titles, search text or an error's `{e}`: use `StorageError::for_log`, and don't use GPUI's `log_err`/`detach_and_log_err` on a storage result. UI tests read it with `logging::tests::capture()`.
   - `icons.rs`: `AppAssets`. Kit bundles only about 100 icons; any other `assets::IconName` compiles but draws as nothing, so list it in `icon_assets!`.
   - `demo.rs`: a synthetic data generator. Demo data must stay visibly labelled and must never mix with real user data.
