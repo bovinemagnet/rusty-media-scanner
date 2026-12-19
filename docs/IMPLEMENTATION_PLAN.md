@@ -122,7 +122,7 @@ All four are done; the owner closed Phase 1 on 2026-12-19.
 
 Started 2026-12-19, when the owner closed Phase 1. Decisions: [record 0005](decisions/0005-phase-2-collection.md).
 
-**Progress:** P2.2 has its first slice: `--data-dir DIR` shows a real library in the window, read-only, loaded once in the background and queried in memory. A failed open shows the error and never demo rows (record 0005). The second slice gives the table MyMediaScanner's columns and sorts, newest first by default, without the wishlist. The third searches a library's full-text index as MyMediaScanner does, best match first; it found and fixed MyMediaScanner's full-text update triggers (Rust schema 2). Not yet: facets, paging, covers, any change from the window, and the default data folder.
+**Progress:** P2.2 has its first slice: `--data-dir DIR` shows a real library in the window, read-only, loaded once in the background and queried in memory. A failed open shows the error and never demo rows (record 0005). The second slice gives the table MyMediaScanner's columns and sorts, newest first by default, without the wishlist. The third searches a library's full-text index as MyMediaScanner does, best match first; it found and fixed MyMediaScanner's full-text update triggers (Rust schema 2). The fourth adds MyMediaScanner's year, rating and genre facets. Not yet: saved searches, paging, covers, any change from the window, and the default data folder.
 
 ### Work packages
 

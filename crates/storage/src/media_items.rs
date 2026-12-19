@@ -131,6 +131,22 @@ pub fn search_ids(conn: &Connection, text: &str) -> rusqlite::Result<Vec<String>
         .collect()
 }
 
+/// A JSON list column as MyMediaScanner's `_parseStringList` reads it: the strings of an array,
+/// in order, and nothing for any other value. Invalid JSON also reads as nothing; MyMediaScanner's
+/// `jsonDecode` would throw instead.
+fn string_list(json: &str) -> Vec<String> {
+    match serde_json::from_str(json) {
+        Ok(serde_json::Value::Array(values)) => values
+            .into_iter()
+            .filter_map(|value| match value {
+                serde_json::Value::String(text) => Some(text),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Owned live items as collection rows: MyMediaScanner's collection leaves out the wishlist, and
 /// reads an unknown ownership status as owned. "Creator" is `subtitle`, which MyMediaScanner's
 /// table shows as "Artist / Director"; nulls read as empty, and a year that doesn't fit a `u16` is
@@ -138,7 +154,7 @@ pub fn search_ids(conn: &Connection, text: &str) -> rusqlite::Result<Vec<String>
 pub fn summaries(conn: &Connection) -> rusqlite::Result<Vec<MediaSummary>> {
     conn.prepare(
         "SELECT id, title, subtitle, media_type, year, barcode, format, description, date_added,
-                user_rating FROM media_items
+                user_rating, genres FROM media_items
          WHERE deleted = 0 AND ownership_status IS NOT 'wishlist' ORDER BY title, id",
     )?
     .query_map([], |r| {
@@ -156,6 +172,7 @@ pub fn summaries(conn: &Connection) -> rusqlite::Result<Vec<MediaSummary>> {
         item.description = r.get::<_, Option<String>>(7)?.unwrap_or_default();
         item.date_added = r.get(8)?;
         item.user_rating = r.get(9)?;
+        item.genres = string_list(&r.get::<_, String>(10)?);
         item.reindex();
         Ok(item)
     })?

@@ -259,6 +259,13 @@ fn summaries_are_the_owned_live_items_read_for_the_collection_view() {
         [],
     )
     .unwrap();
+    // Genres as MyMediaScanner's `_parseStringList` reads them: the strings of an array, else none.
+    conn.execute_batch(
+        r#"UPDATE media_items SET genres = '["Rock", 3, null, "Pop", "Rock"]' WHERE id = 'med-game-1';
+           UPDATE media_items SET genres = '{"genre": "Jazz"}' WHERE id = 'med-book-1';
+           UPDATE media_items SET genres = 'not json' WHERE id = 'med-dvd-legacy';"#,
+    )
+    .unwrap();
     let items = media_items::summaries(&conn).unwrap();
     let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(ids.len(), 6, "the fixture's 6 owned live items: {ids:?}");
@@ -303,6 +310,18 @@ fn summaries_are_the_owned_live_items_read_for_the_collection_view() {
         (film.date_added, film.user_rating),
         (1_765_000_000_000, Some(4.5)),
         "the date added (Unix milliseconds) and the rating, for MyMediaScanner's sorts"
+    );
+    let genres = |id: &str| by_id(id).genres.clone();
+    assert_eq!(genres("med-film-1"), ["Animation", "Fantasy"]);
+    assert_eq!(
+        genres("med-game-1"),
+        ["Rock", "Pop", "Rock"],
+        "strings only, as stored"
+    );
+    assert!(genres("med-book-1").is_empty(), "not an array");
+    assert!(
+        genres("med-dvd-legacy").is_empty(),
+        "invalid JSON reads as none (MyMediaScanner's decode would throw)"
     );
     assert_eq!(by_id("med-music-1").user_rating, None);
     let book = by_id("med-book-1");

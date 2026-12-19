@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 use scanner_domain::{
     barcode::{self, BarcodeType},
-    catalogue::{MediaSummary, MediaType},
+    catalogue::{self, Facets, MediaSummary, MediaType},
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -49,6 +49,8 @@ pub struct CatalogueApp {
     search: Entity<InputState>,
     table: Entity<TableState<CollectionRows>>,
     demo_cover: Arc<Image>,
+    from_year: Entity<InputState>,
+    to_year: Entity<InputState>,
     add_title: Entity<InputState>,
     add_barcode: Entity<InputState>,
     add_error: Option<SharedString>,
@@ -85,6 +87,21 @@ impl CatalogueApp {
                 });
             }
         });
+        // MyMediaScanner reads each year as it is typed; text that isn't a number sets no bound.
+        let from_year = cx.new(|cx| InputState::new(window, cx));
+        let to_year = cx.new(|cx| InputState::new(window, cx));
+        let from_events = cx.subscribe(&from_year, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let year = catalogue::parse_year(&input.read(cx).value());
+                this.change_facets(cx, |facets| facets.min_year = year);
+            }
+        });
+        let to_events = cx.subscribe(&to_year, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let year = catalogue::parse_year(&input.read(cx).value());
+                this.change_facets(cx, |facets| facets.max_year = year);
+            }
+        });
         let table_updates = cx.observe(&table, |_, _, cx| cx.notify());
         table.update(cx, |table, cx| table.delegate_mut().load(cx));
         let add_title = cx.new(|cx| InputState::new(window, cx));
@@ -99,13 +116,15 @@ impl CatalogueApp {
                 ImageFormat::Svg,
                 include_bytes!("../assets/demo-cover.svg").to_vec(),
             )),
+            from_year,
+            to_year,
             add_title,
             add_barcode,
             add_error: None,
             session_added: 0,
             text_scale: 1.0,
             base_font_size: cx.theme().font_size,
-            _subscriptions: vec![search_events, table_updates],
+            _subscriptions: vec![search_events, from_events, to_events, table_updates],
         }
     }
 
@@ -358,6 +377,127 @@ impl CatalogueApp {
         self.search.update(cx, |input, cx| input.focus(window, cx));
     }
 
+    fn change_facets(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Facets)) {
+        self.table.update(cx, |table, cx| {
+            change(&mut table.delegate_mut().query.facets);
+            table.delegate_mut().request(cx);
+        });
+    }
+
+    /// MyMediaScanner's "Clear facets". It also empties the year boxes, which MyMediaScanner leaves
+    /// showing the old years.
+    fn clear_facets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.empty_year_boxes(window, cx);
+        self.change_facets(cx, |facets| *facets = Facets::default());
+    }
+
+    fn empty_year_boxes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for year in [&self.from_year, &self.to_year] {
+            year.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
+    /// MyMediaScanner's "More filters" sheet: a year range, a minimum rating and genres. Each change
+    /// applies at once, as there.
+    fn open_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let app = view.read(cx);
+            let data = app.table.read(cx).delegate();
+            let facets = &data.query.facets;
+            let year = |label: &'static str, id: &'static str, input: &Entity<InputState>| {
+                v_flex()
+                    .flex_1()
+                    .gap_1()
+                    .child(Label::new(label).text_sm())
+                    .child(Input::new(input).id(id).aria_label(label))
+            };
+            let ratings = catalogue::MIN_RATINGS
+                .into_iter()
+                .enumerate()
+                .map(|(ix, choice)| {
+                    let view = view.clone();
+                    let chosen = facets.min_rating == choice;
+                    Button::new(("min-rating", ix))
+                        .small()
+                        .label(catalogue::rating_choice_label(choice))
+                        .selected(chosen)
+                        .toggled(chosen)
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |app, cx| {
+                                app.change_facets(cx, |facets| facets.min_rating = choice)
+                            })
+                        })
+                });
+            let genres = data.genres.iter().enumerate().map(|(ix, genre)| {
+                let view = view.clone();
+                let chosen = facets.genres.contains(genre);
+                let name = genre.clone();
+                Button::new(("genre", ix))
+                    .small()
+                    .label(genre.clone())
+                    .selected(chosen)
+                    .toggled(chosen)
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |app, cx| {
+                            app.change_facets(cx, |facets| {
+                                if !facets.genres.remove(&name) {
+                                    facets.genres.insert(name.clone());
+                                }
+                            })
+                        })
+                    })
+            });
+            let no_genres = data.genres.is_empty();
+            let clear = view.clone();
+            dialog
+                .title(Label::new("More filters").id("filters-title"))
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .gap_3()
+                                .child(year("From year", "from-year", &app.from_year))
+                                .child(year("To year", "to-year", &app.to_year)),
+                        )
+                        .child(Label::new("Min rating").text_sm())
+                        .child(h_flex().flex_wrap().gap_2().children(ratings))
+                        .child(Label::new("Genres").text_sm())
+                        .child(
+                            div()
+                                .id("genres")
+                                .max_h(px(240.))
+                                .overflow_y_scroll()
+                                .child(h_flex().flex_wrap().gap_1().children(genres)),
+                        )
+                        .when(no_genres, |content| {
+                            content.child(
+                                Label::new("No genres in your collection yet.")
+                                    .id("no-genres")
+                                    .text_sm(),
+                            )
+                        }),
+                )
+                .footer(
+                    h_flex()
+                        .gap_2()
+                        .justify_end()
+                        .child(Button::new("clear-facets").label("Clear facets").on_click(
+                            move |_, window, cx| {
+                                clear.update(cx, |app, cx| app.clear_facets(window, cx))
+                            },
+                        ))
+                        .child(
+                            Button::new("filters-done")
+                                .primary()
+                                .label("Done")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        ),
+                )
+        });
+    }
+
     /// A small labelled form: each field has an accessible name, and validation errors are announced as alerts.
     fn open_add_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_error = None;
@@ -483,10 +623,12 @@ impl CatalogueApp {
         // Clear a search or filter that would hide the new item, so it can be shown selected.
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
+        self.empty_year_boxes(window, cx);
         self.table.update(cx, |table, cx| {
             let data = table.delegate_mut();
             data.query.text.clear();
             data.query.media_type = None;
+            data.query.facets = Facets::default();
             data.session_items.push(item);
             data.pending_select = Some(id);
             data.load(cx);
@@ -525,6 +667,7 @@ impl Render for CatalogueApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let data = self.table.read(cx).delegate();
         let demo = data.source.is_demo();
+        let facet_summary = data.query.facets.summary();
         let status = if data.failure.is_some() {
             "Library unavailable".to_string()
         } else {
@@ -626,7 +769,13 @@ impl Render for CatalogueApp {
                                         table.delegate_mut().request(cx);
                                     });
                                 }),
-                            )),
+                            ))
+                            .child(Button::new("more-filters").label("More filters").on_click(
+                                cx.listener(|this, _, window, cx| this.open_filters(window, cx)),
+                            ))
+                            .when(!facet_summary.is_empty(), |bar| {
+                                bar.child(Label::new(facet_summary).id("facet-summary").text_sm())
+                            }),
                     )
                     .child(
                         div().flex_1().min_h_0().child(
@@ -970,12 +1119,22 @@ mod tests {
             window.click("filter-Music", cx);
             window.click("search", cx);
             window.input("Miles", cx);
+            window.click("more-filters", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("from-year", cx);
+            window.input("1950", cx);
+            window.click("filters-done", cx);
         })
         .unwrap();
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("facet-summary").value(), Some("year"));
             window.click("add-item", cx);
             window.input("Test Pressing", cx);
             window.click("add-barcode", cx);
@@ -1626,6 +1785,165 @@ mod tests {
             })
             .unwrap();
         }
+    }
+
+    #[gpui_kit::test]
+    fn more_filters_narrow_a_library_as_mymediascanners_facets_do(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        // Runs `act`, lets the query finish, then reads the status, the facet summary and the genres on offer.
+        let mut step = |act: &mut dyn FnMut(&mut gpui_kit::Window, &mut gpui_kit::App)| {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                act(window, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let genres: Vec<String> = (0usize..)
+                    .map_while(|ix| window.try_find(("genre", ix)))
+                    .map(|e| e.label().unwrap_or_default().to_string())
+                    .collect();
+                let status = window.find("collection-status");
+                let summary = window.try_find("facet-summary");
+                (
+                    status.label().unwrap_or_default().to_string(),
+                    summary
+                        .and_then(|s| s.value().map(String::from))
+                        .unwrap_or_default(),
+                    genres,
+                )
+            })
+            .unwrap()
+        };
+        let seen = |status: &str, summary: &str, genres: &[&str]| {
+            (
+                status.to_string(),
+                summary.to_string(),
+                genres.iter().map(|g| g.to_string()).collect::<Vec<_>>(),
+            )
+        };
+        let all = ["Animation", "Fantasy", "Jazz"];
+        assert_eq!(
+            step(&mut |w, cx| w.click("more-filters", cx)),
+            seen("6 items", "", &all)
+        );
+        // Choosing a genre keeps the others on offer (MyMediaScanner's fdbdbee).
+        assert_eq!(
+            step(&mut |w, cx| w.click(("genre", 2usize), cx)),
+            seen("1 items", "genre×1", &all)
+        );
+        assert_eq!(
+            step(&mut |w, cx| w.click(("genre", 0usize), cx)),
+            seen("2 items", "genre×2", &all)
+        );
+        assert_eq!(
+            step(&mut |w, cx| {
+                w.click(("genre", 0usize), cx);
+                w.click(("genre", 2usize), cx);
+            }),
+            seen("6 items", "", &all)
+        );
+        // Any, 2.0+, 3.0+, 4.0+, 4.5+: only the film is rated, 4.5.
+        assert_eq!(
+            step(&mut |w, cx| w.click(("min-rating", 4usize), cx)),
+            seen("1 items", "rating", &all)
+        );
+        assert_eq!(
+            step(&mut |w, cx| w.click(("min-rating", 0usize), cx)),
+            seen("6 items", "", &all)
+        );
+        // The film is from 2001; the other five have no year, so any bound leaves them out.
+        assert_eq!(
+            step(&mut |w, cx| {
+                w.click("from-year", cx);
+                w.input("2001", cx);
+            }),
+            seen("1 items", "year", &all)
+        );
+        assert_eq!(
+            step(&mut |w, cx| {
+                w.click("to-year", cx);
+                w.input("2000", cx);
+            }),
+            seen("0 items", "year", &all)
+        );
+        // Clear facets empties the year boxes too.
+        assert_eq!(
+            step(&mut |w, cx| w.click("clear-facets", cx)),
+            seen("6 items", "", &all)
+        );
+        step(&mut |w, _| {
+            assert_eq!(w.find("from-year").value(), Some(""));
+            assert_eq!(w.find("to-year").value(), Some(""));
+        });
+        // Facets apply to ranked search results, and the order stays the index's. Titles descending put
+        // the film first, so the album first can only be rank order.
+        step(&mut |w, cx| {
+            w.click(("genre", 1usize), cx);
+            w.click(("genre", 2usize), cx);
+            w.press("escape", cx);
+        });
+        step(&mut |w, cx| w.click(("icon-sort", 0usize), cx));
+        for (text, first) in [("", "Fixture Film 千と千尋"), ("Fixture", "Fixture Album")] {
+            let shown = step(&mut |w, cx| {
+                w.click("search", cx);
+                w.input(text, cx);
+            });
+            assert_eq!(shown, seen("2 items", "genre×2", &[]), "searching {text:?}");
+            step(&mut |w, _| {
+                let row = w
+                    .find(("row", 0usize))
+                    .label()
+                    .unwrap_or_default()
+                    .to_string();
+                assert!(row.starts_with(first), "searching {text:?}: {row}");
+            });
+        }
+        // The genres on offer are those of the chosen type, plus the selected ones.
+        step(&mut |w, cx| {
+            w.click("clear-search", cx);
+            w.click("filter-Music", cx);
+        });
+        assert_eq!(
+            step(&mut |w, cx| w.click("more-filters", cx)),
+            seen("1 items", "genre×2", &["Fantasy", "Jazz"])
+        );
+        assert_eq!(
+            step(&mut |w, cx| w.click("clear-facets", cx)),
+            seen("1 items", "", &["Jazz"])
+        );
+    }
+
+    #[gpui_kit::test]
+    fn more_filters_stay_reachable_in_a_small_window_at_large_text(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            for _ in 0..6 {
+                window.render_frame(cx);
+                window.click("text-larger", cx);
+            }
+            window.render_frame(cx);
+            window.click("more-filters", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let view = window.bounds().size;
+            for id in ["from-year", "to-year", "clear-facets", "filters-done"] {
+                let bounds = window.find(id).bounds();
+                assert!(
+                    bounds.right() <= view.width && bounds.bottom() <= view.height,
+                    "{id} outside the window at 160%: {bounds:?}"
+                );
+            }
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

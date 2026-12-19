@@ -53,6 +53,14 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **Where it runs:** `search_ids` runs on the database worker from the background executor, under the same generation counter, so the latest query wins. A search that can't run shows "The search couldn't run: …" as an alert, and the next query clears it.
    - **No debounce yet.** MyMediaScanner waits 300 ms; the generation counter keeps results correct without one, and the P2.5 measurements decide.
    - **Found on the way:** MyMediaScanner's full-text update triggers damage the index on any edit; Rust schema 2 fixes that (record 0004 item 18, PR #50). Ranked search waits for it.
+8. **"More filters" follows MyMediaScanner's facets (P2.2, fourth slice).** A dialog with a year range, a minimum rating (Any, 2.0+, 3.0+, 4.0+, 4.5+) and genres, in both modes, with its summary ("year · rating · genre×2") beside the button. Each change applies at once.
+   - **Rules** (`Facets::admits`, from `collection_provider.dart`): bounds are inclusive; an item without a year fails either bound, and an unrated one fails a minimum; any chosen genre matches, exactly. Facets apply after the search, to `query` and `ranked` alike, so full-text results keep their rank order.
+   - **Genres on offer** follow MyMediaScanner's later fix (`fdbdbee`, after the audited `456c25d`): those of the items of the chosen media type, ignoring the search and the facets, plus any chosen genre no item has. At the audited commit, choosing a genre hid the others. The order is Dart's, by UTF-16 code unit. The list is found with the rows on the background executor: about 10 ms for 100,000 items with three genres each (release build, Apple Silicon).
+   - **Years** are read as Dart's `int.tryParse` reads them (`parse_year`, pinned to a table taken from Dart 3), including its trimming, sign and `0x` forms. Other text sets no bound.
+   - **Stored genres** are read as `_parseStringList` does: the strings of an array, else none. Invalid JSON also reads as none; MyMediaScanner's `jsonDecode` would throw there.
+   - **Deliberate difference:** "Clear facets" empties the year boxes. From its code, MyMediaScanner's keep showing the old years, because `initialValue` is only read once (not checked in the app).
+   - **Adding a demo item** clears the facets too, so they can't hide the new item.
+   - **Not in this slice:** saved searches, which need a place to be stored, and Lent out, Ripped and rip status, which need the other tables (owner: later).
 
 ## Consequences and tests
 
@@ -60,6 +68,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 - **Domain:** `stored_media_types_read_as_mymediascanner_reads_them`; `sorts_as_mymediascanner_sorts_its_collection`. The `n03` latency measurement is pinned to the title sort behind its Phase 0 baseline.
 - **Storage:** the summaries test also checks `date_added` and `user_rating`.
 - **Search:** storage `search_ids_follow_mymediascanners_full_text_search` (rank order, prefix only on the last word, accents, punctuation, no barcode, quotes); domain `search_takes_mymediascanners_three_paths`; UI `library_search_follows_mymediascanners_full_text_search` ("Fixture" gives the 6 owned items in rank order, "nandu" the novel, a barcode nothing, "m" 4 titles; the library's hint) and `a_search_that_cannot_run_says_so` (a mutation that hides the error fails it). The real window ranks "Fixture" the same way.
+- **Facets:** domain `facets_filter_as_mymediascanner_does`, `facet_genres_are_those_of_the_type_in_darts_order`, `facet_labels_read_as_mymediascanners` and `years_are_read_as_dart_reads_an_int` (mutations of a bound, the genre order and the trimming each fail one); storage, the genres in the summaries test; UI `more_filters_narrow_a_library_as_mymediascanners_facets_do`, `more_filters_stay_reachable_in_a_small_window_at_large_text` and the add-item test.
 - **Formatting:** `dates_added_read_as_mymediascanner_shows_them` (UTC and UTC−8, and an unrepresentable date); `ratings_show_one_decimal_as_mymediascanner_does`, with the expected values checked against Dart 3.
 - **UI** (`--features ui-tests`):
   - an imported fixture shows 6 items, no demo label or demo controls, and the search finds `Ünïcødé`;
@@ -76,7 +85,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 
 ## Open
 
-- P2.2: the cover grid with a sort control, and the year, rating and genre facets. The lent and ripped filters come with their features. Paging waits for the P2.5 measurements: MyMediaScanner loads the whole collection and sorts in memory.
+- P2.2: the cover grid with a sort control, and saved searches. The lent and ripped filters come with their features. Paging waits for the P2.5 measurements: MyMediaScanner loads the whole collection and sorts in memory.
 - P2.3: add, edit, soft delete and restore from the window, through `logged_change`.
 - P2.4: import and restore from the window, the unsupported-version screen, and the default data folder.
 - P2.1: the logging framework (moved from Phase 1).
