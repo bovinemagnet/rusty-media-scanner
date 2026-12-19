@@ -2253,6 +2253,8 @@ mod tests {
         cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
         cx.run_until_parked();
         turn(cx, handle, |window, cx| {
+            // Selected before the toolbar grows and leaves the grid less height.
+            window.click(("card", 0usize), cx);
             for _ in 0..6 {
                 window.click("text-larger", cx);
                 window.render_frame(cx);
@@ -2272,11 +2274,11 @@ mod tests {
                 card.left() >= grid.left() && card.right() <= grid.right(),
                 "{card:?} outside {grid:?}"
             );
-            window.click(("card", 0usize), cx);
-            window.render_frame(cx);
             // A card is taller than the grid here, and its title is at the bottom.
-            for key in ["end", "home", "down"] {
-                window.press(key, cx);
+            for key in ["no key", "end", "home", "down"] {
+                if key != "no key" {
+                    window.press(key, cx);
+                }
                 window.render_frame(cx);
                 let ix = app.read(cx).table.read(cx).selected_row().unwrap();
                 let card = window.find(("card", ix)).bounds();

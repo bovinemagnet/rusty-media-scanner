@@ -35,6 +35,8 @@ const PADDING: f32 = 16.;
 /// works it out: as many columns as it takes to keep cards within the maximum width.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Layout {
+    /// The space the cards were laid out for.
+    space: (f32, f32),
     columns: usize,
     card_width: f32,
     card_height: f32,
@@ -46,12 +48,14 @@ struct Layout {
 
 impl Layout {
     fn new(width: f32, height: f32) -> Self {
+        let space = (width, height);
         let width = (width - 2. * PADDING).max(0.);
         let columns = (width / (MAX_CARD_WIDTH + GAP)).ceil().max(1.);
         let card_width = (width - GAP * (columns - 1.)).max(0.) / columns;
         let card_height = card_width / CARD_RATIO;
         let rows = (height - 2. * PADDING) / (card_height + GAP);
         Self {
+            space,
             columns: columns as usize,
             card_width,
             card_height,
@@ -291,10 +295,8 @@ impl CollectionGrid {
             move |bounds, window, cx| {
                 let now = Layout::new(bounds.size.width.into(), bounds.size.height.into());
                 let before = layout.replace(now);
-                // Other columns or card heights move every card, so bring the selected one back.
-                let moved = selected.filter(|_| {
-                    (before.columns, before.card_height) != (now.columns, now.card_height)
-                });
+                // Any change of space can move the selected card out of view, so bring it back.
+                let moved = selected.filter(|_| before != now);
                 if let Some(ix) = reveal.take().or(moved) {
                     let row = ix / now.columns;
                     if selected.is_some() && !now.card_fits {
