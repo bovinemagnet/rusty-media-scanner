@@ -18,6 +18,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
    - `thiserror` 2 supplies the typed errors.
 3. **Rust schema version 1 is MyMediaScanner schema 27, unchanged.** `migrations/0001_initial.sql` is the Drift `onCreate` output from `tests/fixtures/flutter-schema-27/schema.sql`: 19 tables, the FTS5 table, 4 triggers and 13 indexes.
    - Keeping the same tables lets the importer copy column for column, and lets a later comparison check values field by field.
+   - Schema 2 changes the full-text update triggers, and nothing else (item 18).
    - Later Rust migrations may change the schema. That doesn't make the files interchangeable with Flutter's: there is no promised reverse migration (ARCHITECTURE §6).
 4. **The Rust schema has its own version record, separate from Flutter's version number.**
    - Applied migrations are recorded in `schema_migrations` (version, name, `applied_at` in Unix milliseconds, matching the source's timestamp unit).
@@ -208,6 +209,19 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
       - preferences start from defaults, and API keys are re-entered (always).
     - **Where paths go.** They stay in memory. `import-report.json` still holds counts only, and a test checks that.
     - **The harness.** `rms-storage import` prints the preview before activating and takes `--rip-library DIR`.
+18. **Schema 2: one full-text update trigger (2026-12-19, found in Phase 2).** MyMediaScanner's schema has two `AFTER UPDATE` triggers on `media_items`: `media_items_fts_update` removes the old text from the index, and `media_items_fts_update_insert` adds the new. SQLite fires them newest first in practice (it doesn't promise an order), so the new text goes in before the old comes out. The removal then takes the words the two texts share, and the row's size entry.
+    - **Effect:** any update to a live item, even one that changes no text (marking it synced, say), drops it from search. A ranked search (`ORDER BY rank`, as MyMediaScanner searches) over such a row fails with "database disk image is malformed". Shown with the `sqlite3` tool on a copy of the MyMediaScanner-written fixture, not in the app itself: after one no-op update, "Ünïcødé" finds nothing. The check in the app: edit any item, then search for a word of its title. Rust schema 1 had the same triggers, so every rename or delete through `rms-storage` damaged the index too. The existing tests only searched for a word the old title didn't have.
+    - **Fix:** `migrations/0002_fts_update_trigger.sql` replaces the two triggers with one, which removes and then adds within its own body, so the order is fixed. It then refills the index from the live rows (`'delete-all'`, then an insert of the rows with `deleted = 0`). It never uses `rebuild`, which would index soft-deleted rows. A library changed under schema 1 is repaired when it next opens.
+    - **Imports are not affected.** The importer fills its own index by inserting rows, so a damaged index in a MyMediaScanner backup isn't carried over (tested).
+    - **Tests:**
+      - `edits_keep_every_live_item_in_full_text_search`: rename, a no-op update, soft delete and restore, comparing the index word by word (`fts5vocab` instance tables) with a freshly filled one, and its size rows with the live rows;
+      - `a_library_damaged_by_the_old_triggers_is_repaired_when_it_opens`;
+      - `a_schema_1_backup_is_repaired_when_it_is_restored` (stage, activate, open);
+      - `a_damaged_mymediascanner_index_is_not_carried_into_the_import`, which checks the staged file read-only before anything opens it;
+      - the schema test names this as the only difference from schema 27 (3 triggers, not 4);
+      - the rename tests in `repository.rs` and the harness also search for "homogenic", a word the old and new titles share.
+      - Without the migration, the first five tests written for this fail; without its refill, both repair tests fail.
+    - Whether to raise this with MyMediaScanner is the owner's call.
 
 ## Consequences and tests
 

@@ -11,7 +11,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use jiff::{Timestamp, tz::TimeZone};
-use scanner_domain::catalogue::{self, CollectionQuery, MediaSummary, SortField};
+use scanner_domain::catalogue::{self, CollectionQuery, MediaSummary, SortField, TextMatch};
 use scanner_storage::{DataDir, Database, media_items};
 
 /// Where the rows come from. Demo data and a library are never mixed (decision record 0005).
@@ -112,6 +112,8 @@ pub struct CollectionRows {
     pub pending_select: Option<String>,
     /// Why the library couldn't be read. No rows are shown then, and never demo rows.
     pub failure: Option<String>,
+    /// Why the last search couldn't run; cleared by the next query.
+    pub search_failure: Option<String>,
     /// Everything the last load read. `items` changes only with `rows`, when a query finishes, so a
     /// render between a load and its query never pairs old rows with new items.
     loaded_items: Arc<Vec<MediaSummary>>,
@@ -158,16 +160,26 @@ fn load(source: Source, extra: Vec<MediaSummary>, database: Option<Arc<Database>
 
 impl CollectionRows {
     pub fn new(source: Source) -> Self {
+        // A library searches as MyMediaScanner does; the demo keeps its word search.
+        let text_match = if source.is_demo() {
+            TextMatch::Words
+        } else {
+            TextMatch::Title
+        };
         Self {
             items: Arc::new(Vec::new()),
             rows: Vec::new(),
-            query: CollectionQuery::default(),
+            query: CollectionQuery {
+                text_match,
+                ..CollectionQuery::default()
+            },
             source,
             busy: true,
             elapsed_ms: 0,
             session_items: Vec::new(),
             pending_select: None,
             failure: None,
+            search_failure: None,
             loaded_items: Arc::new(Vec::new()),
             database: None,
             loaded: false,
@@ -232,13 +244,27 @@ impl CollectionRows {
         let generation = self.generation;
         let items = self.loaded_items.clone();
         let query = self.query.clone();
+        // A library searches its full-text index from two characters, as MyMediaScanner does.
+        let index = self
+            .database
+            .clone()
+            .filter(|_| catalogue::uses_full_text(&query.text));
         let work = cx.background_executor().spawn(async move {
             let start = Instant::now();
-            let rows = catalogue::query(&items, &query);
-            (items, rows, start.elapsed().as_millis())
+            let (rows, failure) = match index {
+                Some(database) => {
+                    let text = query.text.clone();
+                    match database.call(move |conn| media_items::search_ids(conn, &text)) {
+                        Ok(ids) => (catalogue::ranked(&items, &ids, query.media_type), None),
+                        Err(e) => (Vec::new(), Some(format!("The search couldn't run: {e}"))),
+                    }
+                }
+                None => (catalogue::query(&items, &query), None),
+            };
+            (items, rows, start.elapsed().as_millis(), failure)
         });
         self.task = Some(cx.spawn(async move |this, cx| {
-            let (items, rows, elapsed_ms) = work.await;
+            let (items, rows, elapsed_ms, search_failure) = work.await;
             let _ = this.update(cx, |table, cx| {
                 if table.delegate().generation != generation {
                     return;
@@ -256,6 +282,7 @@ impl CollectionRows {
                 let data = table.delegate_mut();
                 data.items = items;
                 data.rows = rows;
+                data.search_failure = search_failure;
                 data.elapsed_ms = elapsed_ms;
                 data.busy = false;
                 if let Some(row) = selected {
@@ -380,35 +407,41 @@ impl TableDelegate for CollectionRows {
             .items_center()
             .justify_center()
             .text_color(cx.theme().muted_foreground)
-            .when_some(self.failure.clone(), |empty, message| {
-                empty.child(
-                    div()
-                        .id("library-error")
-                        .role(Role::Alert)
-                        .test_support()
-                        .aria_label(message.clone())
-                        .text_color(cx.theme().danger)
-                        .child(Label::new(message)),
-                )
-            })
-            .when(self.failure.is_none(), |empty| {
-                let message = if self.busy && self.source.is_demo() {
-                    "Preparing the demo collection…"
-                } else if self.busy {
-                    "Opening your library…"
-                } else if self.items.is_empty() && !self.source.is_demo() {
-                    "This library has no items yet."
-                } else {
-                    "No matching items. Try another search or category."
-                };
-                empty.child(
-                    div()
-                        .id("collection-empty")
-                        .test_support()
-                        .aria_label(message)
-                        .child(Label::new(message)),
-                )
-            })
+            .when_some(
+                self.failure.clone().or(self.search_failure.clone()),
+                |empty, message| {
+                    empty.child(
+                        div()
+                            .id("library-error")
+                            .role(Role::Alert)
+                            .test_support()
+                            .aria_label(message.clone())
+                            .text_color(cx.theme().danger)
+                            .child(Label::new(message)),
+                    )
+                },
+            )
+            .when(
+                self.failure.is_none() && self.search_failure.is_none(),
+                |empty| {
+                    let message = if self.busy && self.source.is_demo() {
+                        "Preparing the demo collection…"
+                    } else if self.busy {
+                        "Opening your library…"
+                    } else if self.items.is_empty() && !self.source.is_demo() {
+                        "This library has no items yet."
+                    } else {
+                        "No matching items. Try another search or category."
+                    };
+                    empty.child(
+                        div()
+                            .id("collection-empty")
+                            .test_support()
+                            .aria_label(message)
+                            .child(Label::new(message)),
+                    )
+                },
+            )
     }
 }
 

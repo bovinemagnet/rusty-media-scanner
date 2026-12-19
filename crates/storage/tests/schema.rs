@@ -28,17 +28,30 @@ fn pragma(conn: &Connection, name: &str) -> i64 {
 }
 
 #[test]
-fn a_new_database_has_exactly_flutter_schema_27_objects() {
+fn a_new_database_has_flutter_schema_27_objects_but_one_full_text_update_trigger() {
     let dir = tempfile::tempdir().unwrap();
     let conn = open(&dir.path().join("library.sqlite")).unwrap();
     let flutter = Connection::open_in_memory().unwrap();
     flutter.execute_batch(FLUTTER_27).unwrap();
-    assert_eq!(objects(&conn), objects(&flutter));
+    let (ours, theirs) = (objects(&conn), objects(&flutter));
+    let names = |set: BTreeSet<String>| -> Vec<String> {
+        set.into_iter()
+            .map(|o| o.split(' ').take(2).collect::<Vec<_>>().join(" "))
+            .collect()
+    };
+    // The only difference (migration 2): MyMediaScanner's two update triggers damage the index.
     assert_eq!(
-        objects(&conn).len(),
-        37,
-        "19 tables, FTS5, 4 triggers and 13 indexes"
+        names(theirs.difference(&ours).cloned().collect()),
+        [
+            "trigger media_items_fts_update",
+            "trigger media_items_fts_update_insert"
+        ]
     );
+    assert_eq!(
+        names(ours.difference(&theirs).cloned().collect()),
+        ["trigger media_items_fts_update"]
+    );
+    assert_eq!(ours.len(), 36, "19 tables, FTS5, 3 triggers and 13 indexes");
 }
 
 #[test]
@@ -55,7 +68,7 @@ fn a_new_database_is_marked_as_ours_and_records_its_migrations() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(ledger, vec![1]);
+    assert_eq!(ledger, (1..=i64::from(SCHEMA_VERSION)).collect::<Vec<_>>());
     drop(conn);
     // Reopening applies nothing twice.
     let conn = open(&path).unwrap();
@@ -63,7 +76,7 @@ fn a_new_database_is_marked_as_ours_and_records_its_migrations() {
         conn.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        1
+        i64::from(SCHEMA_VERSION)
     );
 }
 

@@ -97,6 +97,11 @@ fn the_fixture_survives_import_mutation_backup_restore_and_restarts() {
         ["Homogenic (Remastered)"],
         "search works on the restored copy"
     );
+    assert_eq!(
+        titles(&run(&data, &["search", "homogenic"])),
+        ["Homogenic (Remastered)"],
+        "a word the old and new titles share stays searchable"
+    );
     assert!(
         run(&data, &["search", "Sequel"]).is_empty(),
         "soft-deleted items stay out of search"

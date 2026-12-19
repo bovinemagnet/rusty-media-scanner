@@ -43,13 +43,23 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **Column order:** the delegate keeps its columns in on-screen order (`move_column`). Before this, a dragged header moved without its cells, and its sort applied to the wrong field. That bug was there from Phase 0.
    - **Demo items added in the session** are dated now, so they are the newest, as a new item is in MyMediaScanner. Before, they were dated 1970 and sorted last.
    - **Widths** fit all eight columns in the default window (978 px at 100%), and they grow with the in-app text size, which resets widths you dragged. At fixed widths, a header's label pushed its sort button past the column's edge, where a click resizes the column instead.
-   - Search still runs in memory and keeps the chosen sort. MyMediaScanner orders full-text results by rank, ignoring the sort; that comes with FTS5 search.
+   - Search still runs in memory and keeps the chosen sort. MyMediaScanner orders full-text results by rank, ignoring the sort; that comes with FTS5 search (decision 7).
+7. **A library searches as MyMediaScanner does (P2.2, third slice).** It follows the three paths of MyMediaScanner's `watchAll` (`media_item_repository_impl.dart`) and `collection_provider.dart`:
+   - **Blank text, or spaces alone:** the sorted collection.
+   - **Under two UTF-16 units after trimming** (Dart's `length`): the untrimmed text, lower-cased, anywhere in the title, with the chosen sort (`TextMatch::Title`). MyMediaScanner sorts this path in SQL, where titles compare case-sensitively; here they compare lower-cased.
+   - **Two or more:** the full-text index, best match first (`ORDER BY rank`, then rowid). The chosen sort is ignored, as in MyMediaScanner; the header arrow stays and applies again once the search is cleared. The media type is filtered afterwards, and wishlist IDs drop out because they aren't loaded (`catalogue::ranked`).
+   - **The query** is MyMediaScanner's `_buildFtsQuery`: every word quoted, the last as a prefix (`media_items::search_ids`; `search` for the harness uses the same rule and order). The index holds title, subtitle, description, publisher and genres with the default tokenizer, so accents fold ("nandu" finds "Ñandú"), words match from their start, and a word of punctuation alone is ignored inside a longer query.
+   - **No barcodes:** the index has no barcode, so a library search can't find one, as in MyMediaScanner. The library's hint is MyMediaScanner's, "Search collection…". The demo keeps its in-memory word search and hint.
+   - **Where it runs:** `search_ids` runs on the database worker from the background executor, under the same generation counter, so the latest query wins. A search that can't run shows "The search couldn't run: …" as an alert, and the next query clears it.
+   - **No debounce yet.** MyMediaScanner waits 300 ms; the generation counter keeps results correct without one, and the P2.5 measurements decide.
+   - **Found on the way:** MyMediaScanner's full-text update triggers damage the index on any edit; Rust schema 2 fixes that (record 0004 item 18, PR #50). Ranked search waits for it.
 
 ## Consequences and tests
 
 - **Storage:** `summaries_are_the_owned_live_items_read_for_the_collection_view` checks the fixture's 6 owned live items (the soft-deleted and wishlist items absent, an unknown ownership status kept), the Unicode title, the creator, `dvd` read as Unknown, nulls read as empty, and an out-of-range year.
 - **Domain:** `stored_media_types_read_as_mymediascanner_reads_them`; `sorts_as_mymediascanner_sorts_its_collection`. The `n03` latency measurement is pinned to the title sort behind its Phase 0 baseline.
 - **Storage:** the summaries test also checks `date_added` and `user_rating`.
+- **Search:** storage `search_ids_follow_mymediascanners_full_text_search` (rank order, prefix only on the last word, accents, punctuation, no barcode, quotes); domain `search_takes_mymediascanners_three_paths`; UI `library_search_follows_mymediascanners_full_text_search` ("Fixture" gives the 6 owned items in rank order, "nandu" the novel, a barcode nothing, "m" 4 titles; the library's hint) and `a_search_that_cannot_run_says_so` (a mutation that hides the error fails it). The real window ranks "Fixture" the same way.
 - **Formatting:** `dates_added_read_as_mymediascanner_shows_them` (UTC and UTC−8, and an unrepresentable date); `ratings_show_one_decimal_as_mymediascanner_does`, with the expected values checked against Dart 3.
 - **UI** (`--features ui-tests`):
   - an imported fixture shows 6 items, no demo label or demo controls, and the search finds `Ünïcødé`;
@@ -66,7 +76,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 
 ## Open
 
-- P2.2: FTS5 search (ranked, as in MyMediaScanner), the cover grid with a sort control, and the year, rating and genre facets. The lent and ripped filters come with their features. Paging waits for the P2.5 measurements: MyMediaScanner loads the whole collection and sorts in memory.
+- P2.2: the cover grid with a sort control, and the year, rating and genre facets. The lent and ripped filters come with their features. Paging waits for the P2.5 measurements: MyMediaScanner loads the whole collection and sorts in memory.
 - P2.3: add, edit, soft delete and restore from the window, through `logged_change`.
 - P2.4: import and restore from the window, the unsupported-version screen, and the default data folder.
 - P2.1: the logging framework (moved from Phase 1).

@@ -125,10 +125,22 @@ pub enum SortField {
     UserRating,
 }
 
+/// How `query` matches its text. Full-text search, when there is an index, goes through `ranked`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TextMatch {
+    /// Every word, anywhere in the title, creator or barcode (the demo's search).
+    #[default]
+    Words,
+    /// The text, lower-cased and untrimmed, inside the title: MyMediaScanner's search for text
+    /// too short for its full-text index (`watchAll`).
+    Title,
+}
+
 /// The default is MyMediaScanner's: newest first.
 #[derive(Clone, Debug)]
 pub struct CollectionQuery {
     pub text: String,
+    pub text_match: TextMatch,
     pub media_type: Option<MediaType>,
     pub sort: SortField,
     pub descending: bool,
@@ -138,6 +150,7 @@ impl Default for CollectionQuery {
     fn default() -> Self {
         Self {
             text: String::new(),
+            text_match: TextMatch::Words,
             media_type: None,
             sort: SortField::DateAdded,
             descending: true,
@@ -145,16 +158,42 @@ impl Default for CollectionQuery {
     }
 }
 
+/// Whether MyMediaScanner would search `text` with its full-text index: two or more UTF-16 units
+/// after trimming, as Dart counts `String.length`. Shorter text uses `TextMatch::Title`.
+pub fn uses_full_text(text: &str) -> bool {
+    text.trim().encode_utf16().count() >= 2
+}
+
+/// Rows for full-text results, in the index's rank order (MyMediaScanner ignores the chosen sort
+/// here). The media type is filtered afterwards, as MyMediaScanner does; IDs that aren't among
+/// `items`, such as wishlist items, are dropped.
+pub fn ranked(items: &[MediaSummary], ids: &[String], media_type: Option<MediaType>) -> Vec<usize> {
+    let index: std::collections::HashMap<&str, usize> = items
+        .iter()
+        .enumerate()
+        .map(|(ix, item)| (item.id.as_str(), ix))
+        .collect();
+    ids.iter()
+        .filter_map(|id| index.get(id.as_str()).copied())
+        .filter(|&ix| media_type.is_none_or(|kind| kind == items[ix].media_type))
+        .collect()
+}
+
 /// Returns indices into an immutable snapshot. Run off the UI thread for large collections.
 pub fn query(items: &[MediaSummary], query: &CollectionQuery) -> Vec<usize> {
     let text = query.text.trim().to_lowercase();
     let words: Vec<_> = text.split_whitespace().collect();
+    let title_text = query.text.to_lowercase();
     let mut rows: Vec<_> = items
         .iter()
         .enumerate()
         .filter(|(_, item)| {
             query.media_type.is_none_or(|kind| kind == item.media_type)
-                && words.iter().all(|word| item.search_text.contains(word))
+                && match query.text_match {
+                    TextMatch::Words => words.iter().all(|word| item.search_text.contains(word)),
+                    // Text that trims to nothing is no search, as in MyMediaScanner.
+                    TextMatch::Title => text.is_empty() || item.sort_title.contains(&title_text),
+                }
         })
         .map(|(index, _)| index)
         .collect();
@@ -323,6 +362,48 @@ mod tests {
             "no rating reads as 0, so it ties with 0.0 and the ID decides"
         );
         assert_eq!(sorted(SortField::UserRating, true), [0, 2, 1]);
+    }
+
+    #[test]
+    fn search_takes_mymediascanners_three_paths() {
+        // Full text from two UTF-16 units, after trimming, as Dart counts `length`.
+        assert!(!uses_full_text(" a "));
+        assert!(!uses_full_text("千"));
+        assert!(uses_full_text("ab"));
+        assert!(uses_full_text("🎵"), "one character, two UTF-16 units");
+        let items = fixtures();
+        // Ranked IDs come back in their own order; a type filter applies afterwards, and IDs that
+        // aren't loaded (the wishlist) are dropped.
+        let ids = [
+            "c".to_owned(),
+            "x".to_owned(),
+            "a".to_owned(),
+            "b".to_owned(),
+        ];
+        assert_eq!(ranked(&items, &ids, None), [2, 0, 1]);
+        assert_eq!(ranked(&items, &ids, Some(MediaType::Music)), [2, 0]);
+        // Shorter text matches inside the title only, lower-cased, with the chosen sort.
+        let short = |text: &str| {
+            query(
+                &items,
+                &CollectionQuery {
+                    text: text.into(),
+                    text_match: TextMatch::Title,
+                    sort: SortField::Title,
+                    descending: false,
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(short("r"), [1, 2], "Arrival twice, by title then ID");
+        assert_eq!(short("É"), [0], "lower-cased: Échos");
+        assert!(
+            short("b").is_empty(),
+            "creators aren't searched: Björk, ABBA"
+        );
+        // Text that trims to nothing is no search at all in MyMediaScanner, not a search for spaces.
+        assert_eq!(short(" "), [1, 2, 0]);
+        assert_eq!(short("  "), [1, 2, 0]);
     }
 
     #[test]

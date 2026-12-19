@@ -85,19 +85,50 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<MediaItemRow>> {
     .collect()
 }
 
-/// Live items whose indexed text matches every word of `text`, by title. Each word is matched as a
-/// quoted FTS5 string, so punctuation in user input can't form query syntax.
-pub fn search(conn: &Connection, text: &str) -> rusqlite::Result<Vec<MediaItemRow>> {
-    let query = text
-        .split_whitespace()
-        .map(|w| format!("\"{}\"", w.replace('"', "\"\"")))
+/// MyMediaScanner's FTS5 query (`_buildFtsQuery`): every word quoted, so punctuation in user input
+/// can't form query syntax, and the last word matched as a prefix. Empty for blank input.
+fn fts_query(text: &str) -> String {
+    let words: Vec<_> = text.split_whitespace().collect();
+    words
+        .iter()
+        .enumerate()
+        .map(|(ix, word)| {
+            let word = word.replace('"', "\"\"");
+            if ix + 1 == words.len() {
+                format!("\"{word}\"*")
+            } else {
+                format!("\"{word}\"")
+            }
+        })
         .collect::<Vec<_>>()
-        .join(" ");
+        .join(" ")
+}
+
+const MATCHING: &str = "FROM media_items_fts f JOIN media_items m ON m.rowid = f.rowid
+     WHERE media_items_fts MATCH ?1 AND m.deleted = 0 ORDER BY f.rank, m.rowid";
+
+/// Live items whose indexed text (title, subtitle, description, publisher and genres; not the
+/// barcode) matches every word of `text`, best match first, as MyMediaScanner searches. The
+/// wishlist is included; the collection view leaves it out.
+pub fn search(conn: &Connection, text: &str) -> rusqlite::Result<Vec<MediaItemRow>> {
+    let query = fts_query(text);
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    conn.prepare(&format!("SELECT {ROW} FROM media_items_fts f JOIN media_items m ON m.rowid = f.rowid WHERE media_items_fts MATCH ?1 AND m.deleted = 0 ORDER BY m.title, m.id"))?
-        .query_map([query], row)?.collect()
+    conn.prepare(&format!("SELECT {ROW} {MATCHING}"))?
+        .query_map([query], row)?
+        .collect()
+}
+
+/// The IDs `search` would return, in the same order.
+pub fn search_ids(conn: &Connection, text: &str) -> rusqlite::Result<Vec<String>> {
+    let query = fts_query(text);
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    conn.prepare(&format!("SELECT m.id {MATCHING}"))?
+        .query_map([query], |r| r.get(0))?
+        .collect()
 }
 
 /// Owned live items as collection rows: MyMediaScanner's collection leaves out the wishlist, and

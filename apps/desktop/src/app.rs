@@ -68,9 +68,13 @@ impl CatalogueApp {
         // The view holds focus by default so its shortcuts work before any control is focused.
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search titles, creators, or barcodes…")
-        });
+        // A library's full-text index has no barcodes, so it uses MyMediaScanner's hint.
+        let hint = if source.is_demo() {
+            "Search titles, creators, or barcodes…"
+        } else {
+            "Search collection…"
+        };
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let table = cx.new(|cx| TableState::new(CollectionRows::new(source), window, cx));
         let search_events = cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -1574,6 +1578,99 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn library_search_follows_mymediascanners_full_text_search(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("search").placeholder(),
+                Some("Search collection…"),
+                "MyMediaScanner's hint: its index has no barcodes"
+            );
+        })
+        .unwrap();
+        // (search text, status, first row's title): ranked full-text search from two characters,
+        // a title substring below that.
+        let cases = [
+            ("Fixture", "6 items", Some("Fixture Game")),
+            ("nandu", "1 items", Some("Fixture Novel — Ñandú")),
+            ("5012345678900", "0 items", None),
+            ("m", "4 items", Some("Fixture Game")),
+        ];
+        for (text, status, first) in cases {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("clear-search", cx);
+                window.click("search", cx);
+                window.input(text, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("collection-status").label(),
+                    Some(status),
+                    "searching {text:?}"
+                );
+                if let Some(first) = first {
+                    let row = window
+                        .find(("row", 0usize))
+                        .label()
+                        .unwrap_or_default()
+                        .to_string();
+                    assert!(row.starts_with(first), "searching {text:?}: {row}");
+                }
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_search_that_cannot_run_says_so(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        // A damaged library: its full-text index is gone.
+        scanner_storage::open(&data.join("library.sqlite"))
+            .unwrap()
+            .execute_batch("DROP TABLE media_items_fts")
+            .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("search", cx);
+            window.input("Fixture", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let alert = window
+                .find("library-error")
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(alert.starts_with("The search couldn't run"), "{alert}");
+            assert!(window.try_find("collection-empty").is_none());
+            window.click("clear-search", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("library-error").is_none(),
+                "the next query clears it"
+            );
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn demo_mode_is_labelled_as_demo(cx: &mut TestAppContext) {
         let handle = mount(cx);
         cx.run_until_parked();
@@ -1581,6 +1678,10 @@ mod tests {
             window.render_frame(cx);
             assert!(window.try_find("demo-label").is_some());
             assert!(window.try_find("library-label").is_none());
+            assert_eq!(
+                window.find("search").placeholder(),
+                Some("Search titles, creators, or barcodes…")
+            );
         })
         .unwrap();
     }

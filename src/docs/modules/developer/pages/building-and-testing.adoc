@@ -43,6 +43,9 @@ Without the feature, `cargo test` on the desktop crate silently skips them.
 The library-mode tests cover these cases:
 
 * An imported fixture shows its 6 owned items, with the wishlist item and the soft-deleted item left out (as in MyMediaScanner's collection), no demo controls, and the search finds `Ünïcødé`.
+* Library search follows MyMediaScanner: "Fixture" finds the 6 owned items in rank order, "nandu" finds the novel, a barcode finds nothing, and one letter matches inside titles.
+* The search box placeholder differs by mode: the library says "Search collection…", and the demo keeps its own.
+* A search that cannot run says so, and the next query clears the message.
 * The demo is labelled as demo.
 * A damaged library shows why it could not be opened, and no rows.
 * An empty data folder starts an empty library.
@@ -60,10 +63,12 @@ Unit tests also cover the cell text:
 `cargo test -p scanner-storage` reports the number of tests in each file, so this section does not repeat them.
 
 The schema tests of `scanner-storage` are in `crates/storage/tests/schema.rs`.
-One test asserts that a new database has exactly the objects of `tests/fixtures/flutter-schema-27/schema.sql`.
+One test asserts that a new database has the objects of `tests/fixtures/flutter-schema-27/schema.sql` except the full-text update triggers. Schema 2 replaces MyMediaScanner's two triggers with one, and that is the only difference (19 tables, the FTS5 table, 3 triggers and 13 indexes).
 One fails if any column of the schema, including the Rust `schema_migrations` ledger, has no row in `docs/DATA_MODEL.md`.
 The tests use temporary directories only.
 They only ever copy the committed snapshot `tests/fixtures/flutter-schema-26-populated/snapshot.sqlite` and never open it in place.
+
+* Edits (rename, a no-op update, soft delete and restore) leave the full-text index equal to a freshly built one, compared word by word with `fts5vocab`. A library damaged by the old triggers is repaired when it opens, and a schema-1 backup is repaired when it is restored (staged, activated and opened). A damaged index in a MyMediaScanner backup is not imported, and the import test checks the staged file read-only before anything opens it.
 
 `crates/storage/tests/snapshot.rs` tests `inspect_snapshot`.
 They use the `manifest.json` of the populated schema 26 fixture as an independent oracle for the row and soft-delete counts.
@@ -93,6 +98,7 @@ For each one, the payload that Rust builds from the imported row must equal MyMe
 Other tests cover these cases:
 
 * Add, rename and soft-delete write the expected log rows, and search finds live items only.
+* `search_ids_follow_mymediascanners_full_text_search` checks the ranked IDs and the shared query rule.
 * A failing log write rolls back the change. A test trigger makes the `sync_log` insert fail.
 * Eight threads calling the worker at once all succeed, and the file reopens cleanly after the worker closes.
 * The worker refuses a Flutter database.
@@ -150,6 +156,7 @@ Two further tests check that bad input fails with a message and not a panic, and
 
 `crates/storage/tests/settings.rs` tests the settings file: the defaults, a round trip with the version, normalisation on read (an unknown TMDB conflict policy is reset to `preferLatestTimestamp`, as MyMediaScanner's `TmdbConflictPolicy.fromName` does), refusing a newer or damaged file without touching it, and a restore leaving settings alone.
 The `secrets` module of `scanner-domain` has unit tests for the key names, empty-value deletion and the redacted `Debug`.
+The domain test `search_takes_mymediascanners_three_paths` covers the three search paths: full-text for two or more characters, a title match for one character, and the demo's word search.
 
 === Storage harness
 
