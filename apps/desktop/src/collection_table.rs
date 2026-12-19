@@ -7,7 +7,7 @@ use gpui_kit::component::{
     table::{Column, ColumnSort, TableDelegate, TableState},
 };
 use gpui_kit::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement, Role, SharedString,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement, Pixels, Role, SharedString,
     StatefulInteractiveElement as _, Styled, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -124,7 +124,10 @@ pub struct CollectionRows {
     /// The genres "More filters" offers, found with the rows on the background executor.
     pub genres: Vec<String>,
     /// The in-app text scale; column widths follow it.
-    pub text_scale: f32,
+    text_scale: f32,
+    /// The widths on screen when the sort last changed outside the header, so that rebuilding the
+    /// columns keeps the ones you dragged.
+    widths: Vec<(CollectionColumn, Pixels)>,
     database: Option<Arc<Database>>,
     loaded: bool,
     generation: u64,
@@ -193,6 +196,7 @@ impl CollectionRows {
             zone: TimeZone::system(),
             genres: Vec::new(),
             text_scale: 1.0,
+            widths: Vec::new(),
         }
     }
 
@@ -305,6 +309,36 @@ impl CollectionRows {
         cx.notify();
     }
 
+    /// Sorts from outside the table. Kit keeps its own copy of the header arrows, so the columns are
+    /// rebuilt, at the widths they have now.
+    pub fn sort_by(
+        table: &mut TableState<Self>,
+        field: SortField,
+        descending: bool,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let widths = (0..table.delegate().columns.len())
+            .filter_map(|ix| Some((table.delegate().columns[ix], table.col_width(ix)?)))
+            .collect();
+        let data = table.delegate_mut();
+        data.widths = widths;
+        (data.query.sort, data.query.descending) = (field, descending);
+        table.refresh(cx);
+        table.delegate_mut().request(cx);
+    }
+
+    /// Column widths are set in pixels, so they grow with the text; this resets any dragged widths.
+    pub fn set_text_scale(
+        table: &mut TableState<Self>,
+        scale: f32,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let data = table.delegate_mut();
+        data.text_scale = scale;
+        data.widths.clear();
+        table.refresh(cx);
+    }
+
     fn text(&self, row: usize, col: usize) -> String {
         let item = &self.items[self.rows[row]];
         match self.columns[col] {
@@ -343,7 +377,9 @@ impl TableDelegate for CollectionRows {
             CollectionColumn::Added => ("added", "Added", 120.),
             CollectionColumn::Rating => ("rating", "Rating", 96.),
         };
-        let column = Column::new(key, label).width(px(width * self.text_scale));
+        let kept = self.widths.iter().find(|(column, _)| *column == kind);
+        let width = kept.map_or(px(width * self.text_scale), |(_, width)| *width);
+        let column = Column::new(key, label).width(width);
         let column = if kind == CollectionColumn::Rating {
             column.text_right()
         } else {

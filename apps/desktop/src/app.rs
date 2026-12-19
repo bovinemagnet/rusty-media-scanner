@@ -1,11 +1,12 @@
 use crate::collection_table::{CollectionRows, Source};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
-    ActiveTheme, Selectable, Sizable, Size, Theme, ThemeMode, WindowExt as _,
+    ActiveTheme, IconName, Selectable, Sizable, Size, Theme, ThemeMode, WindowExt as _,
     button::{Button, ButtonVariants},
     h_flex, h_resizable,
     input::{Input, InputEvent, InputState},
     label::Label,
+    menu::{DropdownMenu as _, PopupMenuItem},
     resizable_panel,
     table::{DataTable, TableState},
     v_flex,
@@ -18,7 +19,7 @@ use gpui_kit::{
 };
 use scanner_domain::{
     barcode::{self, BarcodeType},
-    catalogue::{self, Facets, MediaSummary, MediaType},
+    catalogue::{self, Facets, MediaSummary, MediaType, SortField},
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -349,11 +350,9 @@ impl CatalogueApp {
     fn step_text_scale(&mut self, delta: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.text_scale = ((self.text_scale + delta) * 10.).round().clamp(10., 16.) / 10.;
         Theme::global_mut(cx).font_size = self.base_font_size * self.text_scale;
-        // Column widths are set in pixels, so they grow with the text; this resets any dragged widths.
         let scale = self.text_scale;
         self.table.update(cx, |table, cx| {
-            table.delegate_mut().text_scale = scale;
-            table.refresh(cx);
+            CollectionRows::set_text_scale(table, scale, cx)
         });
         window.refresh();
     }
@@ -375,6 +374,56 @@ impl CatalogueApp {
 
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    fn sort_by(&mut self, field: SortField, descending: bool, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            CollectionRows::sort_by(table, field, descending, cx)
+        });
+    }
+
+    /// MyMediaScanner's sort menu and direction button. Both are drawn from the query, so they follow
+    /// a sort from a table header too, including by a field the menu doesn't offer.
+    fn sort_control(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = &self.table.read(cx).delegate().query;
+        let (current, descending) = (query.sort, query.descending);
+        let view = cx.entity();
+        let (icon, direction) = if descending {
+            (IconName::ArrowDown, "Descending")
+        } else {
+            (IconName::ArrowUp, "Ascending")
+        };
+        h_flex()
+            .gap_1()
+            .child(
+                Button::new("sort-by")
+                    .small()
+                    .label(format!("Sort: {}", current.label()))
+                    .dropdown_menu(move |menu, _, _| {
+                        SortField::MENU.into_iter().fold(menu, |menu, field| {
+                            let view = view.clone();
+                            menu.item(
+                                PopupMenuItem::new(field.label())
+                                    .checked(field == current)
+                                    .on_click(move |_, _, cx| {
+                                        // A new field keeps the direction, as in MyMediaScanner.
+                                        view.update(cx, |app, cx| {
+                                            app.sort_by(field, descending, cx)
+                                        })
+                                    }),
+                            )
+                        })
+                    }),
+            )
+            .child(
+                Button::new("sort-direction")
+                    .small()
+                    .icon(icon)
+                    .tooltip(direction)
+                    .on_click(
+                        cx.listener(move |app, _, _, cx| app.sort_by(current, !descending, cx)),
+                    ),
+            )
     }
 
     fn change_facets(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Facets)) {
@@ -774,16 +823,25 @@ impl Render for CatalogueApp {
                                 cx.listener(|this, _, window, cx| this.open_filters(window, cx)),
                             )),
                     )
-                    // On its own line: beside the buttons it left a small window at large text sizes.
-                    .when(!facet_summary.is_empty(), |content| {
-                        content.child(
-                            div().px_5().pb_4().child(
-                                Label::new(format!("Filters: {facet_summary}"))
-                                    .id("facet-summary")
-                                    .text_sm(),
-                            ),
-                        )
-                    })
+                    // The active filters and the sort have their own line: beside the search box they
+                    // squeezed it in a small window at large text sizes.
+                    .child(
+                        h_flex()
+                            .px_5()
+                            .pb_4()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().when(
+                                !facet_summary.is_empty(),
+                                |line| {
+                                    line.child(
+                                        Label::new(format!("Filters: {facet_summary}"))
+                                            .id("facet-summary")
+                                            .text_sm(),
+                                    )
+                                },
+                            ))
+                            .child(self.sort_control(cx)),
+                    )
                     .child(
                         div().flex_1().min_h_0().child(
                             h_resizable("collection-split")
@@ -1716,6 +1774,112 @@ mod tests {
         }
     }
 
+    fn first_row(window: &gpui_kit::Window) -> String {
+        let row = window.find(("row", 0usize));
+        row.label().unwrap_or_default().to_string()
+    }
+
+    #[gpui_kit::test]
+    fn the_sort_menu_orders_the_collection_as_mymediascanners_does(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, view) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        let table = view.read_with(cx, |view, _| view.table.clone());
+        let width = |cx: &TestAppContext| table.read_with(cx, |table, _| table.col_width(1));
+        let before = width(cx);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("sort-by").label(), Some("Sort: Date Added"));
+            assert_eq!(window.find("sort-direction").label(), Some("Descending"));
+            let creator = window.find(("col-header", 1usize)).bounds();
+            let edge = point(creator.right(), creator.center().y);
+            drag(window, edge, point(edge.x + px(40.), edge.y), cx);
+            window.click("sort-by", cx);
+        })
+        .unwrap();
+        let dragged = width(cx);
+        assert_ne!(dragged, before, "the drag resized the column");
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let choices: Vec<_> = (0..4usize)
+                .map(|ix| {
+                    let choice = window.find(ix);
+                    (
+                        choice.label().unwrap().to_string(),
+                        choice.checked() == Some(true),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                choices,
+                [
+                    ("Date Added".to_string(), true),
+                    ("Title".to_string(), false),
+                    ("Year".to_string(), false),
+                    ("Rating".to_string(), false),
+                ]
+            );
+            window.click(1usize, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("sort-by").label(), Some("Sort: Title"));
+            assert_eq!(
+                window.find("sort-direction").label(),
+                Some("Descending"),
+                "a new field keeps the direction"
+            );
+            let first = first_row(window);
+            assert!(first.starts_with("Fixture Novel"), "title, Z to A: {first}");
+            window.click("sort-direction", cx);
+        })
+        .unwrap();
+        assert_eq!(width(cx), dragged, "sorting keeps a dragged width");
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("sort-direction").label(), Some("Ascending"));
+            let first = first_row(window);
+            assert!(first.starts_with("Fixture Album"), "title, A to Z: {first}");
+            // Kit goes from ascending to no arrow, which is newest first. It would go to
+            // descending if the header hadn't followed the menu.
+            window.click(("icon-sort", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("sort-by").label(), Some("Sort: Date Added"));
+            assert_eq!(window.find("sort-direction").label(), Some("Descending"));
+            // A header can sort by a field that isn't in the menu.
+            window.click(("icon-sort", 1usize), cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("sort-by").label(),
+                Some("Sort: Artist / Director")
+            );
+            window.click("sort-by", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for ix in 0..4usize {
+                assert_ne!(window.find(ix).checked(), Some(true), "choice {ix}");
+            }
+            // From the keyboard: the second choice.
+            window.press("down", cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("sort-by").label(), Some("Sort: Title"));
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn an_imported_library_is_shown_without_demo_labels_or_demo_controls(cx: &mut TestAppContext) {
         let tmp = imported_library();
@@ -1993,6 +2157,19 @@ mod tests {
                     "{id} cut off or squeezed at 160%: {bounds:?}"
                 );
             }
+            for id in ["sort-by", "sort-direction"] {
+                let found = window.find(id);
+                assert!(
+                    found.visible() && found.bounds().right() <= view.width,
+                    "{id} cut off at 160%: {:?}",
+                    found.bounds()
+                );
+            }
+            let rows = window.find("table").bounds();
+            assert!(
+                rows.size.height >= px(96.),
+                "the table keeps room for its header and a row at 160%: {rows:?}"
+            );
         })
         .unwrap();
     }

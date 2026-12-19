@@ -56,6 +56,7 @@ The library-mode tests cover these cases:
 * `more_filters_stay_reachable_in_a_small_window_at_large_text` checks the button and dialog in an 800×500 window at 160% text.
 * `more_filters_show_what_is_chosen_and_work_from_the_keyboard` checks that the chosen rating and genre are exposed as pressed, that Tab and Space choose a genre, and that Esc closes the dialog and the search shortcut still works.
 * `active_filters_leave_the_search_row_usable_in_a_small_window` checks an 800×500 window at 160% text with a year, a rating and two genres set.
+* `the_sort_menu_orders_the_collection_as_mymediascanners_does` checks the four menu choices, that choosing a field keeps the direction, that the button and the headers stay in step, including a header field the menu doesn't offer, that a dragged column keeps its width, and that the menu works from the keyboard.
 * The add-item visibility test also sets a year filter, which adding an item must clear.
 
 Unit tests also cover the cell text:
