@@ -158,7 +158,8 @@ impl LogFile {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use std::sync::Arc;
+    use std::cell::RefCell;
+    use std::sync::{Arc, Once};
 
     #[derive(Clone, Default)]
     pub struct Captured(Arc<Mutex<Vec<u8>>>);
@@ -194,15 +195,53 @@ pub mod tests {
         }
     }
 
+    thread_local! {
+        static CAPTURING: RefCell<Option<Captured>> = const { RefCell::new(None) };
+    }
+
+    /// Writes to the capture of the thread that logs, if it has one.
+    struct ThisThread;
+
+    impl Write for ThisThread {
+        fn write(&mut self, line: &[u8]) -> io::Result<usize> {
+            CAPTURING.with_borrow_mut(|captured| match captured {
+                Some(captured) => captured.write(line),
+                None => Ok(line.len()),
+            })
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// One log for the whole test process, as in the app. `tracing` remembers for every thread
+    /// whether a call is wanted, so with a log per test, a test without one could silence a call for
+    /// the others. Run this before anything logs.
+    pub fn install() {
+        static INSTALLED: Once = Once::new();
+        INSTALLED.call_once(|| {
+            let log = subscriber(|| Sink {
+                out: ThisThread,
+                home: Some("/Users/someone".into()),
+            });
+            tracing::subscriber::set_global_default(log).unwrap();
+        });
+    }
+
+    pub struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            CAPTURING.set(None);
+        }
+    }
+
     /// What this thread logs until the guard is dropped, as the app would write it.
-    pub fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
+    pub fn capture() -> (Captured, Guard) {
+        install();
         let captured = Captured::default();
-        let sink = Sink {
-            out: captured.clone(),
-            home: Some("/Users/someone".into()),
-        };
-        let guard = tracing::subscriber::set_default(subscriber(Mutex::new(sink)));
-        (captured, guard)
+        CAPTURING.set(Some(captured.clone()));
+        (captured, Guard)
     }
 
     #[test]

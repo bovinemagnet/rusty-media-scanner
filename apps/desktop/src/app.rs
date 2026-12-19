@@ -1219,6 +1219,7 @@ mod tests {
         cx: &mut TestAppContext,
         source: Source,
     ) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
+        crate::logging::tests::install();
         cx.update(|cx| {
             gpui_kit::init(cx);
             super::bind_keys(cx);
