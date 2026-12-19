@@ -14,6 +14,8 @@ The Cargo workspace has three members.
 Framework-independent read models and rules.
 `barcode.rs` ports the Flutter barcode normalisation and shape-based type detection; it does not validate checksums.
 `catalogue.rs` holds `MediaSummary`, `MediaType`, `CollectionQuery` and the `query` and `selected_row` functions.
+`SortField` is DateAdded (the default, descending), Title, Creator, MediaType, Format, Year or UserRating.
+`MediaSummary` carries `date_added` (Unix milliseconds) and `user_rating`.
 This crate must never depend on GPUI, a database driver, HTTP clients or platform SDKs.
 `secrets.rs` is the port for secure storage.
 `SecretStore` has get, set and delete, each by `SecretKey`.
@@ -235,6 +237,8 @@ Writes are atomic: a temporary file, synced, then renamed.
 The GPUI composition root and user interface.
 `app.rs` holds `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), and the UI tests.
 `collection_table.rs` holds `CollectionRows`, the table delegate, and `Source`, which says where the rows come from: `Demo { count }` or `Library(path)`.
+The delegate tracks the columns in on-screen order (`move_column`), so a dragged column keeps its cells and its sort.
+Dates are formatted with jiff in the system time zone, which is captured once at start-up.
 `CollectionRows::load` runs `DataDir::open` and then `media_items::summaries` on the background executor, because `Database::call` blocks.
 It has its own load generation, and `items` and `rows` change together when a query finishes.
 `demo.rs` generates synthetic data.

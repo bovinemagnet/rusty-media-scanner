@@ -326,6 +326,12 @@ impl CatalogueApp {
     fn step_text_scale(&mut self, delta: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.text_scale = ((self.text_scale + delta) * 10.).round().clamp(10., 16.) / 10.;
         Theme::global_mut(cx).font_size = self.base_font_size * self.text_scale;
+        // Column widths are set in pixels, so they grow with the text; this resets any dragged widths.
+        let scale = self.text_scale;
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().text_scale = scale;
+            table.refresh(cx);
+        });
         window.refresh();
     }
 
@@ -464,6 +470,8 @@ impl CatalogueApp {
         );
         item.barcode = code;
         item.format = "Demo entry".into();
+        // Added now, so it is the newest, as an item added in MyMediaScanner is.
+        item.date_added = jiff::Timestamp::now().as_millisecond();
         item.description =
             "Added through the demo form. It exists only for this session and is never saved."
                 .into();
@@ -915,6 +923,19 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("9 items"));
+            let today = crate::collection_table::added_label(
+                jiff::Timestamp::now().as_millisecond(),
+                &jiff::tz::TimeZone::system(),
+            );
+            let first = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first.starts_with("Test Pressing") && first.contains(&today),
+                "a new item is the newest, added today: {first}"
+            );
             window.click("add-item", cx);
             window.input("Second", cx);
             window.press("tab", cx);
@@ -1020,6 +1041,102 @@ mod tests {
         .unwrap();
     }
 
+    /// Drags with the mouse as a person would: move, press, move in steps, release.
+    fn drag(
+        window: &mut gpui_kit::Window,
+        start: gpui_kit::Point<gpui_kit::Pixels>,
+        end: gpui_kit::Point<gpui_kit::Pixels>,
+        cx: &mut gpui_kit::App,
+    ) {
+        use gpui_kit::{
+            InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+        };
+        let moved = |position, pressed_button| MouseMoveEvent {
+            position,
+            pressed_button,
+            modifiers: Default::default(),
+        };
+        window.dispatch_event(moved(start, None).to_platform_input(), cx);
+        window.render_frame(cx);
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        for step in 1..=6 {
+            let t = step as f32 / 6.;
+            let position = point(start.x + (end.x - start.x) * t, start.y);
+            window.dispatch_event(
+                moved(position, Some(MouseButton::Left)).to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+        }
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: end,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_moved_column_keeps_its_cells_and_its_sort(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let creator = window.find(("col-header", 1usize)).bounds().center();
+            let past_type = window.find(("col-header", 2usize)).bounds().center().x + px(20.);
+            drag(window, creator, point(past_type, creator.y), cx);
+            assert_eq!(
+                window.find(("col-header", 2usize)).label(),
+                Some("Artist / Director"),
+                "the drag moved the header"
+            );
+            let first_row = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first_row.starts_with("Kind of Blue, Music, Miles Davis"),
+                "the cells follow their header: {first_row}"
+            );
+            window.click(("icon-sort", 2usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find(("col-header", 2usize)).label(),
+                Some("Artist / Director")
+            );
+            let first_row = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first_row.contains("宮崎 駿"),
+                "the moved header sorts by creator, descending first: {first_row}"
+            );
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn down_from_search_moves_into_results_and_arrows_change_the_detail(cx: &mut TestAppContext) {
         let handle = mount(cx);
@@ -1036,13 +1153,14 @@ mod tests {
             window.press("down", cx);
             window.render_frame(cx);
             assert_eq!(window.find("search").focused(), Some(false));
-            assert_eq!(window.find("detail-title").value(), Some("Homogenic"));
+            // Newest first, as in MyMediaScanner: the demo's first items are its newest.
+            assert_eq!(window.find("detail-title").value(), Some("Kind of Blue"));
             window.press("down", cx);
             window.render_frame(cx);
-            assert_eq!(window.find("detail-title").value(), Some("Kind of Blue"));
+            assert_eq!(window.find("detail-title").value(), Some("Homogenic"));
             window.press("up", cx);
             window.render_frame(cx);
-            assert_eq!(window.find("detail-title").value(), Some("Homogenic"));
+            assert_eq!(window.find("detail-title").value(), Some("Kind of Blue"));
         })
         .unwrap();
     }
@@ -1303,6 +1421,129 @@ mod tests {
         let report = dir.import(&backup, "import-test").unwrap();
         dir.activate(&report.staging, None).unwrap();
         tmp
+    }
+
+    #[gpui_kit::test]
+    fn the_library_has_mymediascanners_columns_newest_first(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, view) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // The table renders only the headers in view, so read the columns themselves.
+            let table = view.read(cx).table.read(cx).delegate();
+            let columns: Vec<_> = (0..table.columns_count(cx))
+                .map(|ix| table.column(ix, cx))
+                .collect();
+            let headers: Vec<&str> = columns.iter().map(|c| c.name.as_ref()).collect();
+            assert_eq!(
+                headers,
+                [
+                    "Title",
+                    "Artist / Director",
+                    "Type",
+                    "Year",
+                    "Format",
+                    "Barcode",
+                    "Added",
+                    "Rating"
+                ]
+            );
+            assert_eq!(columns[5].sort, None, "Barcode doesn't sort");
+            assert_eq!(
+                columns[6].sort,
+                Some(ColumnSort::Descending),
+                "the arrow starts on Added, newest first"
+            );
+            assert_eq!(columns[0].sort, Some(ColumnSort::Default));
+            let first = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first.starts_with("Fixture Legacy DVD"),
+                "newest first: {first}"
+            );
+            let added = crate::collection_table::added_label(
+                1_765_000_000_000,
+                &jiff::tz::TimeZone::system(),
+            );
+            let last = window
+                .find(("row", 5usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                last.starts_with("Fixture Film") && last.ends_with(&format!("{added}, ★ 4.5")),
+                "the oldest item, with its date added and rating: {last}"
+            );
+            // Kit cycles a header through descending, ascending and back to no sort. No sort is
+            // MyMediaScanner's default: newest first.
+            window.click(("icon-sort", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let first = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first.starts_with("Fixture Novel"),
+                "the first click sorts by title, descending: {first}"
+            );
+            window.click(("icon-sort", 0usize), cx);
+            window.click(("icon-sort", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let first = window
+                .find(("row", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                first.starts_with("Fixture Legacy DVD"),
+                "newest first again: {first}"
+            );
+        })
+        .unwrap();
+        // Found in this test: a narrower header pushed its sort button past the column's edge,
+        // where a click resizes the column instead. Checked at 100% and at the largest text size.
+        for larger_clicks in [0, 6] {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                for _ in 0..larger_clicks {
+                    window.click("text-larger", cx);
+                    window.render_frame(cx);
+                }
+            })
+            .unwrap();
+            for ix in 0..8usize {
+                let table = view.read_with(cx, |view, _| view.table.clone());
+                table.update(cx, |table, cx| table.scroll_to_col(ix, cx));
+                cx.update_window(handle.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    let Some(icon) = window.try_find(("icon-sort", ix)) else {
+                        assert_eq!(ix, 5, "only Barcode has no sort button (column {ix})");
+                        return;
+                    };
+                    let header = window.find(("col-header", ix)).bounds();
+                    let icon = icon.bounds();
+                    assert!(
+                        icon.left() >= header.left() && icon.right() <= header.right(),
+                        "after {larger_clicks} larger-text clicks, column {ix}'s sort button \
+                         {icon:?} is outside its header {header:?}"
+                    );
+                })
+                .unwrap();
+            }
+        }
     }
 
     #[gpui_kit::test]

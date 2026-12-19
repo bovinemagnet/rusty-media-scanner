@@ -12,6 +12,8 @@ driver = ["gpui-kit/driver"]
 
 [dependencies]
 gpui-kit.workspace = true
+# Local dates for the Added column; already in the build through gpui-component.
+jiff = "1"
 scanner-domain.workspace = true
 scanner-storage.workspace = true
 

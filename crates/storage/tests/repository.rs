@@ -294,6 +294,12 @@ fn summaries_are_the_owned_live_items_read_for_the_collection_view() {
         MediaType::Unknown,
         "legacy `dvd` reads as Unknown"
     );
+    assert_eq!(
+        (film.date_added, film.user_rating),
+        (1_765_000_000_000, Some(4.5)),
+        "the date added (Unix milliseconds) and the rating, for MyMediaScanner's sorts"
+    );
+    assert_eq!(by_id("med-music-1").user_rating, None);
     let book = by_id("med-book-1");
     assert_eq!(
         (book.creator.as_str(), book.year, book.format.as_str()),

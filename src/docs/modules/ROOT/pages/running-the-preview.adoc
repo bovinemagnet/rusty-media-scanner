@@ -28,7 +28,14 @@ The first build downloads and compiles the dependencies, so it takes a while.
 
 * *Sidebar:* filters for the collection, with "All media" and one button for each media type (Film, TV, Music, Book, Game and Unknown). A "Demo workspace" label states that the data is synthetic and lasts for the session only. A button switches between the normal demo size and a stress test of 100,000 rows.
 * *Search:* a text box above the table that filters titles, creators and barcodes. A "Clear search" button empties it.
-* *Table:* the matching items with Title, Creator, Type, Year and Format columns. You can sort by the first four columns and resize the columns.
+* *Table:* the matching items. The columns are Title, Artist / Director, Type, Year, Format, Barcode, Added and Rating. You can resize and drag the columns.
+** Every column except Barcode sorts from its header. The table starts sorted by Added, newest first, which is MyMediaScanner's default, and the Added header shows a descending arrow.
+** One header click sorts descending, a second sorts ascending, and a third clears the arrow and returns to newest first.
+** Text sorts in lower case. A missing year or rating sorts as 0. The type sorts by its stored name: book, film, game, music, tv, unknown.
+** Added shows the date in English, such as "Dec 6, 2025", in the computer's local time zone. Rating shows a star and one decimal, such as "★ 4.5", and is blank when there is no rating.
+** A dragged column keeps its cells and its sort. Column widths grow with the text size, and changing the text size resets widths you dragged.
+** MyMediaScanner sorts its own "Artist / Director" and "Format" headers by date added. Rusty Media Scanner sorts them by their own text.
+** In the demo, items get synthetic dates, newest first in their generated order, and synthetic ratings.
 * *Detail panel:* the details of the selected item, including its description and demo artwork.
 * *Status bar:* the number of matching items and how long the last query took.
 * *Help dialog:* opened by the "Help" button or F1. It repeats the demo-data notice and the shortcuts.
@@ -63,9 +70,9 @@ In this mode the window shows the items you own, as MyMediaScanner's collection 
 The sidebar footer says "Your library" and "Read-only for now".
 
 * The library is loaded once, in the background.
-* Search, filters and sorting run in memory over title, creator and barcode.
+* Search matches title, creator and barcode. Search, filters and sorting run in memory.
 Full-text search and paging come later.
-* "Creator" is MyMediaScanner's subtitle (the artist or director).
+* "Artist / Director" is MyMediaScanner's subtitle field.
 * A stored media type that the app does not know, such as the legacy `dvd`, is shown as Unknown.
 * If the library cannot be opened, the window shows the reason as an alert and the status bar says "Library unavailable".
 Demo rows are never shown in its place.

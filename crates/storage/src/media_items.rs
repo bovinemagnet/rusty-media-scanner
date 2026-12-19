@@ -106,7 +106,8 @@ pub fn search(conn: &Connection, text: &str) -> rusqlite::Result<Vec<MediaItemRo
 /// not shown.
 pub fn summaries(conn: &Connection) -> rusqlite::Result<Vec<MediaSummary>> {
     conn.prepare(
-        "SELECT id, title, subtitle, media_type, year, barcode, format, description FROM media_items
+        "SELECT id, title, subtitle, media_type, year, barcode, format, description, date_added,
+                user_rating FROM media_items
          WHERE deleted = 0 AND ownership_status IS NOT 'wishlist' ORDER BY title, id",
     )?
     .query_map([], |r| {
@@ -116,10 +117,14 @@ pub fn summaries(conn: &Connection) -> rusqlite::Result<Vec<MediaSummary>> {
             r.get::<_, Option<String>>(2)?.unwrap_or_default(),
             MediaType::from_stored(&r.get::<_, String>(3)?),
         );
-        item.year = r.get::<_, Option<i64>>(4)?.and_then(|y| u16::try_from(y).ok());
+        item.year = r
+            .get::<_, Option<i64>>(4)?
+            .and_then(|y| u16::try_from(y).ok());
         item.barcode = r.get(5)?;
         item.format = r.get::<_, Option<String>>(6)?.unwrap_or_default();
         item.description = r.get::<_, Option<String>>(7)?.unwrap_or_default();
+        item.date_added = r.get(8)?;
+        item.user_rating = r.get(9)?;
         item.reindex();
         Ok(item)
     })?
