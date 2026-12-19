@@ -12,9 +12,9 @@ use gpui_kit::{
 };
 use jiff::{Timestamp, tz::TimeZone};
 use scanner_domain::catalogue::{
-    self, CollectionQuery, MediaSummary, MediaType, SortField, TextMatch,
+    self, CollectionQuery, Facets, MediaSummary, MediaType, SortField, TextMatch,
 };
-use scanner_storage::{DataDir, Database, MediaItemRow, StorageError, media_items};
+use scanner_storage::{DataDir, Database, ItemMetadata, MediaItemRow, StorageError, media_items};
 
 /// Where the rows come from. Demo data and a library are never mixed (decision record 0005).
 #[derive(Clone, Debug)]
@@ -32,13 +32,32 @@ impl Source {
 }
 
 /// A change to one item of a library. Each is logged for sync as MyMediaScanner logs it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub enum Change {
-    /// Moves the item to the trash.
-    Delete,
+    /// Moves the item with this ID to the trash.
+    Delete(String),
     /// Brings it back from the trash.
-    Restore,
+    Restore(String),
+    /// Saves what differs between the form as it opened and as it is now.
+    Edit {
+        id: String,
+        before: Box<ItemMetadata>,
+        after: Box<ItemMetadata>,
+    },
+    Add(ItemMetadata),
 }
+
+impl Change {
+    /// The item, for the log.
+    fn item(&self) -> &str {
+        match self {
+            Change::Delete(id) | Change::Restore(id) | Change::Edit { id, .. } => id,
+            Change::Add(_) => "new",
+        }
+    }
+}
+
+const GONE: &str = "it is no longer in your library.";
 
 /// A table column. The table can reorder its columns, so every lookup goes through
 /// `CollectionRows::columns`, never a fixed index.
@@ -305,53 +324,128 @@ impl CollectionRows {
     }
 
     /// Saves a change on the database's own thread, then reads the library again. Nothing on screen
-    /// changes until it is saved, and a failure says why.
-    pub fn change(&mut self, change: Change, id: String, cx: &mut Context<TableState<Self>>) {
+    /// changes until it is saved, and a failure says why in `write_failure`. Returns whether it was
+    /// saved; detach the task, so that nothing cancels the change.
+    pub fn change(&mut self, change: Change, cx: &mut Context<TableState<Self>>) -> Task<bool> {
         let Some(database) = self.database.clone() else {
-            return;
+            return Task::ready(false);
         };
         self.write_failure = None;
         let now = Timestamp::now().as_millisecond();
         let what = match change {
-            Change::Delete => "deleted",
-            Change::Restore => "restored",
+            Change::Delete(_) => "deleted",
+            Change::Restore(_) => "restored",
+            Change::Edit { .. } => "edited",
+            Change::Add(_) => "added",
         };
+        let added = matches!(change, Change::Add(_));
+        let edited = matches!(change, Change::Edit { .. });
         let work = cx.background_executor().spawn(async move {
-            let item = id.clone();
-            let saved = database
-                .call(move |conn| match change {
-                    Change::Delete => media_items::soft_delete(conn, &id, now),
-                    Change::Restore => media_items::restore(conn, &id, now),
-                })
-                .map_err(StorageError::from);
+            let item = change.item().to_string();
+            // The item's ID, and whether it was there to be changed.
+            let saved: Result<(bool, String), StorageError> =
+                database.call(move |conn| match change {
+                    Change::Delete(id) => Ok((media_items::soft_delete(conn, &id, now)?, id)),
+                    Change::Restore(id) => Ok((media_items::restore(conn, &id, now)?, id)),
+                    Change::Edit { id, before, after } => {
+                        Ok((media_items::edit(conn, &id, &before, &after, now)?, id))
+                    }
+                    Change::Add(item) => Ok((true, media_items::add_by_hand(conn, &item, now)?)),
+                });
             match &saved {
-                Ok(true) => tracing::info!(%item, "item {what}"),
-                Ok(false) => tracing::warn!(%item, "the item wasn't there to be {what}"),
+                Ok((true, item)) => tracing::info!(%item, "item {what}"),
+                Ok((false, item)) => tracing::warn!(%item, "the item wasn't there to be {what}"),
                 Err(e) => {
                     tracing::error!(%item, error = %e.for_log(), "the item couldn't be {what}");
                 }
             }
             saved
         });
-        // Detached, so that a second change never cancels the first.
-        cx.spawn(async move |this, cx| {
+        let saving = cx.spawn(async move |this, cx| {
             let saved = work.await;
-            let _ = this.update(cx, |table, cx| {
+            this.update(cx, |table, cx| {
                 let data = table.delegate_mut();
-                match saved {
-                    Ok(_) => {
+                let what = if added || edited { "saved" } else { what };
+                let done = match saved {
+                    Ok((found, id)) => {
                         data.keep_place = true;
+                        if added {
+                            data.show_everything();
+                        }
+                        if added || edited {
+                            data.pending_select = Some(id);
+                        }
+                        if edited && !found {
+                            data.write_failure =
+                                Some(format!("The item couldn't be {what}: {GONE}"));
+                        }
                         data.load(cx);
+                        found
                     }
                     Err(e) => {
                         data.write_failure = Some(format!("The item couldn't be {what}: {e}"));
-                        cx.notify();
+                        false
                     }
-                }
-            });
-        })
-        .detach();
+                };
+                cx.notify();
+                done
+            })
+            .unwrap_or(false)
+        });
         cx.notify();
+        saving
+    }
+
+    /// The demo, or a library that opened.
+    pub fn can_add(&self) -> bool {
+        self.source.is_demo() || self.database.is_some()
+    }
+
+    /// Clears the search and filters, so that nothing hides a new item.
+    pub fn show_everything(&mut self) {
+        self.query.text.clear();
+        self.query.media_type = None;
+        self.query.facets = Facets::default();
+    }
+
+    /// Reads an item's form fields for an edit. A failure, or an item that is no longer there, goes
+    /// in `write_failure`.
+    pub fn metadata(
+        &mut self,
+        id: String,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Option<ItemMetadata>> {
+        let Some(database) = self.database.clone() else {
+            return Task::ready(None);
+        };
+        self.write_failure = None;
+        let work = cx.background_executor().spawn(async move {
+            let item = id.clone();
+            let read = database
+                .call(move |conn| media_items::metadata(conn, &id))
+                .map_err(StorageError::from);
+            match read {
+                Ok(Some(metadata)) => Ok(metadata),
+                Ok(None) => Err(GONE.to_string()),
+                Err(e) => {
+                    tracing::error!(%item, error = %e.for_log(), "the item couldn't be read");
+                    Err(e.to_string())
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let read = work.await;
+            this.update(cx, |table, cx| {
+                let data = table.delegate_mut();
+                cx.notify();
+                read.map_err(|e| {
+                    data.write_failure = Some(format!("The item couldn't be opened: {e}"));
+                })
+                .ok()
+            })
+            .ok()
+            .flatten()
+        })
     }
 
     /// Runs the current query over the loaded items. Before the first load finishes, the load runs it.
@@ -402,7 +496,7 @@ impl CollectionRows {
                     return;
                 }
                 let pending = table.delegate_mut().pending_select.take();
-                let selected_id = pending.or_else(|| {
+                let selected_id = pending.clone().or_else(|| {
                     table
                         .selected_row()
                         .and_then(|row| table.delegate().rows.get(row))
@@ -411,6 +505,8 @@ impl CollectionRows {
                 let selected = selected_id
                     .as_ref()
                     .and_then(|id| catalogue::selected_row(&items, &rows, id));
+                // An item just added or edited is brought into view, wherever the sort put it.
+                let pending = pending.is_some() && selected.is_some();
                 let data = table.delegate_mut();
                 data.items = items;
                 data.rows = rows;
@@ -418,12 +514,12 @@ impl CollectionRows {
                 data.search_failure = search_failure;
                 data.elapsed_ms = elapsed_ms;
                 data.busy = false;
-                if !keep_place {
+                if !keep_place || pending {
                     data.finished = generation;
                 }
                 if let Some(row) = selected {
                     table.set_selected_row(row, cx);
-                    if !keep_place {
+                    if !keep_place || pending {
                         table.scroll_to_row(row, cx);
                     }
                 } else {

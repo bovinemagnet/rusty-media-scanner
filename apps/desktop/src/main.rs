@@ -6,6 +6,7 @@ mod collection_grid;
 mod collection_table;
 mod demo;
 mod icons;
+mod item_form;
 mod logging;
 
 /// `--data-dir DIR` shows the library in that folder; without it the window shows the labelled demo.
