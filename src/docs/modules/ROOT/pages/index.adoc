@@ -25,9 +25,10 @@ The desktop window is still the prototype, because storage is not wired into it 
 
 [IMPORTANT]
 ====
-The prototype shows synthetic demo data only, and it is labelled as such in the window.
-It does not open, import or change any real MyMediaScanner data, and it has no persistence: nothing you do in it is saved.
-A MyMediaScanner backup can already be imported into a separate Rusty Media Scanner data folder with the developer harness, `rms-storage`, but not yet from the window; that arrives in Phase 2.
+By default the window shows synthetic demo data, labelled as such.
+Started with `--data-dir`, it shows a library that was imported into a separate Rusty Media Scanner data folder, read-only.
+It never opens or changes MyMediaScanner's own data, and nothing is saved from the window yet.
+A MyMediaScanner backup is imported with the developer harness, `rms-storage`; importing from the window arrives later in Phase 2.
 ====
 
 The prototype is not a replacement for MyMediaScanner, and it does not yet offer scanning, metadata lookup, lending, sync or playback.

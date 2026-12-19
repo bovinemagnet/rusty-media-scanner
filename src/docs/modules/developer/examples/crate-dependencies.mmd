@@ -2,7 +2,7 @@ flowchart TD
     subgraph current["Present now"]
         desktop["apps/desktop<br/>(rusty-media-scanner)<br/>GPUI composition root and UI"]
         domain["crates/domain<br/>(scanner-domain)<br/>framework-independent rules"]
-        storage["crates/storage<br/>(scanner-storage)<br/>SQLite schema and migrations"]
+        storage["crates/storage<br/>(scanner-storage)<br/>SQLite storage, import and backup"]
     end
     subgraph planned["Planned, created when their phase starts"]
         ui["crates/ui"]
@@ -12,8 +12,9 @@ flowchart TD
     end
 
     desktop --> domain
+    desktop --> storage
     ui -.-> domain
-    storage -.->|port traits, still to come| domain
+    storage -->|read models; port traits still to come| domain
     integrations -.-> domain
     media -.-> domain
     platform -.-> domain

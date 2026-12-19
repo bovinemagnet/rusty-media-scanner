@@ -38,6 +38,38 @@ The first build downloads and compiles the dependencies, so it takes a while.
 
 The window opens with 10,000 synthetic items.
 
+== Viewing an imported library
+
+The window can also show a real library, read-only.
+Nothing can be saved from the window yet.
+
+. Import a MyMediaScanner backup into a data folder with the developer harness:
++
+[source,sh]
+----
+cargo run -p scanner-storage --bin rms-storage -- --data-dir DIR import BACKUP
+----
+. Start the app with the same data folder:
++
+[source,sh]
+----
+cargo run -- --data-dir DIR
+----
+
+There is no default data folder yet, so a plain `cargo run` never creates or opens a real library.
+A folder that holds no library gets a new, empty one, and the window shows "This library has no items yet."
+
+In this mode the window shows the items you own, as MyMediaScanner's collection does. Wishlist items and deleted items are not shown. These are absent: the demo label, the stress-test button, the "Add item" button and the demo artwork.
+The sidebar footer says "Your library" and "Read-only for now".
+
+* The library is loaded once, in the background.
+* Search, filters and sorting run in memory over title, creator and barcode.
+Full-text search and paging come later.
+* "Creator" is MyMediaScanner's subtitle (the artist or director).
+* A stored media type that the app does not know, such as the legacy `dvd`, is shown as Unknown.
+* If the library cannot be opened, the window shows the reason as an alert and the status bar says "Library unavailable".
+Demo rows are never shown in its place.
+
 == Keyboard use
 
 [cols="1,3"]

@@ -10,7 +10,8 @@ The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml`, with rustfmt a
 [source,sh]
 ----
 cargo check --workspace                                # fast compile check
-cargo run                                              # run the desktop app
+cargo run                                              # run the desktop app (labelled demo data)
+cargo run -- --data-dir DIR                            # show the library in DIR, read-only
 cargo test -p scanner-domain                           # domain unit tests (no GPUI)
 cargo test -p scanner-storage                          # storage schema and migration tests (SQLite)
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests
@@ -38,6 +39,13 @@ In a sandbox, Cargo's network access can fail on DNS lookups.
 The GPUI interaction tests live in `apps/desktop/src/app.rs`.
 They are compiled only with `--features ui-tests`, which enables `gpui-kit/test-support`.
 Without the feature, `cargo test` on the desktop crate silently skips them.
+
+The library-mode tests cover these cases:
+
+* An imported fixture shows its 6 owned items, with the wishlist item and the soft-deleted item left out (as in MyMediaScanner's collection), no demo controls, and the search finds `Ünïcødé`.
+* The demo is labelled as demo.
+* A damaged library shows why it could not be opened, and no rows.
+* An empty data folder starts an empty library.
 
 === Storage tests
 
@@ -71,6 +79,7 @@ Other tests cover these cases:
 * A failure at the very end of an import also leaves no staging or partial file. Two tests cover it: the workspace copy's checksum changing during the import (`SourceChanged`), and the import report failing to be written. The checksum check and the report both come before the rename.
 
 `crates/storage/tests/repository.rs` tests the database worker, the sync log and the `media_items` repository.
+The test `summaries_are_the_live_items_read_for_the_collection_view` covers `media_items::summaries`.
 The key test imports the populated schema 26 fixture and checks every logged entity, all nine types.
 For each one, the payload that Rust builds from the imported row must equal MyMediaScanner's newest payload for it, byte for byte.
 Other tests cover these cases:
