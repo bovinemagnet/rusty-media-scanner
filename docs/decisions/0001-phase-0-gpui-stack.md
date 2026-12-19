@@ -68,6 +68,7 @@ The `cfg_aliases` crate has a `NOTICES.md` crediting MIT-licensed code. It is a 
 
 Consequences:
 - **Packaging (P9):** generate a third-party notices file from `deny.toml`'s graph (for example with `cargo about`, or from `cargo deny list` plus each crate's licence files). It must include `LICENSE-LUCIDE` and the MPL source pointers. Ship it with every package.
+- **Added since the inventory:** `tracing-subscriber`, `tracing-log`, `sharded-slab`, `thread_local` and `valuable` (2026-12-19, for the log; record 0005, item 12). All are MIT (some also Apache-2.0), and `cargo deny check` passes.
 - **New licences:** adding a dependency with a licence not on the allow-list, or another MPL or copyleft crate, needs a decision recorded here, not just an edit to `deny.toml`.
 
 ## Findings that affect later work

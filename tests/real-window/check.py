@@ -191,6 +191,27 @@ def drive(steps, *args):
     return len(steps), failures
 
 
+def check_log(data):
+    """The app's own log after both runs: what happened, by ID, and nothing from the library or its path."""
+    log = data / "logs" / "rusty-media-scanner.log"
+    if not log.exists():
+        return [f"no log file at {log}"]
+    text = log.read_text()
+    events = [line.split("::collection_table: ")[-1].split("rusty_media_scanner::logging: ")[-1].split(" version=")[0]
+              for line in text.splitlines() if " rusty_media_scanner::" in line]
+    expected = [
+        "started",
+        "library opened items=6 trash=1",
+        "item deleted item=med-dvd-legacy",
+        "item deleted item=med-game-1",
+        "item restored item=med-dvd-legacy",
+        "started",
+        "library opened items=5 trash=2",
+    ]
+    failures = [] if events == expected else [f"log: expected {expected}, got {events}"]
+    return failures + [f"the log holds {private!r}" for private in ("Fixture", str(data), str(Path.home())) if private in text]
+
+
 def check_library():
     """Deletes and restores in a temporary library, then checks what a restart and the database show."""
     with tempfile.TemporaryDirectory() as folder:
@@ -215,6 +236,7 @@ def check_library():
         expected = [("med-dvd-legacy", "delete"), ("med-game-1", "delete"), ("med-dvd-legacy", "update")]
         if changes != expected:
             reopened.append(f"sync_log after the changes: expected {expected}, got {changes}")
+        reopened += check_log(data)
         return first + second, failures + reopened
 
 

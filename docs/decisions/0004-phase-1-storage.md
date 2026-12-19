@@ -160,7 +160,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
       - **Import.** Two cases are tested: room to copy the backup but not to build the staging database, and no room even for the copy. Both stop with `DiskFull`, and the operating system's "no space left on device" maps to `DiskFull` too. Both leave no staging file, no partial file and no copy of the backup. The copy is the largest file, so it goes as well. Both succeed once space is freed.
       - **Backup.** A backup onto the full volume stops with `DiskFull` and leaves nothing behind. The library is unchanged.
       - **Activation.** Its renames need no new space.
-    - **Logging.** There is no logging framework yet. Adding one with no consumer would guess at its shape. It comes with the app wiring in Phase 2 (`tracing` is the likely choice and needs a licence check). Until then, redaction rests on two things:
+    - **Logging.** (Done in Phase 2: record 0005, item 12.) There was no logging framework in Phase 1. Adding one with no consumer would guess at its shape. It comes with the app wiring in Phase 2 (`tracing` is the likely choice and needs a licence check). Until then, redaction rests on two things:
       - `Secret` has no `Display` and a redacted `Debug`;
       - storage errors carry counts, table and column names, and paths, never row values.
 14. **The data model is documented, and unknown values are kept (P1.2).**
