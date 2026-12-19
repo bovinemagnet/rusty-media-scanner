@@ -48,6 +48,11 @@ The first build downloads and compiles the dependencies, so it takes a while.
 ** A dragged column keeps its cells and its sort. Column widths grow with the text size, and changing the text size resets widths you dragged.
 ** MyMediaScanner sorts its own "Artist / Director" and "Format" headers by date added. Rusty Media Scanner sorts them by their own text.
 ** In the demo, items get synthetic dates, newest first in their generated order, and synthetic ratings.
+* *Grid:* two buttons beside the sort control, "Show as a grid" and "Show as a table", switch between a grid of cards and the table. The window starts with the table. MyMediaScanner starts with the grid, and the choice is not saved between sessions yet.
+** A card shows a placeholder icon where the cover will go, the media type, the rating, the title (two lines at most) and the year. Covers are not shown yet.
+** Cards are up to 200 px wide, and as many columns fit as the window allows, as in MyMediaScanner.
+** The grid and the table share the same rows, search, filters, sort and selected item. Switching views or resizing the window keeps the selected item selected and in view.
+** An empty result, or a library that cannot be opened, shows the same message in the grid as in the table.
 * *Detail panel:* the details of the selected item, including its description and demo artwork.
 * *Status bar:* the number of matching items and how long the last query took.
 * *Help dialog:* opened by the "Help" button or F1. It repeats the demo-data notice and the shortcuts.
@@ -111,6 +116,12 @@ Demo rows are never shown in its place.
 
 |kbd:[Up] and kbd:[Down] (in the results)
 |Move the selection.
+
+|Arrow keys, kbd:[Home], kbd:[End], kbd:[Page Up] and kbd:[Page Down] (in the grid)
+|Move the selection by card, row or page. The selection stops at the first and last cards.
+
+|kbd:[Esc] (in the grid)
+|Clear the selection.
 
 |kbd:[Tab] (in the add-item dialog)
 |Move between the fields and buttons.
