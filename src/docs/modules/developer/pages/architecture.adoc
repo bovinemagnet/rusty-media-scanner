@@ -265,6 +265,12 @@ It has its own load generation, and `items` and `rows` change together when a qu
 A library search of two or more UTF-16 units (after trimming) runs `media_items::search_ids` on the database worker, from the background executor and under the same generation counter, so the latest query wins.
 The domain crate decides the path with `catalogue::uses_full_text`, and `catalogue::ranked` maps the ranked IDs onto the loaded items, applies the media-type filter afterwards and drops IDs that are not loaded.
 Shorter text matches inside the title only (`TextMatch::Title`), and the demo keeps its in-memory word search (`TextMatch::Words`).
+`collection_grid.rs` holds `CollectionGrid`, the second view over the same table state: it reads the delegate's rows and query and the table's selection, so both views stay in step.
+Switching is `CatalogueApp::show_as_grid`, and `results_focus` gives the focus handle of the view on show, so focus never stays on the view that went away.
+The column count depends on the space the grid gets, so the list is built inside a `canvas` prepaint, as Flutter's `SliverGridDelegateWithMaxCrossAxisExtent` works it out (cards up to 200 px wide, 12 px gaps, a ratio of 0.65). Only the rows in view are drawn, through `uniform_list`.
+The arrow keys, Home, End, Page Up, Page Down and Esc are handled in the `CollectionGrid` key context. The delegate's `finished` counter tells the grid when a new query result arrives, so it can bring the selected card into view. A change of column count or card height does the same.
+`CollectionRows::empty_state` draws the message for no rows, in both views. `one_decimal` formats ratings for the table and the cards.
+`icons.rs` holds `AppAssets`, which adds the icons the app needs (`ImageOff`, `LayoutGrid` and `Rows3`) to GPUI Kit's default bundle. An icon that is not bundled draws as nothing and gives no error in the window, so a unit test checks each icon the app draws.
 `demo.rs` generates synthetic data.
 `apps/desktop` now depends on `scanner-storage`, and `scanner-storage` depends on `scanner-domain` for `MediaSummary`.
 

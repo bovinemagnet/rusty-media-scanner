@@ -912,10 +912,13 @@ impl Render for CatalogueApp {
                             .child(div().flex_1().min_w_0().when(
                                 !facet_summary.is_empty(),
                                 |line| {
-                                    line.child(
+                                    // One line at most: wrapped, it took the results' last rows in a
+                                    // small window at large text sizes.
+                                    line.truncate().child(
                                         Label::new(format!("Filters: {facet_summary}"))
                                             .id("facet-summary")
-                                            .text_sm(),
+                                            .text_sm()
+                                            .truncate(),
                                     )
                                 },
                             ))
@@ -2088,9 +2091,6 @@ mod tests {
             ] {
                 window.press(key, cx);
                 window.render_frame(cx);
-                if key.starts_with("page") {
-                    continue;
-                }
                 assert_eq!(selected(cx), Some(expected), "after {key}");
             }
             window.press("escape", cx);
@@ -2155,6 +2155,63 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_grid_scrolls_with_the_wheel_and_keeps_the_selection_in_view(cx: &mut TestAppContext) {
+        let (handle, _) = mount_source(cx, Source::Demo { count: 1_000 });
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        turn(cx, handle, |window, cx| {
+            window.scroll("grid", ScrollDelta::Pixels(point(px(0.), px(-4_000.))), cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("card", 0usize)).is_none(), "scrolled down");
+            assert!(
+                (30..120usize).any(|ix| window
+                    .try_find(("card", ix))
+                    .is_some_and(|card| card.visible())),
+                "later cards are drawn"
+            );
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+            window.press("end", cx);
+        });
+        cx.simulate_window_resize(handle.into(), size(px(860.), px(700.)));
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            let grid = window.find("grid").bounds();
+            let card = window.find(("card", 999usize)).bounds();
+            assert!(
+                card.top() >= grid.top() && card.bottom() <= grid.bottom(),
+                "a narrower grid moved the selected card out of view: {card:?} in {grid:?}"
+            );
+        });
+        // The middle of the list moves furthest when the columns change.
+        turn(cx, handle, |window, cx| {
+            for _ in 0..250 {
+                window.press("pageup", cx);
+            }
+        });
+        let mut selected = None;
+        turn(cx, handle, |window, _| {
+            selected = (0..1_000usize).find(|&ix| {
+                window
+                    .try_find(("card", ix))
+                    .is_some_and(|card| card.selected() == Some(true))
+            });
+        });
+        let selected = selected.expect("the selected card is drawn");
+        assert!((100..900).contains(&selected), "{selected}");
+        cx.simulate_window_resize(handle.into(), size(px(1400.), px(700.)));
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            assert!(
+                window
+                    .try_find(("card", selected))
+                    .is_some_and(|card| card.visible()),
+                "a wider grid moved the selected card {selected} out of view"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_grid_says_why_it_is_empty(cx: &mut TestAppContext) {
         let handle = mount(cx);
         cx.run_until_parked();
@@ -2190,7 +2247,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_grid_stays_usable_in_a_small_window_at_large_text(cx: &mut TestAppContext) {
-        let handle = mount(cx);
+        let (handle, app) = mount_view(cx);
         cx.run_until_parked();
         turn(cx, handle, |window, cx| window.click("view-grid", cx));
         cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
@@ -2216,6 +2273,18 @@ mod tests {
                 "{card:?} outside {grid:?}"
             );
             window.click(("card", 0usize), cx);
+            window.render_frame(cx);
+            // A card is taller than the grid here, and its title is at the bottom.
+            for key in ["end", "home", "down"] {
+                window.press(key, cx);
+                window.render_frame(cx);
+                let ix = app.read(cx).table.read(cx).selected_row().unwrap();
+                let card = window.find(("card", ix)).bounds();
+                assert!(
+                    card.bottom() <= grid.bottom() && card.bottom() > grid.center().y,
+                    "after {key}, card {ix}'s title is out of view: {card:?} in {grid:?}"
+                );
+            }
             window.press("end", cx);
         });
         turn(cx, handle, |window, _| {
@@ -2512,12 +2581,10 @@ mod tests {
                     found.bounds()
                 );
             }
-            // The test font is wider than the real one and wraps the filters onto a third line; the
-            // real window keeps about 115 px here.
             let rows = window.find("table").bounds();
             assert!(
-                rows.size.height >= px(48.),
-                "the table collapsed at 160%: {rows:?}"
+                rows.size.height >= px(96.),
+                "the table keeps room for its header and a row at 160%: {rows:?}"
             );
         })
         .unwrap();

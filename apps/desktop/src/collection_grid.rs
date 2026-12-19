@@ -40,6 +40,8 @@ struct Layout {
     card_height: f32,
     /// Whole rows in view, at least one: how far Page Up and Page Down go.
     page_rows: usize,
+    /// Whether a whole row is no taller than the view.
+    card_fits: bool,
 }
 
 impl Layout {
@@ -48,11 +50,13 @@ impl Layout {
         let columns = (width / (MAX_CARD_WIDTH + GAP)).ceil().max(1.);
         let card_width = (width - GAP * (columns - 1.)).max(0.) / columns;
         let card_height = card_width / CARD_RATIO;
+        let rows = (height - 2. * PADDING) / (card_height + GAP);
         Self {
             columns: columns as usize,
             card_width,
             card_height,
-            page_rows: ((height - 2. * PADDING) / (card_height + GAP)).max(1.) as usize,
+            page_rows: rows.max(1.) as usize,
+            card_fits: rows >= 1.,
         }
     }
 }
@@ -277,6 +281,7 @@ impl CollectionGrid {
     /// once the space is known. Only the rows in view are drawn.
     fn cards(&self, count: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
+        let selected = self.table.read(cx).selected_row();
         let (scroll, layout, reveal) = (
             self.scroll.clone(),
             self.layout.clone(),
@@ -285,9 +290,19 @@ impl CollectionGrid {
         canvas(
             move |bounds, window, cx| {
                 let now = Layout::new(bounds.size.width.into(), bounds.size.height.into());
-                layout.set(now);
-                if let Some(ix) = reveal.take() {
-                    scroll.scroll_to_item(ix / now.columns, ScrollStrategy::Nearest);
+                let before = layout.replace(now);
+                // Other columns or card heights move every card, so bring the selected one back.
+                let moved = selected.filter(|_| {
+                    (before.columns, before.card_height) != (now.columns, now.card_height)
+                });
+                if let Some(ix) = reveal.take().or(moved) {
+                    let row = ix / now.columns;
+                    if selected.is_some() && !now.card_fits {
+                        // Only part of a card fits: show its lower end, where the title is.
+                        scroll.scroll_to_item_strict(row, ScrollStrategy::Bottom);
+                    } else {
+                        scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+                    }
                 }
                 let mut list =
                     uniform_list("cards", count.div_ceil(now.columns), move |rows, _, cx| {
@@ -381,7 +396,10 @@ mod tests {
             layout.page_rows, 3,
             "968 px holds three rows of about 307 px"
         );
-        assert_eq!(Layout::new(632., 10.).page_rows, 1, "never less than one");
+        assert!(layout.card_fits);
+        let short = Layout::new(632., 300.);
+        assert_eq!(short.page_rows, 1, "never less than one");
+        assert!(!short.card_fits, "a 307 px row in 268 px");
         assert_eq!(Layout::new(0., 0.).columns, 1);
     }
 

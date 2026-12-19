@@ -63,7 +63,12 @@ STEPS = [
     ("wait 300", None),
     ("find id:grid", {"role": "listbox", "label": "Collection", "focused": True}),
     ("find id:detail-title", {"value": "Arrival"}),
+    ("find label:\"Kind of Blue, Music, 1959, Rated 0.0\"", {"role": "listboxoption", "visible": True}),
     ("screenshot {shots}/grid.png", None),
+    # The wheel scrolls it: the first card is no longer drawn, so nothing is found.
+    ("scroll id:grid 0 -4000", None),
+    ("wait 300", None),
+    ("find label:\"Kind of Blue, Music, 1959, Rated 0.0\"", {"visible": None}),
     ("click id:view-table", None),
     ("wait 300", None),
     ("find id:table", {"role": "grid", "focused": True}),
