@@ -85,18 +85,20 @@ pub fn added_label(millis: i64, zone: &TimeZone) -> String {
 
 /// A star and one decimal, as MyMediaScanner shows a rating; blank without one.
 pub fn rating_label(rating: Option<f64>) -> String {
-    let Some(rating) = rating else {
-        return String::new();
-    };
-    // x.25 and x.75 are exact halves in tenths. Dart's `toStringAsFixed(1)` rounds them away from
-    // zero, and Rust's formatting rounds them to even, so round them here first.
+    rating.map_or_else(String::new, |rating| format!("★ {}", one_decimal(rating)))
+}
+
+/// Dart's `toStringAsFixed(1)`, for a rating.
+pub fn one_decimal(rating: f64) -> String {
+    // x.25 and x.75 are exact halves in tenths. Dart rounds them away from zero, and Rust's
+    // formatting rounds them to even, so round them here first.
     let quarters = rating * 4.0;
     let rating = if quarters.fract() == 0.0 && quarters % 2.0 != 0.0 {
         (rating * 10.0).abs().ceil().copysign(rating) / 10.0
     } else {
         rating
     };
-    format!("★ {rating:.1}")
+    format!("{rating:.1}")
 }
 
 pub struct CollectionRows {
@@ -131,6 +133,8 @@ pub struct CollectionRows {
     database: Option<Arc<Database>>,
     loaded: bool,
     generation: u64,
+    /// The last query whose rows arrived, so the grid can notice new ones.
+    pub finished: u64,
     load_generation: u64,
     task: Option<Task<()>>,
     load_task: Option<Task<()>>,
@@ -189,6 +193,7 @@ impl CollectionRows {
             database: None,
             loaded: false,
             generation: 0,
+            finished: 0,
             load_generation: 0,
             task: None,
             load_task: None,
@@ -294,6 +299,7 @@ impl CollectionRows {
                 data.search_failure = search_failure;
                 data.elapsed_ms = elapsed_ms;
                 data.busy = false;
+                data.finished = generation;
                 if let Some(row) = selected {
                     table.set_selected_row(row, cx);
                     table.scroll_to_row(row, cx);
@@ -354,6 +360,52 @@ impl CollectionRows {
             CollectionColumn::Added => added_label(item.date_added, &self.zone),
             CollectionColumn::Rating => rating_label(item.user_rating),
         }
+    }
+
+    /// What to show in place of rows, in the table and the grid alike: why the library or a search
+    /// failed, or why there is nothing to see.
+    pub fn empty_state(&self, cx: &App) -> impl IntoElement + use<> {
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(cx.theme().muted_foreground)
+            .when_some(
+                self.failure.clone().or(self.search_failure.clone()),
+                |empty, message| {
+                    empty.child(
+                        div()
+                            .id("library-error")
+                            .role(Role::Alert)
+                            .test_support()
+                            .aria_label(message.clone())
+                            .text_color(cx.theme().danger)
+                            .child(Label::new(message)),
+                    )
+                },
+            )
+            .when(
+                self.failure.is_none() && self.search_failure.is_none(),
+                |empty| {
+                    let message = if self.busy && self.source.is_demo() {
+                        "Preparing the demo collection…"
+                    } else if self.busy {
+                        "Opening your library…"
+                    } else if self.items.is_empty() && !self.source.is_demo() {
+                        "This library has no items yet."
+                    } else {
+                        "No matching items. Try another search or category."
+                    };
+                    empty.child(
+                        div()
+                            .id("collection-empty")
+                            .test_support()
+                            .aria_label(message)
+                            .child(Label::new(message)),
+                    )
+                },
+            )
     }
 }
 
@@ -442,47 +494,7 @@ impl TableDelegate for CollectionRows {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(cx.theme().muted_foreground)
-            .when_some(
-                self.failure.clone().or(self.search_failure.clone()),
-                |empty, message| {
-                    empty.child(
-                        div()
-                            .id("library-error")
-                            .role(Role::Alert)
-                            .test_support()
-                            .aria_label(message.clone())
-                            .text_color(cx.theme().danger)
-                            .child(Label::new(message)),
-                    )
-                },
-            )
-            .when(
-                self.failure.is_none() && self.search_failure.is_none(),
-                |empty| {
-                    let message = if self.busy && self.source.is_demo() {
-                        "Preparing the demo collection…"
-                    } else if self.busy {
-                        "Opening your library…"
-                    } else if self.items.is_empty() && !self.source.is_demo() {
-                        "This library has no items yet."
-                    } else {
-                        "No matching items. Try another search or category."
-                    };
-                    empty.child(
-                        div()
-                            .id("collection-empty")
-                            .test_support()
-                            .aria_label(message)
-                            .child(Label::new(message)),
-                    )
-                },
-            )
+        self.empty_state(cx)
     }
 }
 

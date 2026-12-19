@@ -1,9 +1,11 @@
 extern crate gpui_kit as gpui;
 
-use gpui_kit::{AppContext, TaskExt, WindowOptions, application, assets, init, open_window};
+use gpui_kit::{AppContext, TaskExt, WindowOptions, application, init, open_window};
 mod app;
+mod collection_grid;
 mod collection_table;
 mod demo;
+mod icons;
 
 /// `--data-dir DIR` shows the library in that folder; without it the window shows the labelled demo.
 /// There is no default data folder yet, so a plain run never creates or opens a real library
@@ -22,7 +24,7 @@ fn source(args: impl IntoIterator<Item = String>) -> collection_table::Source {
 
 fn main() {
     let source = source(std::env::args().skip(1));
-    application().with_assets(assets::Assets).run(move |cx| {
+    application().with_assets(icons::AppAssets).run(move |cx| {
         init(cx);
         app::bind_keys(cx);
         open_window(WindowOptions::default(), cx, move |window, cx| {
