@@ -6,6 +6,7 @@ mod collection_grid;
 mod collection_table;
 mod demo;
 mod icons;
+mod logging;
 
 /// `--data-dir DIR` shows the library in that folder; without it the window shows the labelled demo.
 /// There is no default data folder yet, so a plain run never creates or opens a real library
@@ -24,6 +25,10 @@ fn source(args: impl IntoIterator<Item = String>) -> collection_table::Source {
 
 fn main() {
     let source = source(std::env::args().skip(1));
+    logging::init(match &source {
+        collection_table::Source::Library(dir) => Some(dir),
+        collection_table::Source::Demo { .. } => None,
+    });
     application().with_assets(icons::AppAssets).run(move |cx| {
         init(cx);
         app::bind_keys(cx);

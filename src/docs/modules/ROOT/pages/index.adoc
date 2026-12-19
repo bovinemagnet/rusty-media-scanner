@@ -18,7 +18,7 @@ The target order is:
 == Current status
 
 Phase 1 (the Rust foundation and data safety) is closed, and Phase 2 (the offline collection vertical slice, with the app working on a real imported library) is starting.
-Phase 0, the GPUI feasibility prototype, is still open: it is waiting only for the owner's last manual checks (an unplug check and VoiceOver).
+Phase 0, the GPUI feasibility prototype, was signed off by the owner on 2026-12-19.
 
 Phase 1 built the `scanner-storage` crate: SQLite storage, importing MyMediaScanner backups, an import preview, backup and restore, and a command-line harness, `rms-storage`.
 The desktop window can show an imported library and, for now, change it in only one way: you can delete an item and restore it from Trash.

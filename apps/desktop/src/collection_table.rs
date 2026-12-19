@@ -195,17 +195,23 @@ fn load(
             })
         }
         Source::Library(dir) => {
+            let opening = database.is_none();
             let database = match database {
                 Some(database) => database,
-                None => Arc::new(
-                    DataDir::new(dir)
-                        .open()
-                        .map_err(|e| format!("The library couldn't be opened: {e}"))?,
-                ),
+                None => Arc::new(DataDir::new(dir).open().map_err(|e| {
+                    tracing::error!(error = %e.for_log(), "the library couldn't be opened");
+                    format!("The library couldn't be opened: {e}")
+                })?),
             };
             let (items, trash) = database
                 .call(|conn| Ok((media_items::summaries(conn)?, media_items::trash(conn)?)))
-                .map_err(|e: StorageError| format!("The library couldn't be read: {e}"))?;
+                .map_err(|e: StorageError| {
+                    tracing::error!(error = %e.for_log(), "the library couldn't be read");
+                    format!("The library couldn't be read: {e}")
+                })?;
+            if opening {
+                tracing::info!(items = items.len(), trash = trash.len(), "library opened");
+            }
             Ok(Library {
                 items,
                 trash,
@@ -306,11 +312,26 @@ impl CollectionRows {
         };
         self.write_failure = None;
         let now = Timestamp::now().as_millisecond();
+        let what = match change {
+            Change::Delete => "deleted",
+            Change::Restore => "restored",
+        };
         let work = cx.background_executor().spawn(async move {
-            database.call(move |conn| match change {
-                Change::Delete => media_items::soft_delete(conn, &id, now),
-                Change::Restore => media_items::restore(conn, &id, now),
-            })
+            let item = id.clone();
+            let saved = database
+                .call(move |conn| match change {
+                    Change::Delete => media_items::soft_delete(conn, &id, now),
+                    Change::Restore => media_items::restore(conn, &id, now),
+                })
+                .map_err(StorageError::from);
+            match &saved {
+                Ok(true) => tracing::info!(%item, "item {what}"),
+                Ok(false) => tracing::warn!(%item, "the item wasn't there to be {what}"),
+                Err(e) => {
+                    tracing::error!(%item, error = %e.for_log(), "the item couldn't be {what}");
+                }
+            }
+            saved
         });
         // Detached, so that a second change never cancels the first.
         cx.spawn(async move |this, cx| {
@@ -323,10 +344,6 @@ impl CollectionRows {
                         data.load(cx);
                     }
                     Err(e) => {
-                        let what = match change {
-                            Change::Delete => "deleted",
-                            Change::Restore => "restored",
-                        };
                         data.write_failure = Some(format!("The item couldn't be {what}: {e}"));
                         cx.notify();
                     }
@@ -367,7 +384,11 @@ impl CollectionRows {
                     let text = query.text.clone();
                     match database.call(move |conn| media_items::search_ids(conn, &text)) {
                         Ok(ids) => (catalogue::ranked(&items, &ids, &query), None),
-                        Err(e) => (Vec::new(), Some(format!("The search couldn't run: {e}"))),
+                        Err(e) => {
+                            let e = StorageError::from(e);
+                            tracing::error!(error = %e.for_log(), "the search couldn't run");
+                            (Vec::new(), Some(format!("The search couldn't run: {e}")))
+                        }
                     }
                 }
                 None => (catalogue::query(&items, &query), None),

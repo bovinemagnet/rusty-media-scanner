@@ -101,8 +101,8 @@ A full disk is reported as `ImportError::DiskFull`.
 Any failure after the staging file is created (a full disk, a cancellation or a failed check) removes the partial file and its journal, and the workspace copy of the backup (`source.sqlite`) too, so nothing half-built is left and the same workspace can be used again.
 The operating system's "no space left on device" error is reported as `ImportError::DiskFull`, like SQLite's own full-disk error.
 
-There is no logging framework yet; it is planned with the app in Phase 2.
-Until then, redaction rests on `Secret` having no `Display` and a redacted `Debug`, and on storage errors carrying counts, table and column names and paths, never row values.
+The desktop app has a log (see <<Logging>>).
+Redaction rests on `Secret` having no `Display` and a redacted `Debug`, and on `StorageError::for_log`, which gives the log only an error code and fixed words, never a row value or the text an error quotes.
 
 Nothing is written to `sync_log`, so pending sync state comes across unchanged.
 Foreign keys stay off in every connection that `open()` makes.
@@ -189,6 +189,7 @@ The layout is:
 * `work/<name>/` is one workspace per import or restore.
 * `previous/` keeps each database that an activation replaced. It is never deleted automatically.
 * `activation.journal` is present only while an activation is in progress.
+* `logs/` holds the app's log, `rusty-media-scanner.log` and one older `rusty-media-scanner.old`. Only the desktop app writes it, and only when it is started with `--data-dir`.
 
 `scanner_storage::BUNDLE_ID` is `com.paulsnow.rustymediascanner` (MyMediaScanner's is `com.paulsnow.mymediascanner`).
 `default_data_dir()` gives the data directory for the platform:
@@ -303,6 +304,28 @@ Keep input entities alive across renders and subscribe to them once.
 `CollectionRows::request()` runs each query on the background executor.
 It uses a generation counter: every request takes a new generation number, and a result is applied only if its generation is still the latest.
 Stale results are discarded, so the latest query wins.
+
+== Logging
+
+`logging.rs` in the desktop crate starts the log for the whole app, with `tracing` and `tracing-subscriber` (features `fmt` and `tracing-log` only).
+Both crates are in the desktop crate only.
+The storage and domain crates do not log; the app logs where it handles a result.
+
+* The log goes to standard error. With `--data-dir DIR` it also goes to `DIR/logs/rusty-media-scanner.log`. The demo writes no file.
+* The app's own events are kept from `info` up. Everything else, which means GPUI (through `log`) and GPUI Kit (through `tracing`), is kept from `warn` up, worded as they word it. Times are UTC.
+* Each event is one `write` and stays on one line: a line break in a message is written as `\n` or `\r`, so nothing logged can look like another event. The home folder is written as `~`.
+* When the next line would take the file over 1 MiB, the file is renamed to `rusty-media-scanner.old`, replacing the one before, and a new file starts. The log takes about 2 MiB at most.
+* If the file can't be created or written, the app carries on with standard error only.
+* A panic hook logs the source place (file and line) of a panic. The panic message goes to standard error only, because it can quote a value.
+
+The app logs its start (version, operating system, architecture and whether a library was given), a library opening (item and Trash counts), each delete and restore by item ID, and failures to open, read, search, delete or restore.
+It never logs titles, barcodes, search text or other library values, secrets, or an error's full message, because SQLite quotes search text and values in its messages.
+The window still shows the full message.
+A failure is logged with `StorageError::for_log`, which has no catch-all arm, so a new error variant must decide what the log may say.
+
+Two limits are known.
+Warnings from GPUI and GPUI Kit are kept as they word them, apart from the home folder and line breaks.
+Scrubbing URLs, such as tokens or credentials in addresses, comes with the HTTP client.
 
 == Selection by item ID
 

@@ -1,6 +1,6 @@
 # 0001: Phase 0 GPUI component stack
 
-Status: **proposed**. The automated evidence for P0.2 and P0.3 is complete. Acceptance waits on the manual checks listed at the end (VoiceOver; macOS keyboard delivery and the real IME passed).
+Status: **accepted** by the owner on 2026-12-19, after the manual checks listed at the end.
 Date: 2026-12-17. Author: Paul Snow.
 
 ## Context
@@ -68,6 +68,7 @@ The `cfg_aliases` crate has a `NOTICES.md` crediting MIT-licensed code. It is a 
 
 Consequences:
 - **Packaging (P9):** generate a third-party notices file from `deny.toml`'s graph (for example with `cargo about`, or from `cargo deny list` plus each crate's licence files). It must include `LICENSE-LUCIDE` and the MPL source pointers. Ship it with every package.
+- **Added since the inventory:** `tracing-subscriber`, `tracing-log`, `sharded-slab`, `thread_local` and `valuable` (2026-12-19, for the log; record 0005, item 12). All are MIT (some also Apache-2.0), and `cargo deny check` passes.
 - **New licences:** adding a dependency with a licence not on the allow-list, or another MPL or copyleft crate, needs a decision recorded here, not just an edit to `deny.toml`.
 
 ## Findings that affect later work
@@ -87,9 +88,9 @@ Consequences:
 12. **Kit's driver gives a scripted real-window check for free.** It is debug-only, does not take focus, and needs only the `gpui-kit/driver` feature, here behind the desktop crate's `driver` feature.
 13. **Text scale is the theme font size.** Set `Theme::global_mut(cx).font_size`; Kit's root copies it to the window's rem size each frame. Fixed pixel sizes do not follow: `DataTable` needs `.with_size(Size::Size(..))` for its row height, and images need a sized, non-shrinking container. A theme whose config names a font size would reset the scale on a theme change; the bundled themes do not, so the prototype does not handle it.
 
-## Still required before this record can be accepted
+## Manual checks before acceptance
 
-These are manual checks for the owner (P0.2):
+These were the owner's manual checks (P0.2):
 - ~~⌘F, F1 and Down in a visible, focused window~~: passed 2026-12-18 with real macOS key events. ⌘F focused search, typing filtered 10,000 rows to 1,250, Down moved focus into the table and the next Down selected the second row and updated the detail panel, and F1 opened Help. Esc from the owner's keyboard closed Help with the search text kept (the computer-use tool's own Esc never reached the app, in two tries);
 - ~~a real IME~~: passed 2026-12-18, run by the owner. With a Japanese input method, Down moved within the candidate window while composing; after commit the word was in search, the table filtered, and Down moved into the results;
-- VoiceOver navigation of the table, the help dialog and the add-item dialog, including whether the validation alert is announced.
+- ~~VoiceOver navigation of the table, the help dialog and the add-item dialog, including whether the validation alert is announced~~: run by the owner, who then signed Phase 0 off (2026-12-19). The owner didn't say what each check showed, so no outcome is recorded here.

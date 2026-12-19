@@ -1200,7 +1200,7 @@ impl Render for CatalogueApp {
 #[cfg(all(test, feature = "ui-tests"))]
 mod tests {
     use super::CatalogueApp;
-    use crate::collection_table::Source;
+    use crate::collection_table::{Change, Source};
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
     use gpui_kit::{
         AppContext, Entity, ScrollDelta, TestAppContext, WindowHandle, base, point, px, size,
@@ -1219,6 +1219,7 @@ mod tests {
         cx: &mut TestAppContext,
         source: Source,
     ) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
+        crate::logging::tests::install();
         cx.update(|cx| {
             gpui_kit::init(cx);
             super::bind_keys(cx);
@@ -2966,6 +2967,101 @@ mod tests {
             assert!(window.try_find(("trash-title", 0usize)).is_some());
             assert_eq!(window.find("collection-status").label(), Some("6 items"));
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_log_says_what_changed_by_id_and_never_by_title(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, app) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        let change = |cx: &mut TestAppContext, change| {
+            turn(cx, handle, |_, cx| {
+                app.update(cx, |app, cx| {
+                    app.table.update(cx, |table, cx| {
+                        let id = "med-dvd-legacy".to_string();
+                        table.delegate_mut().change(change, id, cx);
+                    })
+                });
+            });
+        };
+        change(cx, Change::Delete);
+        change(cx, Change::Delete);
+        change(cx, Change::Restore);
+        assert_eq!(
+            log.own_lines(),
+            [
+                "INFO rusty_media_scanner::collection_table: library opened items=6 trash=1",
+                "INFO rusty_media_scanner::collection_table: item deleted item=med-dvd-legacy",
+                "WARN rusty_media_scanner::collection_table: the item wasn't there to be deleted item=med-dvd-legacy",
+                "INFO rusty_media_scanner::collection_table: item restored item=med-dvd-legacy",
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn failures_are_logged_without_the_users_text(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let database = scanner_storage::DataDir::new(&data).open().unwrap();
+        database
+            .call(|conn| {
+                conn.execute_batch(
+                    "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+                     BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+                )
+            })
+            .unwrap();
+        database.close().unwrap();
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+            window.press("delete", cx);
+            window.render_frame(cx);
+            window.click("delete-confirm", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("write-error").is_some());
+            scanner_storage::open(&data.join("library.sqlite"))
+                .unwrap()
+                .execute_batch("DROP TABLE media_items_fts")
+                .unwrap();
+            window.click("search", cx);
+            window.input("hunter2", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("library-error").is_some());
+        });
+        let lines = log.own_lines();
+        assert_eq!(
+            lines[1],
+            "ERROR rusty_media_scanner::collection_table: the item couldn't be deleted item=med-dvd-legacy error=SQLite error 1811 (constraint failed)"
+        );
+        assert_eq!(
+            lines.last().unwrap(),
+            "ERROR rusty_media_scanner::collection_table: the search couldn't run error=SQLite error 1 (SQL logic error)"
+        );
+        for text in ["hunter2", "Legacy DVD", "log unavailable", "media_items"] {
+            assert!(!log.text().contains(text), "{text} in {}", log.text());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_library_that_cannot_be_opened_is_logged_without_its_folder(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("library.sqlite"), vec![0xAB; 8192]).unwrap();
+        let (log, _guard) = crate::logging::tests::capture();
+        mount_source(cx, Source::Library(tmp.path().to_path_buf()));
+        cx.run_until_parked();
+        assert_eq!(
+            log.own_lines(),
+            [
+                "ERROR rusty_media_scanner::collection_table: the library couldn't be opened error=SQLite error 26 (file is not a database)"
+            ]
+        );
     }
 
     #[gpui_kit::test]
