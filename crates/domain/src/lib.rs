@@ -2,4 +2,5 @@
 
 pub mod barcode;
 pub mod catalogue;
+pub mod item_form;
 pub mod secrets;

@@ -156,12 +156,54 @@ LIBRARY_STEPS = [
     ("click label:\"Restore Fixture Legacy DVD\"", None),
     ("wait 800", None),
     ("find id:collection-status", {"label": "5 items"}),
+    ("key escape", None),
+    ("wait 600", None),
+    ("click id:search", None),
+    ("key down", None),
+    ("wait 300", None),
+    ("find id:detail-title", {"value": "Fixture Legacy DVD"}),
+    ("click id:edit-item", None),
+    ("wait 600", None),
+    ("find id:form-title", {"role": "textinput", "label": "Title", "value": "Fixture Legacy DVD", "focused": True}),
+    ("key secondary-a", None),
+    ("type Edited in the window", None),
+    ("key enter", None),
+    ("wait 1200", None),
+    ("find id:form-title", {"visible": None}),
+    ("find id:detail-title", {"value": "Edited in the window"}),
+    ("find id:table", {"focused": True}),
+    ("click id:add-item", None),
+    ("wait 600", None),
+    ("key enter", None),
+    ("wait 300", None),
+    ("find id:form-error", {"role": "alert", "label": "Enter a title."}),
+    ("type Solaris", None),
+    ("click id:form-type-0", None),
+    ("wait 200", None),
+    ("click id:form-format-choice-1", None),
+    ("wait 200", None),
+    ("click id:form-resolution-1", None),
+    ("wait 200", None),
+    ("find id:form-format", {"label": "Format", "value": "Blu-ray"}),
+    ("find label:Description", {"role": "multilinetextinput"}),
+    ("screenshot {shots}/add-by-hand.png", None),
+    ("click id:form-save", None),
+    ("wait 1200", None),
+    ("find id:collection-status", {"label": "6 items"}),
+    ("find id:detail-title", {"value": "Solaris"}),
     ("quit", None),
 ]
 # The app started again on the same folder.
 REOPENED_STEPS = [
     ("wait 1500", None),
-    ("find id:collection-status", {"label": "5 items"}),
+    ("find id:collection-status", {"label": "6 items"}),
+    ("click id:search", None),
+    ("key down", None),
+    ("wait 300", None),
+    ("find id:detail-title", {"value": "Solaris"}),
+    ("key down", None),
+    ("wait 300", None),
+    ("find id:detail-title", {"value": "Edited in the window"}),
     ("click id:open-trash", None),
     ("wait 400", None),
     ("find label:\"Restore Fixture Game\"", {"role": "button", "visible": True}),
@@ -191,7 +233,7 @@ def drive(steps, *args):
     return len(steps), failures
 
 
-def check_log(data):
+def check_log(data, added):
     """The app's own log after both runs: what happened, by ID, and nothing from the library or its path."""
     log = data / "logs" / "rusty-media-scanner.log"
     if not log.exists():
@@ -205,15 +247,17 @@ def check_log(data):
         "item deleted item=med-dvd-legacy",
         "item deleted item=med-game-1",
         "item restored item=med-dvd-legacy",
+        "item edited item=med-dvd-legacy",
+        f"item added item={added}",
         "started",
-        "library opened items=5 trash=2",
+        "library opened items=6 trash=2",
     ]
     failures = [] if events == expected else [f"log: expected {expected}, got {events}"]
-    return failures + [f"the log holds {private!r}" for private in ("Fixture", str(data), str(Path.home())) if private in text]
+    return failures + [f"the log holds {private!r}" for private in ("Fixture", "Edited", "Solaris", str(data), str(Path.home())) if private in text]
 
 
 def check_library():
-    """Deletes and restores in a temporary library, then checks what a restart and the database show."""
+    """Deletes, restores, edits and adds in a temporary library, then checks what a restart and the database show."""
     with tempfile.TemporaryDirectory() as folder:
         backup, data = Path(folder) / "backup.sqlite", Path(folder) / "data"
         shutil.copy(ROOT / "tests/fixtures/flutter-schema-26-populated/snapshot.sqlite", backup)
@@ -222,21 +266,29 @@ def check_library():
         subprocess.run([*storage, "--data-dir", str(data), "import", str(backup)], cwd=ROOT, check=True, capture_output=True)
         [library] = data.glob("*.sqlite")
 
-        def logged():
+        def rows(sql):
             db = sqlite3.connect(library)
             try:
-                return db.execute("SELECT entity_id, operation FROM sync_log ORDER BY created_at, rowid").fetchall()
+                return db.execute(sql).fetchall()
             finally:
                 db.close()
+
+        def logged():
+            return rows("SELECT entity_id, operation FROM sync_log ORDER BY created_at, rowid")
 
         before = len(logged())
         first, failures = drive(LIBRARY_STEPS, "--data-dir", str(data))
         second, reopened = drive(REOPENED_STEPS, "--data-dir", str(data))
         changes = logged()[before:]
-        expected = [("med-dvd-legacy", "delete"), ("med-game-1", "delete"), ("med-dvd-legacy", "update")]
+        stored = rows("SELECT id, media_type, format, extra_metadata, substr(barcode, 1, 7) FROM media_items WHERE title = 'Solaris'")
+        added = stored[0][0] if stored else None
+        if [row[1:] for row in stored] != [("film", "Blu-ray", '{"resolution":"1080p"}', "MANUAL-")]:
+            reopened.append(f"the added item is stored as {stored}")
+        expected = [("med-dvd-legacy", "delete"), ("med-game-1", "delete"), ("med-dvd-legacy", "update"),
+                    ("med-dvd-legacy", "update"), (added, "insert")]
         if changes != expected:
             reopened.append(f"sync_log after the changes: expected {expected}, got {changes}")
-        reopened += check_log(data)
+        reopened += check_log(data, added)
         return first + second, failures + reopened
 
 

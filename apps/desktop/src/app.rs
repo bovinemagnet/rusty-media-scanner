@@ -1,6 +1,7 @@
 use crate::{
     collection_grid::{self, CollectionGrid},
     collection_table::{Change, CollectionRows, Source, trashed_label},
+    item_form::{self, ItemForm},
 };
 use gpui_kit::base::{TestSupportExt, actions as keys};
 use gpui_kit::component::{
@@ -18,12 +19,14 @@ use gpui_kit::{
     Action, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
     InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, NoAction,
     ParentElement, Rems, Render, Role, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Window, actions, assets, div, img, prelude::FluentBuilder as _, px, uniform_list,
+    Subscription, Task, Window, actions, assets, div, img, prelude::FluentBuilder as _, px,
+    uniform_list,
 };
 use scanner_domain::{
     barcode::{self, BarcodeType},
     catalogue::{self, Facets, MediaSummary, MediaType, SortField},
 };
+use scanner_storage::ItemMetadata;
 use std::{rc::Rc, sync::Arc};
 
 actions!(
@@ -34,18 +37,23 @@ actions!(
 const STRESS_ROWS: usize = 100_000;
 /// Kit's dialogs take Enter for themselves, whatever has the focus, so Enter on Cancel would confirm.
 /// In this key context Enter presses the focused button instead.
-const DIALOG_BUTTONS: &str = "DialogButtons";
+pub const DIALOG_BUTTONS: &str = "DialogButtons";
 /// One item in the trash; it grows with the text.
 const TRASH_ROW: Rems = Rems(3.);
 
 /// `KeyBinding::load` resolves `secondary-` to Cmd on macOS and Ctrl elsewhere.
 pub fn bind_keys(cx: &mut gpui_kit::App) {
     let grid = collection_grid::CONTEXT;
-    let bindings: [(&str, Box<dyn Action>, &str); 17] = [
+    let form_input = format!("{} > Input", item_form::CONTEXT);
+    let form_input = form_input.as_str();
+    let bindings: [(&str, Box<dyn Action>, &str); 19] = [
         ("secondary-f", Box::new(FocusSearch), "CatalogueApp"),
         ("f1", Box::new(ShowHelp), "CatalogueApp"),
         ("down", Box::new(MoveToResults), "CatalogueApp > Input"),
         ("enter", Box::new(NoAction), DIALOG_BUTTONS),
+        // Tab would type a tab in the description, and nothing else leaves it.
+        ("tab", Box::new(item_form::NextField), form_input),
+        ("shift-tab", Box::new(item_form::PreviousField), form_input),
         // MyMediaScanner's delete keys, only where a row or a card has the focus.
         ("delete", Box::new(DeleteItem), "DataTable"),
         ("backspace", Box::new(DeleteItem), "DataTable"),
@@ -87,6 +95,10 @@ pub struct CatalogueApp {
     add_barcode: Entity<InputState>,
     add_error: Option<SharedString>,
     session_added: usize,
+    /// The form that adds or edits a library's item, kept from one opening to the next.
+    form: Option<Entity<ItemForm>>,
+    /// Reading an item for the edit form.
+    opening: Option<Task<()>>,
     /// The in-app text scale, as Flutter's `text_scale_factor` (1.0–1.6). Session only for now.
     text_scale: f32,
     base_font_size: gpui_kit::Pixels,
@@ -158,6 +170,8 @@ impl CatalogueApp {
             add_barcode,
             add_error: None,
             session_added: 0,
+            form: None,
+            opening: None,
             text_scale: 1.0,
             base_font_size: cx.theme().font_size,
             _subscriptions: vec![search_events, from_events, to_events, table_updates],
@@ -327,11 +341,18 @@ impl CatalogueApp {
                         .child(Label::new("ITEM DETAILS")),
                 )
                 .when(!demo && item.is_some(), |heading| {
-                    heading.child(Button::new("delete-item").small().label("Delete").on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.confirm_delete(window, cx);
-                        }),
-                    ))
+                    heading.child(
+                        h_flex()
+                            .gap_2()
+                            .child(Button::new("edit-item").small().label("Edit").on_click(
+                                cx.listener(|this, _, window, cx| this.edit_item(window, cx)),
+                            ))
+                            .child(Button::new("delete-item").small().label("Delete").on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.confirm_delete(window, cx);
+                                }),
+                            )),
+                    )
                 }),
         );
         if let Some(item) = item {
@@ -615,6 +636,7 @@ impl CatalogueApp {
                 .title(Label::new("More filters").id("filters-title"))
                 .child(
                     v_flex()
+                        .key_context(DIALOG_BUTTONS)
                         .gap_3()
                         .child(
                             h_flex()
@@ -642,6 +664,7 @@ impl CatalogueApp {
                 )
                 .footer(
                     h_flex()
+                        .key_context(DIALOG_BUTTONS)
                         .gap_2()
                         .justify_end()
                         .child(Button::new("clear-facets").label("Clear facets").on_click(
@@ -713,6 +736,7 @@ impl CatalogueApp {
                 )
                 .footer(
                     h_flex()
+                        .key_context(DIALOG_BUTTONS)
                         .gap_2()
                         .justify_end()
                         .child(
@@ -787,9 +811,7 @@ impl CatalogueApp {
         self.empty_year_boxes(window, cx);
         self.table.update(cx, |table, cx| {
             let data = table.delegate_mut();
-            data.query.text.clear();
-            data.query.media_type = None;
-            data.query.facets = Facets::default();
+            data.show_everything();
             data.session_items.push(item);
             data.pending_select = Some(id);
             data.load(cx);
@@ -840,7 +862,7 @@ impl CatalogueApp {
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     view.update(cx, |app, cx| {
-                                        app.change(Change::Delete, id.clone(), cx);
+                                        app.change(Change::Delete(id.clone()), cx);
                                         // The Delete button goes away with the item.
                                         window.focus(&app.results_focus(cx), cx);
                                     });
@@ -851,9 +873,193 @@ impl CatalogueApp {
         true
     }
 
-    fn change(&mut self, change: Change, id: String, cx: &mut Context<Self>) {
+    fn change(&mut self, change: Change, cx: &mut Context<Self>) {
         self.table
-            .update(cx, |table, cx| table.delegate_mut().change(change, id, cx));
+            .update(cx, |table, cx| table.delegate_mut().change(change, cx))
+            .detach();
+    }
+
+    fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.table.read(cx).delegate().source.is_demo() {
+            self.open_add_item(window, cx);
+        } else {
+            self.clear_write_failure(cx);
+            // An edit still being read would open over this form.
+            self.opening = None;
+            self.open_form(None, window, cx);
+        }
+    }
+
+    /// Reads the selected item afresh, then opens the form on it.
+    fn edit_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let table = self.table.read(cx);
+        let data = table.delegate();
+        let Some(id) = table
+            .selected_row()
+            .and_then(|row| data.rows.get(row))
+            .map(|&ix| data.items[ix].id.clone())
+        else {
+            return;
+        };
+        let read = self.table.update(cx, |table, cx| {
+            table.delegate_mut().metadata(id.clone(), cx)
+        });
+        // Kept, not detached: a second click replaces the first, so only one form opens.
+        self.opening = Some(cx.spawn_in(window, async move |this, cx| {
+            if let Some(before) = read.await {
+                let _ = this.update_in(cx, |app, window, cx| {
+                    app.open_form(Some((id, before)), window, cx)
+                });
+            }
+        }));
+    }
+
+    /// MyMediaScanner's form for adding an item by hand or editing one.
+    fn open_form(
+        &mut self,
+        editing: Option<(String, ItemMetadata)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (title, save_label) = if editing.is_some() {
+            ("Edit item", "Save changes")
+        } else {
+            ("Add item by hand", "Save to collection")
+        };
+        let form = cx.new(|cx| ItemForm::new(editing, window, cx));
+        self.form = Some(form.clone());
+        let view = cx.entity();
+        let shown = form.clone();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let form = shown.read(cx);
+            let (saving, error) = (form.saving, form.error.clone());
+            let (save, confirm) = (view.clone(), view.clone());
+            let (cancel, escape, composing) = (shown.clone(), shown.clone(), shown.clone());
+            dialog
+                // A click beside the form would lose what you typed.
+                .overlay_closable(false)
+                .w(window.rem_size() * 32.)
+                .title(Label::new(title).id("form-dialog-title"))
+                .child(shown.clone())
+                .footer(
+                    v_flex()
+                        .gap_2()
+                        // Beside the buttons, so that it is never scrolled out of view.
+                        .children(error.map(|message| {
+                            div()
+                                .id("form-error")
+                                .role(Role::Alert)
+                                .test_support()
+                                .aria_label(message.clone())
+                                .child(Label::new(message).text_sm().text_color(cx.theme().danger))
+                        }))
+                        .child(
+                            h_flex()
+                                .key_context(DIALOG_BUTTONS)
+                                .gap_2()
+                                .justify_end()
+                                .child(Button::new("form-cancel").label("Cancel").on_click(
+                                    move |_, window, cx| {
+                                        if !cancel.read(cx).saving {
+                                            window.close_dialog(cx);
+                                        }
+                                    },
+                                ))
+                                .child(
+                                    Button::new("form-save")
+                                        .primary()
+                                        .label(if saving { "Saving…" } else { save_label })
+                                        .on_click(move |_, window, cx| {
+                                            save.update(cx, |app, cx| app.save_form(window, cx));
+                                        }),
+                                ),
+                        ),
+                )
+                // Enter in a one-line box saves too. The form closes itself once it is saved.
+                .on_ok(move |_, window, cx| {
+                    if !composing.update(cx, |form, cx| form.is_composing(cx)) {
+                        confirm.update(cx, |app, cx| app.save_form(window, cx));
+                    }
+                    false
+                })
+                // While it is saving the form stays, so there is somewhere to say if that fails.
+                .on_cancel(move |_, _, cx| !escape.read(cx).saving)
+        });
+        form.update(cx, |form, cx| form.focus(window, cx));
+    }
+
+    /// Saves the form, and closes it only once that has worked, so a failure loses nothing you typed.
+    fn save_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.form.clone() else {
+            return;
+        };
+        let change = form.update(cx, |form, cx| {
+            if form.saving {
+                return None;
+            }
+            cx.notify();
+            match form.filled(cx) {
+                Err(message) => {
+                    form.error = Some(message.into());
+                    None
+                }
+                Ok(after) => {
+                    form.error = None;
+                    let before = form.before.clone();
+                    Some(match form.id.clone() {
+                        Some(_) if after == before => None,
+                        Some(id) => Some(Change::Edit {
+                            id,
+                            before: before.into(),
+                            after: after.into(),
+                        }),
+                        None => Some(Change::Add(after)),
+                    })
+                }
+            }
+        });
+        // The footer is drawn with the dialog, not with the form.
+        window.refresh();
+        let Some(change) = change else {
+            return;
+        };
+        let Some(change) = change else {
+            // Nothing to save. MyMediaScanner would mark the item as changed, and sync it.
+            return self.close_form(window, cx);
+        };
+        form.update(cx, |form, _| form.saving = true);
+        let added = matches!(change, Change::Add(_));
+        let saving = self
+            .table
+            .update(cx, |table, cx| table.delegate_mut().change(change, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = saving.await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                if saved && added {
+                    app.search
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    app.empty_year_boxes(window, cx);
+                }
+                if saved {
+                    app.close_form(window, cx);
+                } else {
+                    let message = app.table.read(cx).delegate().write_failure.clone();
+                    form.update(cx, |form, cx| {
+                        form.saving = false;
+                        form.error = message.map(Into::into);
+                        cx.notify();
+                    });
+                    window.refresh();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Closes the form and moves to the results, where the item is.
+    fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.close_dialog(cx);
+        window.focus(&self.results_focus(cx), cx);
     }
 
     fn clear_write_failure(&mut self, cx: &mut Context<Self>) {
@@ -948,7 +1154,7 @@ impl CatalogueApp {
                     .label("Restore")
                     .accessibility_label(format!("Restore {}", item.title))
                     .on_click(move |_, _, cx| {
-                        view.update(cx, |app, cx| app.change(Change::Restore, id.clone(), cx))
+                        view.update(cx, |app, cx| app.change(Change::Restore(id.clone()), cx))
                     }),
             )
     }
@@ -957,7 +1163,7 @@ impl CatalogueApp {
         let about = if self.table.read(cx).delegate().source.is_demo() {
             "This window uses synthetic demo data only. No user data is opened or changed."
         } else {
-            "This window shows your library. You can delete items and restore them from Trash; nothing else in it can be changed from here yet."
+            "This window shows your library. You can add, edit and delete items, and restore deleted ones from Trash."
         };
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
@@ -981,9 +1187,11 @@ impl Focusable for CatalogueApp {
 }
 
 impl Render for CatalogueApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A small window at a large text size needs the room for the list.
+        let roomy = window.viewport_size().height > window.rem_size() * 25.;
         let data = self.table.read(cx).delegate();
-        let demo = data.source.is_demo();
+        let can_add = data.can_add();
         let facet_summary = data.query.facets.summary();
         let write_failure = data.write_failure.clone();
         let status = if data.failure.is_some() {
@@ -1024,30 +1232,33 @@ impl Render for CatalogueApp {
                         h_flex()
                             .p_5()
                             .gap_4()
+                            .flex_wrap()
                             .justify_between()
                             .child(
                                 v_flex()
                                     .gap_1()
                                     .child(Label::new("Your collection").text_2xl())
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(Label::new(
-                                                "A place for every album, film, book and game.",
-                                            )),
-                                    ),
+                                    .when(roomy, |heading| {
+                                        heading.child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(Label::new(
+                                                    "A place for every album, film, book and game.",
+                                                )),
+                                        )
+                                    }),
                             )
                             .child(
                                 h_flex()
                                     .gap_2()
-                                    .when(demo, |actions| {
+                                    .when(can_add, |actions| {
                                         actions.child(
                                             Button::new("add-item")
                                                 .label("Add item")
                                                 .small()
                                                 .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.open_add_item(window, cx)
+                                                    this.open_add(window, cx)
                                                 })),
                                         )
                                     })
@@ -2530,7 +2741,7 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("6 items"));
-            for demo_only in ["add-item", "stress-mode", "demo-label"] {
+            for demo_only in ["stress-mode", "demo-label"] {
                 assert!(
                     window.try_find(demo_only).is_none(),
                     "{demo_only} is demo-only"
@@ -2979,15 +3190,15 @@ mod tests {
             turn(cx, handle, |_, cx| {
                 app.update(cx, |app, cx| {
                     app.table.update(cx, |table, cx| {
-                        let id = "med-dvd-legacy".to_string();
-                        table.delegate_mut().change(change, id, cx);
+                        table.delegate_mut().change(change, cx).detach();
                     })
                 });
             });
         };
-        change(cx, Change::Delete);
-        change(cx, Change::Delete);
-        change(cx, Change::Restore);
+        let id = || "med-dvd-legacy".to_string();
+        change(cx, Change::Delete(id()));
+        change(cx, Change::Delete(id()));
+        change(cx, Change::Restore(id()));
         assert_eq!(
             log.own_lines(),
             [
@@ -3062,6 +3273,650 @@ mod tests {
                 "ERROR rusty_media_scanner::collection_table: the library couldn't be opened error=SQLite error 26 (file is not a database)"
             ]
         );
+    }
+
+    /// One row of the library, as SQLite holds it.
+    fn stored(data: &std::path::Path, sql: &str) -> Vec<String> {
+        scanner_storage::open(&data.join("library.sqlite"))
+            .unwrap()
+            .query_row(sql, [], |row| {
+                (0..row.as_ref().column_count())
+                    .map(|ix| row.get::<_, Option<String>>(ix))
+                    .map(|value| Ok(value?.unwrap_or("NULL".into())))
+                    .collect()
+            })
+            .unwrap()
+    }
+
+    fn in_library(data: &std::path::Path, sql: &str) {
+        scanner_storage::open(&data.join("library.sqlite"))
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap();
+    }
+
+    fn replace(
+        window: &mut gpui_kit::Window,
+        id: &'static str,
+        text: &str,
+        cx: &mut gpui_kit::App,
+    ) {
+        window.click(id, cx);
+        window.press("secondary-a", cx);
+        window.press("backspace", cx);
+        if !text.is_empty() {
+            window.input(text, cx);
+        }
+        window.render_frame(cx);
+    }
+
+    fn value(window: &gpui_kit::Window, id: impl Into<gpui_kit::ElementId>) -> String {
+        let found = window.find(id);
+        found.value().unwrap_or_default().to_string()
+    }
+
+    /// Kit's `Textarea` takes no ID of its own.
+    fn description(app: &Entity<CatalogueApp>, cx: &gpui_kit::App) -> gpui_kit::ElementId {
+        let form = app.read(cx).form.clone().unwrap();
+        ("input", form.read(cx).description.entity_id()).into()
+    }
+
+    const SECOND: std::time::Duration = std::time::Duration::from_secs(1);
+
+    /// Opens the form for the first item, "Fixture Legacy DVD".
+    fn edit_first(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) {
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+        });
+        turn(cx, handle, |window, cx| window.click("edit-item", cx));
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_is_saved_and_shown_and_keeps_what_it_did_not_change(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        // A single-line box would drop the line break.
+        in_library(
+            &data,
+            "UPDATE media_items SET publisher = 'Two' || char(10) || 'lines' WHERE id = 'med-dvd-legacy'",
+        );
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        edit_first(cx, handle);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("form-dialog-title").value(), Some("Edit item"));
+            assert_eq!(value(window, "form-title"), "Fixture Legacy DVD");
+            assert_eq!(window.find("form-title").focused(), Some(true));
+            // "dvd" isn't a type MyMediaScanner knows.
+            assert_eq!(window.find(("form-type", 5usize)).checked(), Some(true));
+            replace(window, "form-title", " Renamed DVD ", cx);
+            replace(window, "form-year", "1999", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none(), "saved, so closed");
+            assert_eq!(window.find("detail-title").value(), Some("Renamed DVD"));
+            assert!(value(window, "detail-meta").contains("1999"));
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            assert_eq!(window.find("table").focused(), Some(true));
+        });
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT title, media_type, publisher, subtitle FROM media_items WHERE id = 'med-dvd-legacy'"
+            ),
+            ["Renamed DVD", "dvd", "Two\nlines", "NULL"]
+        );
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT entity_id, operation, payload_json ->> 'title' FROM sync_log ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            ),
+            ["med-dvd-legacy", "update", "Renamed DVD"]
+        );
+        assert_eq!(
+            log.own_lines().last().unwrap(),
+            "INFO rusty_media_scanner::collection_table: item edited item=med-dvd-legacy"
+        );
+        assert!(!log.text().contains("Renamed"));
+    }
+
+    #[gpui_kit::test]
+    fn saving_without_a_change_writes_nothing(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let count = "SELECT count(*) || '' FROM sync_log";
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        let before = stored(&data, count);
+        edit_first(cx, handle);
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none());
+        });
+        assert_eq!(stored(&data, count), before);
+    }
+
+    #[gpui_kit::test]
+    fn an_item_added_by_hand_is_saved_selected_and_first(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("filter-Music", cx);
+            window.click("search", cx);
+            window.input("nothing like it", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("0 items"));
+            window.click("add-item", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("form-dialog-title").value(),
+                Some("Add item by hand")
+            );
+            window.input("Solaris", cx);
+            // The form follows the type, as MyMediaScanner's does.
+            assert_eq!(label(window, "form-subtitle").as_deref(), Some("Subtitle"));
+            assert!(window.try_find(("form-format-choice", 0usize)).is_none());
+            window.click(("form-type", 2usize), cx);
+            window.render_frame(cx);
+            assert_eq!(label(window, "form-subtitle").as_deref(), Some("Artist"));
+            window.click(("form-type", 4usize), cx);
+            window.render_frame(cx);
+            assert_eq!(label(window, "form-subtitle").as_deref(), Some("Platform"));
+            window.click(("form-subtitle-choice", 2usize), cx);
+            window.render_frame(cx);
+            assert_eq!(value(window, "form-subtitle"), "Xbox Series X|S");
+            replace(window, "form-subtitle", "", cx);
+            window.click(("form-type", 0usize), cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("form-resolution", 0usize)).is_none());
+            window.click(("form-format-choice", 1usize), cx);
+            window.render_frame(cx);
+            assert_eq!(value(window, "form-format"), "Blu-ray");
+            window.click(("form-resolution", 1usize), cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find(("form-resolution", 1usize)).checked(),
+                Some(true)
+            );
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("7 items"));
+            assert_eq!(value(window, "search"), "", "nothing hides the new item");
+            assert_eq!(window.find("detail-title").value(), Some("Solaris"));
+            let first = window.find(("row", 0usize));
+            assert!(first.label().unwrap().starts_with("Solaris"));
+            assert_eq!(window.find("table").focused(), Some(true));
+        });
+        let row = stored(
+            &data,
+            "SELECT id, substr(barcode, 1, 7), media_type, subtitle, format, extra_metadata FROM media_items WHERE title = 'Solaris'",
+        );
+        assert_eq!(
+            row[1..],
+            [
+                "MANUAL-",
+                "film",
+                "NULL",
+                "Blu-ray",
+                r#"{"resolution":"1080p"}"#
+            ]
+        );
+        assert_eq!(
+            log.own_lines().last().unwrap(),
+            &format!(
+                "INFO rusty_media_scanner::collection_table: item added item={}",
+                row[0]
+            )
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_resolution_that_no_longer_fits_the_format_is_not_saved(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let extra = "SELECT extra_metadata FROM media_items WHERE id = 'med-dvd-legacy'";
+        in_library(
+            &data,
+            r#"UPDATE media_items SET media_type = 'film', format = 'DVD',
+               extra_metadata = '{"b":1,"resolution":"576p","a":2}' WHERE id = 'med-dvd-legacy'"#,
+        );
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        edit_first(cx, handle);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                window.find(("form-resolution", 1usize)).checked(),
+                Some(true)
+            );
+            window.click(("form-format-choice", 2usize), cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("form-resolution", 0usize)).is_none());
+            window.click("form-save", cx);
+        });
+        assert_eq!(stored(&data, extra), [r#"{"b":1,"a":2}"#]);
+    }
+
+    #[gpui_kit::test]
+    fn the_form_says_what_is_wrong_and_keeps_what_you_typed(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        edit_first(cx, handle);
+        turn(cx, handle, |window, cx| {
+            replace(window, "form-title", "  ", cx);
+            window.click("form-save", cx);
+            window.render_frame(cx);
+            let error = window.find("form-error");
+            assert_eq!(error.role(), Some(gpui_kit::Role::Alert));
+            assert_eq!(error.label(), Some("Enter a title."));
+            replace(window, "form-title", "Typed", cx);
+            // MyMediaScanner would clear the year without a word.
+            replace(window, "form-year", "199x", cx);
+            window.click("form-save", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                label(window, "form-error").as_deref(),
+                Some("Enter the year as a number, or leave it empty.")
+            );
+            replace(window, "form-year", "", cx);
+        });
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+             BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+        );
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                label(window, "form-error").as_deref(),
+                Some("The item couldn't be saved: log unavailable")
+            );
+            assert_eq!(value(window, "form-title"), "Typed");
+            in_library(&data, "DROP TRIGGER fail_log");
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none());
+            assert!(window.try_find("write-error").is_none());
+            assert_eq!(window.find("detail-title").value(), Some("Typed"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_resolution_nobody_touched_stays_even_if_the_form_cannot_offer_it(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            r#"UPDATE media_items SET extra_metadata = '{"resolution":"576p"}'
+               WHERE id = 'med-dvd-legacy'"#,
+        );
+        let count = "SELECT count(*) || '' FROM sync_log";
+        let before = stored(&data, count);
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        edit_first(cx, handle);
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(stored(&data, count), before, "no change, no write");
+        edit_first(cx, handle);
+        turn(cx, handle, |window, cx| {
+            replace(window, "form-title", "Renamed", cx);
+            window.click("form-save", cx);
+        });
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT title, extra_metadata FROM media_items WHERE id = 'med-dvd-legacy'"
+            ),
+            ["Renamed", r#"{"resolution":"576p"}"#]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn enter_while_composing_does_not_save_the_form(cx: &mut TestAppContext) {
+        use gpui_kit::{ElementInputHandler, test::TestInput};
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("add-item", cx));
+        turn(cx, handle, |window, cx| {
+            let form = app.read(cx).form.clone().unwrap();
+            let title = form.read(cx).title.input.clone();
+            let bounds = window.find("form-title").bounds();
+            TestInput::new(ElementInputHandler::new(bounds, title.clone()), window)
+                .compose_text(None, "せん", None, cx);
+            assert!(title.read(cx).is_composing());
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("form-title").is_some(), "still open");
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            let id = description(&app, cx);
+            let form = app.read(cx).form.clone().unwrap();
+            let text = form.read(cx).description.clone();
+            window.click(id.clone(), cx);
+            let bounds = window.find(id).bounds();
+            TestInput::new(ElementInputHandler::new(bounds, text.clone()), window)
+                .compose_text(None, "せん", None, cx);
+            assert!(text.read(cx).is_composing());
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_some(), "still open");
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_form_saves_once_and_stays_until_it_has(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+             BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+        );
+        turn(cx, handle, |window, cx| {
+            window.click("add-item", cx);
+            window.input("Solaris", cx);
+            window.press("enter", cx);
+            window.press("escape", cx);
+            window.render_frame(cx);
+            window.click("form-cancel", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "form-title"), "Solaris");
+            assert!(window.try_find("form-error").is_some());
+            in_library(&data, "DROP TRIGGER fail_log");
+            window.press("enter", cx);
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("7 items"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_item_that_is_gone_cannot_be_edited_and_the_window_says_so(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let gone = "UPDATE media_items SET deleted = 1 WHERE id = 'med-dvd-legacy'";
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        edit_first(cx, handle);
+        in_library(&data, gone);
+        turn(cx, handle, |window, cx| {
+            replace(window, "form-title", "Typed", cx);
+            window.click("form-save", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                label(window, "form-error").as_deref(),
+                Some("The item couldn't be saved: it is no longer in your library.")
+            );
+            assert_eq!(value(window, "form-title"), "Typed");
+            window.click("form-cancel", cx);
+        });
+        // Gone before the form opens.
+        in_library(&data, "UPDATE media_items SET deleted = 0");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+        });
+        in_library(&data, gone);
+        turn(cx, handle, |window, cx| window.click("edit-item", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none());
+            assert_eq!(
+                label(window, "write-error").as_deref(),
+                Some("The item couldn't be opened: it is no longer in your library.")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_form_works_with_the_keyboard_alone(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let saved = "SELECT description, title FROM media_items WHERE id = 'med-dvd-legacy'";
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+        });
+        let open = |cx: &mut TestAppContext| {
+            turn(cx, handle, |window, cx| {
+                tab_to(window, "edit-item", cx);
+                window.press("enter", cx);
+            })
+        };
+        open(cx);
+        turn(cx, handle, |window, cx| {
+            let description = description(&app, cx);
+            tab_to(window, description.clone(), cx);
+            window.press("secondary-a", cx);
+            window.input("one", cx);
+            window.press("enter", cx);
+            window.input("two", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                value(window, description.clone()),
+                "one\ntwo",
+                "Enter is a new line"
+            );
+            // Tab leaves the box, both ways, and types nothing.
+            window.press("tab", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("form-cancel").focused(), Some(true));
+            window.press("shift-tab", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(description.clone()).focused(), Some(true));
+            window.press("shift-tab", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("form-publisher").focused(), Some(true));
+            assert_eq!(value(window, description.clone()), "one\ntwo");
+            // Enter presses the button that has the focus: here it picks a type.
+            tab_to(window, ("form-type", 0usize), cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(("form-type", 0usize)).checked(), Some(true));
+            tab_to(window, "form-cancel", cx);
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none(), "Cancel closes");
+            assert_eq!(window.find("edit-item").focused(), Some(true));
+        });
+        assert_eq!(stored(&data, saved)[1], "Fixture Legacy DVD");
+        open(cx);
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "form-title", cx);
+            window.press("secondary-a", cx);
+            window.input("By key", cx);
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(
+                window.try_find("form-title").is_none(),
+                "Enter in a box saves"
+            );
+            assert_eq!(window.find("detail-title").value(), Some("By key"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_form_stays_usable_in_a_small_window_at_large_text(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        turn(cx, handle, |window, cx| {
+            for id in ["add-item", "help", "toggle-theme"] {
+                assert!(window.find(id).bounds().right() <= px(800.), "{id}");
+            }
+            window.click("add-item", cx);
+            window.render_frame(cx);
+            window.click(("form-type", 0usize), cx);
+            window.render_frame(cx);
+            for id in ["form-cancel", "form-save"] {
+                let button = window.find(id);
+                assert!(
+                    button.visible() && button.bounds().bottom() <= px(500.),
+                    "{id}"
+                );
+            }
+            window.click("form-save", cx);
+            window.render_frame(cx);
+            let error = window.find("form-error");
+            assert!(error.visible() && error.bounds().bottom() <= px(500.));
+        });
+        // Tab brings each box into view.
+        let description = cx.update(|cx| description(&app, cx));
+        for id in [
+            "form-title".into(),
+            "form-year".into(),
+            ("form-format-choice", 2usize).into(),
+            description,
+            ("form-type", 0usize).into(),
+            ("form-format-choice", 0usize).into(),
+        ] {
+            turn(cx, handle, |window, cx| tab_to(window, id.clone(), cx));
+            turn(cx, handle, |window, _| {
+                let (field, save) = (
+                    window.find(id.clone()).bounds(),
+                    window.find("form-save").bounds(),
+                );
+                let top = window.find("form-dialog-title").bounds().bottom();
+                assert!(
+                    field.top() >= top && field.bottom() <= save.top(),
+                    "{id} {field:?} is not between {top:?} and {save:?}"
+                );
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_edited_item_stays_selected_where_the_sort_puts_it(cx: &mut TestAppContext) {
+        let tmp = long_library();
+        let (handle, app) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        turn(cx, handle, |_, cx| {
+            app.update(cx, |app, cx| {
+                app.sort_by(super::SortField::Title, false, cx)
+            })
+        });
+        for (view, from, to) in [
+            ("view-table", "Album 000", "zz 1"),
+            ("view-grid", "Album 001", "zz 2"),
+        ] {
+            turn(cx, handle, |window, cx| {
+                window.click(view, cx);
+                app.update(cx, |app, cx| {
+                    app.table.update(cx, |table, cx| {
+                        table.set_selected_row(0, cx);
+                        table.scroll_to_row(0, cx);
+                    })
+                });
+                window.render_frame(cx);
+                assert_eq!(window.find("detail-title").value(), Some(from));
+                window.click("edit-item", cx);
+            });
+            turn(cx, handle, |window, cx| {
+                replace(window, "form-title", to, cx);
+                window.click("form-save", cx);
+            });
+            cx.executor().advance_clock(SECOND);
+            turn(cx, handle, |window, _| {
+                assert_eq!(window.find("detail-title").value(), Some(to));
+                let last = if view == "view-grid" {
+                    ("card", 399usize)
+                } else {
+                    ("row", 399usize)
+                };
+                assert!(window.try_find(last).is_some(), "{view}: scrolled to it");
+            });
+        }
+        // An edit that takes it out of the search clears the selection, and the form still closes.
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.input("zz", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("2 items"));
+            window.press("down", cx);
+            window.render_frame(cx);
+            window.click("edit-item", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            replace(window, "form-title", "Elsewhere", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert!(window.try_find("detail-empty").is_some());
+            assert_eq!(window.find("grid").focused(), Some(true));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn enter_presses_the_focused_button_in_the_demo_form_and_the_filters(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("add-item", cx);
+            window.input("Not wanted", cx);
+            window.press("tab", cx);
+            window.input("9780141036144", cx);
+            tab_to(window, "add-cancel", cx);
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("add-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("8 items"));
+            window.click("more-filters", cx);
+            tab_to(window, ("min-rating", 1usize), cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("min-rating", 1usize)).checked(), Some(true));
+            tab_to(window, "clear-facets", cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(("min-rating", 1usize)).checked(), Some(false));
+        });
     }
 
     #[gpui_kit::test]

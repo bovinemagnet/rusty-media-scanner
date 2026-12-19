@@ -1,6 +1,6 @@
 //! Media item repository: each mutation and its `sync_log` entry commit together.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, ToSql, params};
 use scanner_domain::catalogue::{MediaSummary, MediaType};
 
 use crate::sync_log::{Entity, Operation, logged_change};
@@ -14,8 +14,26 @@ pub struct NewMediaItem {
     pub title: String,
     pub subtitle: Option<String>,
     pub year: Option<i64>,
+    pub description: Option<String>,
     pub publisher: Option<String>,
     pub format: Option<String>,
+    /// Kept in `extra_metadata`.
+    pub resolution: Option<String>,
+}
+
+/// What the add and edit form holds: the columns MyMediaScanner's `EditableMetadataForm` lets the
+/// user change, as stored.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ItemMetadata {
+    pub media_type: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub description: Option<String>,
+    pub year: Option<i64>,
+    pub publisher: Option<String>,
+    pub format: Option<String>,
+    /// `extra_metadata.resolution`, if it is text.
+    pub resolution: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,15 +45,133 @@ pub struct MediaItemRow {
     pub updated_at: i64,
 }
 
-/// Adds an item with a new UUID v7 and logs the insert, in one transaction.
+/// Adds an owned item with a new UUID v7 and logs the insert, in one transaction. It is acquired now,
+/// as in MyMediaScanner's `SaveMediaItemUseCase`.
 pub fn add(conn: &mut Connection, item: &NewMediaItem, now_ms: i64) -> rusqlite::Result<String> {
     let id = uuid::Uuid::now_v7().to_string();
     logged_change(conn,
-        "INSERT INTO media_items (id, barcode, barcode_type, media_type, title, subtitle, year, publisher, format, date_added, date_scanned, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10)",
-        params![id, item.barcode, item.barcode_type, item.media_type, item.title, item.subtitle, item.year, item.publisher, item.format, now_ms],
+        "INSERT INTO media_items (id, barcode, barcode_type, media_type, title, subtitle, year, publisher, format, description, extra_metadata, date_added, date_scanned, updated_at, acquired_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, iif(?11 IS NULL, '{}', json_object('resolution', ?11)), ?12, ?12, ?12, ?12)",
+        params![id, item.barcode, item.barcode_type, item.media_type, item.title, item.subtitle, item.year, item.publisher, item.format, item.description, item.resolution, now_ms],
         Entity::MediaItem, &id, Operation::Insert, now_ms)?;
     Ok(id)
+}
+
+/// Adds an item the user typed in, with the barcode MyMediaScanner makes up for one
+/// (`ManualAddScreen`): unique, and recognisable as made up.
+pub fn add_by_hand(
+    conn: &mut Connection,
+    item: &ItemMetadata,
+    now_ms: i64,
+) -> rusqlite::Result<String> {
+    let item = item.clone();
+    let item = NewMediaItem {
+        barcode: format!("MANUAL-{}", uuid::Uuid::now_v7()),
+        barcode_type: "MANUAL".into(),
+        media_type: item.media_type,
+        title: item.title,
+        subtitle: item.subtitle,
+        year: item.year,
+        description: item.description,
+        publisher: item.publisher,
+        format: item.format,
+        resolution: item.resolution,
+    };
+    add(conn, &item, now_ms)
+}
+
+/// A live item's form fields, or `None` if there is no such item.
+pub fn metadata(conn: &Connection, id: &str) -> rusqlite::Result<Option<ItemMetadata>> {
+    conn.query_row(
+        "SELECT media_type, title, subtitle, description, year, publisher, format,
+                CASE WHEN json_valid(extra_metadata)
+                     THEN iif(json_type(extra_metadata, '$.resolution') = 'text',
+                              json_extract(extra_metadata, '$.resolution'), NULL) END
+         FROM media_items WHERE id = ?1 AND deleted = 0",
+        [id],
+        |r| {
+            Ok(ItemMetadata {
+                media_type: r.get(0)?,
+                title: r.get(1)?,
+                subtitle: r.get(2)?,
+                description: r.get(3)?,
+                year: r.get(4)?,
+                publisher: r.get(5)?,
+                format: r.get(6)?,
+                resolution: r.get(7)?,
+            })
+        },
+    )
+    .optional()
+}
+
+/// Saves the fields that differ between `before` and `after`, and logs the update with the full row.
+/// MyMediaScanner writes the whole row back; writing only what the user changed keeps whatever else
+/// the row holds, including a value this app can't read or a change made since the form opened.
+/// Returns false (and logs nothing) if the item is gone, and true without writing if nothing differs.
+pub fn edit(
+    conn: &mut Connection,
+    id: &str,
+    before: &ItemMetadata,
+    after: &ItemMetadata,
+    now_ms: i64,
+) -> rusqlite::Result<bool> {
+    let fields: [(&str, &dyn ToSql, bool); 8] = [
+        (
+            "media_type = ?",
+            &after.media_type,
+            after.media_type != before.media_type,
+        ),
+        ("title = ?", &after.title, after.title != before.title),
+        (
+            "subtitle = ?",
+            &after.subtitle,
+            after.subtitle != before.subtitle,
+        ),
+        (
+            "description = ?",
+            &after.description,
+            after.description != before.description,
+        ),
+        ("year = ?", &after.year, after.year != before.year),
+        (
+            "publisher = ?",
+            &after.publisher,
+            after.publisher != before.publisher,
+        ),
+        ("format = ?", &after.format, after.format != before.format),
+        // SQLite edits the JSON text in place, so every other key keeps its order and its value.
+        (
+            match after.resolution {
+                Some(_) => "extra_metadata = json_set(extra_metadata, '$.resolution', ?)",
+                None => "extra_metadata = json_remove(extra_metadata, coalesce(?, '$.resolution'))",
+            },
+            &after.resolution,
+            after.resolution != before.resolution,
+        ),
+    ];
+    let (mut set, mut values): (Vec<&str>, Vec<&dyn ToSql>) = fields
+        .into_iter()
+        .filter(|(_, _, changed)| *changed)
+        .map(|(sql, value, _)| (sql, value))
+        .unzip();
+    if set.is_empty() {
+        return Ok(true);
+    }
+    set.push("updated_at = ?");
+    values.extend([&now_ms as &dyn ToSql, &id]);
+    logged_change(
+        conn,
+        &format!(
+            "UPDATE media_items SET {} WHERE id = ? AND deleted = 0",
+            set.join(", ")
+        ),
+        &values[..],
+        Entity::MediaItem,
+        id,
+        Operation::Update,
+        now_ms,
+    )
 }
 
 /// Changes a live item's title and logs the update. Returns false (and logs nothing) if there is no such item.
