@@ -52,6 +52,11 @@ The library-mode tests cover these cases:
 * The library table has MyMediaScanner's columns, newest first, and a third click on a header returns to newest first.
 * Every sort button stays inside its header, including at 160% text.
 * A dragged column keeps its cells and its sort.
+* `more_filters_narrow_a_library_as_mymediascanners_facets_do` checks that the year, rating and genre filters narrow a library as MyMediaScanner's do.
+* `more_filters_stay_reachable_in_a_small_window_at_large_text` checks the button and dialog in an 800×500 window at 160% text.
+* `more_filters_show_what_is_chosen_and_work_from_the_keyboard` checks that the chosen rating and genre are exposed as pressed, that Tab and Space choose a genre, and that Esc closes the dialog and the search shortcut still works.
+* `active_filters_leave_the_search_row_usable_in_a_small_window` checks an 800×500 window at 160% text with a year, a rating and two genres set.
+* The add-item visibility test also sets a year filter, which adding an item must clear.
 
 Unit tests also cover the cell text:
 
@@ -92,7 +97,7 @@ Other tests cover these cases:
 * A failure at the very end of an import also leaves no staging or partial file. Two tests cover it: the workspace copy's checksum changing during the import (`SourceChanged`), and the import report failing to be written. The checksum check and the report both come before the rename.
 
 `crates/storage/tests/repository.rs` tests the database worker, the sync log and the `media_items` repository.
-The test `summaries_are_the_live_items_read_for_the_collection_view` covers `media_items::summaries`.
+The test `summaries_are_the_owned_live_items_read_for_the_collection_view` covers `media_items::summaries`, including `genres`.
 The key test imports the populated schema 26 fixture and checks every logged entity, all nine types.
 For each one, the payload that Rust builds from the imported row must equal MyMediaScanner's newest payload for it, byte for byte.
 Other tests cover these cases:
@@ -157,6 +162,7 @@ Two further tests check that bad input fails with a message and not a panic, and
 `crates/storage/tests/settings.rs` tests the settings file: the defaults, a round trip with the version, normalisation on read (an unknown TMDB conflict policy is reset to `preferLatestTimestamp`, as MyMediaScanner's `TmdbConflictPolicy.fromName` does), refusing a newer or damaged file without touching it, and a restore leaving settings alone.
 The `secrets` module of `scanner-domain` has unit tests for the key names, empty-value deletion and the redacted `Debug`.
 The domain test `search_takes_mymediascanners_three_paths` covers the three search paths: full-text for two or more characters, a title match for one character, and the demo's word search.
+Four more domain tests cover the filters: `facets_filter_as_mymediascanner_does`, `facet_genres_are_those_of_the_type_in_darts_order`, `facet_labels_read_as_mymediascanners` and `years_are_read_as_dart_reads_an_int`.
 
 === Storage harness
 

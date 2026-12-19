@@ -59,6 +59,15 @@ pub fn catalogue(count: usize) -> Vec<MediaSummary> {
         // Synthetic dates, newest first: one a minute back from 2026-12-01 00:00 UTC.
         item.date_added = 1_796_083_200_000 - index as i64 * 60_000;
         item.user_rating = (index % 3 != 2).then(|| (index % 11) as f64 / 2.0);
+        // Synthetic genres, by media type; unknown items have none.
+        let genres: &[&str] = match kind {
+            MediaType::Music => &["Electronic", "Jazz"],
+            MediaType::Film | MediaType::Tv => &["Drama", "Science fiction"],
+            MediaType::Book => &["Fantasy", "Science fiction"],
+            MediaType::Game => &["Adventure"],
+            MediaType::Unknown => &[],
+        };
+        item.genres = genres.iter().map(|g| g.to_string()).collect();
         item.description = "A synthetic catalogue entry for testing the desktop interface. Search, sort, resize columns, and use the arrow keys to explore. Demo edits last only for this session.".into();
         item.reindex();
         item

@@ -27,7 +27,17 @@ The first build downloads and compiles the dependencies, so it takes a while.
 == What the window shows
 
 * *Sidebar:* filters for the collection, with "All media" and one button for each media type (Film, TV, Music, Book, Game and Unknown). A "Demo workspace" label states that the data is synthetic and lasts for the session only. A button switches between the normal demo size and a stress test of 100,000 rows.
-* *Search:* a text box above the table that filters titles, creators and barcodes. A "Clear search" button empties it.
+* *Search:* a text box above the table that filters titles, creators and barcodes. A "Clear search" button empties it. A "More filters" button beside it opens the filters dialog, described below.
+* *More filters:* a dialog opened by the "More filters" button, in both the demo and library modes. It mirrors MyMediaScanner's "More filters" sheet. Each change applies at once.
+** *From year* and *To year* boxes. Both bounds are inclusive. Text that is not a whole number sets no bound. An item without a year fails either bound.
+** *Min rating* buttons: Any, 2.0+, 3.0+, 4.0+ and 4.5+. The minimum is inclusive, and an unrated item fails it.
+** One button for each genre. An item matches if it has any of the chosen genres. The match is exact and case-sensitive.
+** The genres offered are those of the items of the chosen media type. The search and the other filters are ignored. A chosen genre stays listed even if no item has it.
+** "Clear facets" resets every filter and empties the year boxes. "Done" closes the dialog.
+** Filters apply after the search, so full-text results keep their best-match order.
+** Active filters are shown on their own line under the search row, for example "Filters: year · rating · genre×2".
+** Adding a demo item clears the filters, as it already clears the search and media type.
+** Not there yet: saved searches, and the Lent out, Ripped and rip-status filters.
 * *Table:* the matching items. The columns are Title, Artist / Director, Type, Year, Format, Barcode, Added and Rating. You can resize and drag the columns.
 ** Every column except Barcode sorts from its header. The table starts sorted by Added, newest first, which is MyMediaScanner's default, and the Added header shows a descending arrow.
 ** One header click sorts descending, a second sorts ascending, and a third clears the arrow and returns to newest first.

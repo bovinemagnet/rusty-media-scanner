@@ -121,6 +121,8 @@ pub struct CollectionRows {
     columns: Vec<CollectionColumn>,
     /// Read once: jiff re-reads the system zone every few minutes, and `text` runs in `render`.
     zone: TimeZone,
+    /// The genres "More filters" offers, found with the rows on the background executor.
+    pub genres: Vec<String>,
     /// The in-app text scale; column widths follow it.
     pub text_scale: f32,
     database: Option<Arc<Database>>,
@@ -189,6 +191,7 @@ impl CollectionRows {
             load_task: None,
             columns: CollectionColumn::ALL.to_vec(),
             zone: TimeZone::system(),
+            genres: Vec::new(),
             text_scale: 1.0,
         }
     }
@@ -251,20 +254,21 @@ impl CollectionRows {
             .filter(|_| catalogue::uses_full_text(&query.text));
         let work = cx.background_executor().spawn(async move {
             let start = Instant::now();
+            let genres = catalogue::facet_genres(&items, query.media_type, &query.facets.genres);
             let (rows, failure) = match index {
                 Some(database) => {
                     let text = query.text.clone();
                     match database.call(move |conn| media_items::search_ids(conn, &text)) {
-                        Ok(ids) => (catalogue::ranked(&items, &ids, query.media_type), None),
+                        Ok(ids) => (catalogue::ranked(&items, &ids, &query), None),
                         Err(e) => (Vec::new(), Some(format!("The search couldn't run: {e}"))),
                     }
                 }
                 None => (catalogue::query(&items, &query), None),
             };
-            (items, rows, start.elapsed().as_millis(), failure)
+            (items, rows, start.elapsed().as_millis(), failure, genres)
         });
         self.task = Some(cx.spawn(async move |this, cx| {
-            let (items, rows, elapsed_ms, search_failure) = work.await;
+            let (items, rows, elapsed_ms, search_failure, genres) = work.await;
             let _ = this.update(cx, |table, cx| {
                 if table.delegate().generation != generation {
                     return;
@@ -282,6 +286,7 @@ impl CollectionRows {
                 let data = table.delegate_mut();
                 data.items = items;
                 data.rows = rows;
+                data.genres = genres;
                 data.search_failure = search_failure;
                 data.elapsed_ms = elapsed_ms;
                 data.busy = false;
