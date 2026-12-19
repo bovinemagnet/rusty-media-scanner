@@ -11,8 +11,11 @@ Usage: python3 tests/real-window/check.py [screenshot directory]
 """
 import json
 import os
+import shutil
+import sqlite3
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,6 +57,25 @@ STEPS = [
     ("click id:clear-search", None),
     ("wait 600", None),
     ("find id:collection-status", {"label": "10000 items"}),
+    # The grid: the same items, worked with the arrow keys.
+    ("click id:view-grid", None),
+    ("wait 300", None),
+    ("click id:search", None),
+    ("key down", None),
+    ("key right", None),
+    ("wait 300", None),
+    ("find id:grid", {"role": "listbox", "label": "Collection", "focused": True}),
+    ("find id:detail-title", {"value": "Arrival"}),
+    ("find label:\"Kind of Blue, Music, 1959, Rated 0.0\"", {"role": "listboxoption", "visible": True}),
+    ("screenshot {shots}/grid.png", None),
+    # The wheel scrolls it: the first card is no longer drawn, so nothing is found.
+    ("scroll id:grid 0 -4000", None),
+    ("wait 300", None),
+    ("find label:\"Kind of Blue, Music, 1959, Rated 0.0\"", {"visible": None}),
+    ("click id:view-table", None),
+    ("wait 300", None),
+    ("find id:table", {"role": "grid", "focused": True}),
+    ("find id:detail-title", {"value": "Arrival"}),
     ("click id:stress-mode", None),
     ("wait 4000", None),
     ("find id:collection-status", {"label": "100000 items"}),
@@ -95,20 +117,65 @@ STEPS = [
 ]
 
 
-def main():
-    subprocess.run(["cargo", "build", "--locked", "-p", "rusty-media-scanner", "--features", "driver"], cwd=ROOT, check=True)
-    steps = [(c, e) for c, e in STEPS if SHOTS or not c.startswith("screenshot")]
-    if SHOTS:
-        SHOTS.mkdir(parents=True, exist_ok=True)
+# A real library: a temporary import of the fixture, changed from the window.
+LIBRARY_STEPS = [
+    ("wait 1500", None),
+    ("find id:collection-status", {"label": "6 items"}),
+    ("click id:search", None),
+    ("key down", None),
+    ("wait 300", None),
+    ("find id:detail-title", {"value": "Fixture Legacy DVD"}),
+    ("key delete", None),
+    ("wait 400", None),
+    ("find id:delete-title", {"value": "Delete item?"}),
+    ("screenshot {shots}/delete.png", None),
+    # Enter presses the button that has the focus: Cancel first, then Delete.
+    ("find id:delete-cancel", {"focused": True}),
+    ("key enter", None),
+    ("wait 800", None),
+    ("find id:collection-status", {"label": "6 items"}),
+    ("key delete", None),
+    ("wait 400", None),
+    ("key tab", None),
+    ("find id:delete-confirm", {"focused": True}),
+    ("key enter", None),
+    ("wait 800", None),
+    ("find id:collection-status", {"label": "5 items"}),
+    ("find id:table", {"focused": True}),
+    ("key down", None),
+    ("wait 300", None),
+    ("find id:detail-title", {"value": "Fixture Game"}),
+    ("click id:delete-item", None),
+    ("wait 400", None),
+    ("click id:delete-confirm", None),
+    ("wait 800", None),
+    ("find id:collection-status", {"label": "4 items"}),
+    ("click id:open-trash", None),
+    ("wait 400", None),
+    ("screenshot {shots}/trash.png", None),
+    ("click label:\"Restore Fixture Legacy DVD\"", None),
+    ("wait 800", None),
+    ("find id:collection-status", {"label": "5 items"}),
+    ("quit", None),
+]
+# The app started again on the same folder.
+REOPENED_STEPS = [
+    ("wait 1500", None),
+    ("find id:collection-status", {"label": "5 items"}),
+    ("click id:open-trash", None),
+    ("wait 400", None),
+    ("find label:\"Restore Fixture Game\"", {"role": "button", "visible": True}),
+    ("find label:\"Restore Fixture Legacy DVD\"", {"visible": None}),
+    ("quit", None),
+]
+
+
+def drive(steps, *args):
+    """Runs the app through the steps and returns how many there were and what went wrong."""
+    steps = [(c, e) for c, e in steps if SHOTS or not c.startswith("screenshot")]
     script = "".join(command.format(shots=SHOTS) + "\n" for command, _ in steps)
     env = dict(os.environ, GPUI_KIT_DRIVER="stdin")
-    saved = subprocess.run(["pbpaste"], capture_output=True).stdout
-    try:
-        subprocess.run(["pbcopy"], input="pasted-from-macos-é".encode(), check=True)
-        run = subprocess.run([str(ROOT / "target/debug/rusty-media-scanner")], input=script, capture_output=True, text=True, env=env, timeout=180)
-        copied = subprocess.run(["pbpaste"], capture_output=True).stdout.decode()
-    finally:
-        subprocess.run(["pbcopy"], input=saved)  # restores plain text only; images or files on the clipboard are lost
+    run = subprocess.run([str(ROOT / "target/debug/rusty-media-scanner"), *args], input=script, capture_output=True, text=True, env=env, timeout=180)
     replies = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
     failures = []
     for index, (command, expected) in enumerate(steps):
@@ -121,12 +188,77 @@ def main():
             wrong = {k: element.get(k) for k, v in expected.items() if element.get(k) != v}
             if wrong:
                 failures.append(f"{command}: expected {expected}, got {wrong}")
+    return len(steps), failures
+
+
+def check_log(data):
+    """The app's own log after both runs: what happened, by ID, and nothing from the library or its path."""
+    log = data / "logs" / "rusty-media-scanner.log"
+    if not log.exists():
+        return [f"no log file at {log}"]
+    text = log.read_text()
+    events = [line.split("::collection_table: ")[-1].split("rusty_media_scanner::logging: ")[-1].split(" version=")[0]
+              for line in text.splitlines() if " rusty_media_scanner::" in line]
+    expected = [
+        "started",
+        "library opened items=6 trash=1",
+        "item deleted item=med-dvd-legacy",
+        "item deleted item=med-game-1",
+        "item restored item=med-dvd-legacy",
+        "started",
+        "library opened items=5 trash=2",
+    ]
+    failures = [] if events == expected else [f"log: expected {expected}, got {events}"]
+    return failures + [f"the log holds {private!r}" for private in ("Fixture", str(data), str(Path.home())) if private in text]
+
+
+def check_library():
+    """Deletes and restores in a temporary library, then checks what a restart and the database show."""
+    with tempfile.TemporaryDirectory() as folder:
+        backup, data = Path(folder) / "backup.sqlite", Path(folder) / "data"
+        shutil.copy(ROOT / "tests/fixtures/flutter-schema-26-populated/snapshot.sqlite", backup)
+        data.mkdir()
+        storage = ["cargo", "run", "--locked", "-q", "-p", "scanner-storage", "--bin", "rms-storage", "--"]
+        subprocess.run([*storage, "--data-dir", str(data), "import", str(backup)], cwd=ROOT, check=True, capture_output=True)
+        [library] = data.glob("*.sqlite")
+
+        def logged():
+            db = sqlite3.connect(library)
+            try:
+                return db.execute("SELECT entity_id, operation FROM sync_log ORDER BY created_at, rowid").fetchall()
+            finally:
+                db.close()
+
+        before = len(logged())
+        first, failures = drive(LIBRARY_STEPS, "--data-dir", str(data))
+        second, reopened = drive(REOPENED_STEPS, "--data-dir", str(data))
+        changes = logged()[before:]
+        expected = [("med-dvd-legacy", "delete"), ("med-game-1", "delete"), ("med-dvd-legacy", "update")]
+        if changes != expected:
+            reopened.append(f"sync_log after the changes: expected {expected}, got {changes}")
+        reopened += check_log(data)
+        return first + second, failures + reopened
+
+
+def main():
+    subprocess.run(["cargo", "build", "--locked", "-p", "rusty-media-scanner", "--features", "driver"], cwd=ROOT, check=True)
+    if SHOTS:
+        SHOTS.mkdir(parents=True, exist_ok=True)
+    saved = subprocess.run(["pbpaste"], capture_output=True).stdout
+    try:
+        subprocess.run(["pbcopy"], input="pasted-from-macos-é".encode(), check=True)
+        count, failures = drive(STEPS)
+        copied = subprocess.run(["pbpaste"], capture_output=True).stdout.decode()
+    finally:
+        subprocess.run(["pbcopy"], input=saved)  # restores plain text only; images or files on the clipboard are lost
     if copied != "copied-from-app-ö":
         failures.append(f"system clipboard after secondary-c: expected 'copied-from-app-ö', got {copied!r}")
+    library_count, library_failures = check_library()
+    failures += library_failures
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))
         sys.exit(1)
-    print(f"OK: {len(steps)} real-window steps passed")
+    print(f"OK: {count + library_count} real-window steps passed")
 
 
 if __name__ == "__main__":

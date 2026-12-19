@@ -101,8 +101,8 @@ A full disk is reported as `ImportError::DiskFull`.
 Any failure after the staging file is created (a full disk, a cancellation or a failed check) removes the partial file and its journal, and the workspace copy of the backup (`source.sqlite`) too, so nothing half-built is left and the same workspace can be used again.
 The operating system's "no space left on device" error is reported as `ImportError::DiskFull`, like SQLite's own full-disk error.
 
-There is no logging framework yet; it is planned with the app in Phase 2.
-Until then, redaction rests on `Secret` having no `Display` and a redacted `Debug`, and on storage errors carrying counts, table and column names and paths, never row values.
+The desktop app has a log (see <<Logging>>).
+Redaction rests on `Secret` having no `Display` and a redacted `Debug`, and on `StorageError::for_log`, which gives the log only an error code and fixed words, never a row value or the text an error quotes.
 
 Nothing is written to `sync_log`, so pending sync state comes across unchanged.
 Foreign keys stay off in every connection that `open()` makes.
@@ -151,6 +151,8 @@ The `media_items` repository has these functions:
 
 * `add` creates an item with a new UUID v7 ID and logs an insert.
 * `rename` and `soft_delete` log an update or a delete. They return false and log nothing when the item does not exist or is already deleted.
+* `restore` sets `deleted` back to 0 and logs an update with the full row, as MyMediaScanner does. It returns false and logs nothing when the item is not in the trash.
+* `trash` returns the soft-deleted items, wishlist included, the most recently deleted first. `updated_at` is when each was deleted.
 * `list` returns the live items by title.
 * `search` is full-text search, using the same query rule as MyMediaScanner's collection search. Every word is a quoted FTS5 string, so user input cannot form query syntax, and the last word is a prefix. Results come best match first (FTS5 rank, then rowid). Soft-deleted items never appear, but wishlist items do.
 * `search_ids` returns only the ranked IDs. It shares the query builder with `search`.
@@ -187,6 +189,7 @@ The layout is:
 * `work/<name>/` is one workspace per import or restore.
 * `previous/` keeps each database that an activation replaced. It is never deleted automatically.
 * `activation.journal` is present only while an activation is in progress.
+* `logs/` holds the app's log, `rusty-media-scanner.log` and one older `rusty-media-scanner.old`. Only the desktop app writes it, and only when it is started with `--data-dir`.
 
 `scanner_storage::BUNDLE_ID` is `com.paulsnow.rustymediascanner` (MyMediaScanner's is `com.paulsnow.mymediascanner`).
 `default_data_dir()` gives the data directory for the platform:
@@ -260,11 +263,21 @@ GPUI Kit caches the header arrows and widths, so both rebuild the columns. `sort
 `CatalogueApp::sort_control` in `app.rs` draws the sort button, its menu and the direction button on the line under the search row, beside the active filters. The control and the headers stay in step.
 The delegate tracks the columns in on-screen order (`move_column`), so a dragged column keeps its cells and its sort.
 Dates are formatted with jiff in the system time zone, which is captured once at start-up.
-`CollectionRows::load` runs `DataDir::open` and then `media_items::summaries` on the background executor, because `Database::call` blocks.
+`CollectionRows::load` runs `DataDir::open` and then `media_items::summaries` and `media_items::trash` on the background executor, because `Database::call` blocks. The trash is kept in `CollectionRows::trash`.
 It has its own load generation, and `items` and `rows` change together when a query finishes.
 A library search of two or more UTF-16 units (after trimming) runs `media_items::search_ids` on the database worker, from the background executor and under the same generation counter, so the latest query wins.
 The domain crate decides the path with `catalogue::uses_full_text`, and `catalogue::ranked` maps the ranked IDs onto the loaded items, applies the media-type filter afterwards and drops IDs that are not loaded.
 Shorter text matches inside the title only (`TextMatch::Title`), and the demo keeps its in-memory word search (`TextMatch::Words`).
+`CollectionRows::change` takes a `Change` (`Delete` or `Restore`) and an item ID. It runs `media_items::soft_delete` or `media_items::restore` on the database worker from the background executor, then reads the library again. Nothing on screen changes before the save. The task is detached, so a second change never cancels the first.
+A failure goes to `CollectionRows::write_failure`, and the window shows it. After a successful change `keep_place` is set, so the next query keeps the scroll position and does not bump `finished`; `request` clears it, so a new search, filter or sort still starts at the top. `trashed_label` formats a trash row.
+`CatalogueApp::confirm_delete` opens the question, and `open_trash` opens the Trash dialog. The `DeleteItem` action is bound to Delete and Backspace in the `DataTable` and grid key contexts only.
+GPUI Kit's dialogs take Enter for themselves, so Enter on Cancel would confirm. A `NoAction` binding for Enter in the `DialogButtons` key context, set on the delete question's buttons and on the Trash list, lets the focused button have it (`DIALOG_BUTTONS` in `app.rs`).
+`collection_grid.rs` holds `CollectionGrid`, the second view over the same table state: it reads the delegate's rows and query and the table's selection, so both views stay in step.
+Switching is `CatalogueApp::show_as_grid`, and `results_focus` gives the focus handle of the view on show, so focus never stays on the view that went away.
+The column count depends on the space the grid gets, so the list is built inside a `canvas` prepaint, as Flutter's `SliverGridDelegateWithMaxCrossAxisExtent` works it out (cards up to 200 px wide, 12 px gaps, a ratio of 0.65). Only the rows in view are drawn, through `uniform_list`.
+The arrow keys, Home, End, Page Up, Page Down and Esc are handled in the `CollectionGrid` key context. The delegate's `finished` counter tells the grid when a new query result arrives, so it can bring the selected card into view. A change in the grid's width or height does the same.
+`CollectionRows::empty_state` draws the message for no rows, in both views. `one_decimal` formats ratings for the table and the cards.
+`icons.rs` holds `AppAssets`, which adds the icons the app needs (`ImageOff`, `LayoutGrid` and `Rows3`) to GPUI Kit's default bundle. An icon that is not bundled draws as nothing and gives no error in the window, so a unit test checks each icon the app draws.
 `demo.rs` generates synthetic data.
 `apps/desktop` now depends on `scanner-storage`, and `scanner-storage` depends on `scanner-domain` for `MediaSummary`.
 
@@ -291,6 +304,28 @@ Keep input entities alive across renders and subscribe to them once.
 `CollectionRows::request()` runs each query on the background executor.
 It uses a generation counter: every request takes a new generation number, and a result is applied only if its generation is still the latest.
 Stale results are discarded, so the latest query wins.
+
+== Logging
+
+`logging.rs` in the desktop crate starts the log for the whole app, with `tracing` and `tracing-subscriber` (features `fmt` and `tracing-log` only).
+Both crates are in the desktop crate only.
+The storage and domain crates do not log; the app logs where it handles a result.
+
+* The log goes to standard error. With `--data-dir DIR` it also goes to `DIR/logs/rusty-media-scanner.log`. The demo writes no file.
+* The app's own events are kept from `info` up. Everything else, which means GPUI (through `log`) and GPUI Kit (through `tracing`), is kept from `warn` up, worded as they word it. Times are UTC.
+* Each event is one `write` and stays on one line: a line break in a message is written as `\n` or `\r`, so nothing logged can look like another event. The home folder is written as `~`.
+* When the next line would take the file over 1 MiB, the file is renamed to `rusty-media-scanner.old`, replacing the one before, and a new file starts. The log takes about 2 MiB at most.
+* If the file can't be created or written, the app carries on with standard error only.
+* A panic hook logs the source place (file and line) of a panic. The panic message goes to standard error only, because it can quote a value.
+
+The app logs its start (version, operating system, architecture and whether a library was given), a library opening (item and Trash counts), each delete and restore by item ID, and failures to open, read, search, delete or restore.
+It never logs titles, barcodes, search text or other library values, secrets, or an error's full message, because SQLite quotes search text and values in its messages.
+The window still shows the full message.
+A failure is logged with `StorageError::for_log`, which has no catch-all arm, so a new error variant must decide what the log may say.
+
+Two limits are known.
+Warnings from GPUI and GPUI Kit are kept as they word them, apart from the home folder and line breaks.
+Scrubbing URLs, such as tokens or credentials in addresses, comes with the HTTP client.
 
 == Selection by item ID
 

@@ -164,6 +164,76 @@ fn renaming_and_soft_deleting_log_updates_and_keep_search_in_step() {
 }
 
 #[test]
+fn restoring_an_item_logs_an_update_and_puts_it_back_in_search_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&imported(dir.path())).unwrap();
+    let id = media_items::add(&mut conn, &album(), 1_800_000_000_000).unwrap();
+    let found = |conn: &Connection| media_items::search_ids(conn, "homogenic").unwrap();
+    assert!(
+        !media_items::restore(&mut conn, &id, 1_800_000_000_050).unwrap(),
+        "a live item has nothing to restore"
+    );
+    assert!(media_items::soft_delete(&mut conn, &id, 1_800_000_000_100).unwrap());
+    assert!(found(&conn).is_empty());
+    assert!(media_items::restore(&mut conn, &id, 1_800_000_000_200).unwrap());
+    assert_eq!(found(&conn), [id.as_str()], "found once, not twice");
+    assert!(media_items::list(&conn).unwrap().iter().any(|r| r.id == id));
+    // MyMediaScanner logs a restore as an update with the whole row, so other devices bring it back.
+    let entries = log(&conn, &id);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|e| (e.1.as_str(), e.2))
+            .collect::<Vec<_>>(),
+        [
+            ("insert", 1_800_000_000_000),
+            ("delete", 1_800_000_000_100),
+            ("update", 1_800_000_000_200)
+        ]
+    );
+    let last: serde_json::Value = serde_json::from_str(&entries[2].3).unwrap();
+    assert_eq!(
+        (&last["deleted"], &last["updated_at"], &last["title"]),
+        (
+            &serde_json::json!(0),
+            &serde_json::json!(1_800_000_000_200_i64),
+            &serde_json::json!("Homogenic")
+        )
+    );
+    assert!(media_items::soft_delete(&mut conn, &id, 1_800_000_000_300).unwrap());
+    assert!(found(&conn).is_empty(), "deleting it again leaves no trace");
+    assert!(!media_items::restore(&mut conn, "no-such-item", 1).unwrap());
+    assert_eq!(log(&conn, &id).len(), 4);
+    assert!(log(&conn, "no-such-item").is_empty());
+}
+
+#[test]
+fn the_trash_lists_deleted_items_newest_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let ids: Vec<String> = (0..3)
+        .map(|n| media_items::add(&mut conn, &album(), 1_000 + n).unwrap())
+        .collect();
+    // A wishlist item is listed too, as in MyMediaScanner.
+    conn.execute(
+        "UPDATE media_items SET ownership_status = 'wishlist' WHERE id = ?1",
+        [&ids[2]],
+    )
+    .unwrap();
+    assert!(media_items::trash(&conn).unwrap().is_empty());
+    media_items::soft_delete(&mut conn, &ids[2], 2_000).unwrap();
+    media_items::soft_delete(&mut conn, &ids[0], 3_000).unwrap();
+    assert_eq!(
+        media_items::trash(&conn)
+            .unwrap()
+            .iter()
+            .map(|r| (r.id.clone(), r.updated_at))
+            .collect::<Vec<_>>(),
+        [(ids[0].clone(), 3_000), (ids[2].clone(), 2_000)]
+    );
+}
+
+#[test]
 fn a_change_and_its_log_entry_commit_together_or_not_at_all() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
@@ -488,6 +558,19 @@ fn edits_keep_every_live_item_in_full_text_search() {
     .unwrap();
     assert!(index_matches_live_rows(&conn), "after a restore");
     assert!(ranked(&conn, "Fixture").contains(&"med-game-1".to_owned()));
+    // An item that was already deleted when it was imported has never been in the index.
+    assert!(media_items::restore(&mut conn, "med-film-2", 3).unwrap());
+    assert!(
+        index_matches_live_rows(&conn),
+        "after its first restore here"
+    );
+    assert_eq!(ranked(&conn, "Sequel"), ["med-film-2"]);
+    assert!(media_items::soft_delete(&mut conn, "med-film-2", 4).unwrap());
+    assert!(
+        index_matches_live_rows(&conn),
+        "and after deleting it again"
+    );
+    assert!(ranked(&conn, "Sequel").is_empty());
 }
 
 #[test]
@@ -582,4 +665,85 @@ fn a_damaged_mymediascanner_index_is_not_carried_into_the_import() {
     }
     let conn = scanner_storage::open(&staging).unwrap();
     assert_eq!(ranked(&conn, "Ünïcødé"), ["med-music-1"]);
+}
+
+#[test]
+fn errors_are_written_to_the_log_without_what_they_quote() {
+    use scanner_storage::{Failpoint, StorageError};
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = scanner_storage::open(&tmp.path().join("library.sqlite")).unwrap();
+    // SQLite quotes the text it could not read, here as it would a search.
+    let quoted: StorageError = conn
+        .query_row(
+            "SELECT count(*) FROM media_items_fts WHERE media_items_fts MATCH ?1",
+            ["marker:text"],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_err()
+        .into();
+    assert!(quoted.to_string().contains("marker"), "{quoted}");
+    assert_eq!(quoted.for_log(), "SQLite error 1 (SQL logic error)");
+    // A value that can't be read: rusqlite's message may hold it.
+    let value: StorageError = conn
+        .query_row("SELECT 'marker'", [], |r| r.get::<_, i64>(0))
+        .unwrap_err()
+        .into();
+    assert_eq!(
+        value.for_log(),
+        "SQLite: a value or statement wasn't accepted"
+    );
+    // A statement that can't be prepared: rusqlite's message holds the whole statement.
+    let statement: StorageError = conn
+        .prepare("SELECT marker FROM marker")
+        .unwrap_err()
+        .into();
+    assert!(statement.to_string().contains("marker"));
+    assert_eq!(statement.for_log(), "SQLite error 1 (SQL logic error)");
+
+    let path = || std::path::PathBuf::from("/Users/marker/library.sqlite");
+    for (error, expected) in [
+        (
+            StorageError::Worker("marker".into()),
+            "the database worker failed",
+        ),
+        (
+            StorageError::InvalidBackup("marker".into()),
+            "not a usable backup",
+        ),
+        (StorageError::Exists(path()), "the file already exists"),
+        (
+            StorageError::ReadOnly(path()),
+            "the folder can't be written",
+        ),
+        (
+            StorageError::Activation("marker".into()),
+            "activation refused",
+        ),
+        (
+            StorageError::InvalidSettings("marker".into()),
+            "the settings file can't be read",
+        ),
+        (
+            StorageError::Io(std::io::Error::other("marker")),
+            "input/output error: other error",
+        ),
+        (
+            StorageError::Io(std::io::ErrorKind::PermissionDenied.into()),
+            "input/output error: permission denied",
+        ),
+        // These say nothing about the user's data, so the log has the whole message.
+        (
+            StorageError::NewerSchema {
+                found: 9,
+                supported: 2,
+            },
+            "the database uses schema 9, newer than this build supports (2)",
+        ),
+        (
+            StorageError::Interrupted(Failpoint::AfterJournal),
+            "activation stopped at AfterJournal (test failpoint)",
+        ),
+    ] {
+        assert_eq!(error.for_log(), expected);
+    }
 }

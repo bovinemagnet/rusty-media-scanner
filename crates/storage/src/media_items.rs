@@ -64,6 +64,20 @@ pub fn soft_delete(conn: &mut Connection, id: &str, now_ms: i64) -> rusqlite::Re
     )
 }
 
+/// Brings a soft-deleted item back, and logs an update with the full row, as MyMediaScanner does, so
+/// that other devices bring it back too. Returns false (and logs nothing) if it isn't in the trash.
+pub fn restore(conn: &mut Connection, id: &str, now_ms: i64) -> rusqlite::Result<bool> {
+    logged_change(
+        conn,
+        "UPDATE media_items SET deleted = 0, updated_at = ?2 WHERE id = ?1 AND deleted = 1",
+        params![id, now_ms],
+        Entity::MediaItem,
+        id,
+        Operation::Update,
+        now_ms,
+    )
+}
+
 const ROW: &str = "m.id, m.title, m.media_type, m.year, m.updated_at";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<MediaItemRow> {
@@ -80,6 +94,16 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<MediaItemRow> {
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<MediaItemRow>> {
     conn.prepare(&format!(
         "SELECT {ROW} FROM media_items m WHERE m.deleted = 0 ORDER BY m.title, m.id"
+    ))?
+    .query_map([], row)?
+    .collect()
+}
+
+/// Soft-deleted items, wishlist included, the most recently deleted first; `updated_at` is when each
+/// was deleted.
+pub fn trash(conn: &Connection) -> rusqlite::Result<Vec<MediaItemRow>> {
+    conn.prepare(&format!(
+        "SELECT {ROW} FROM media_items m WHERE m.deleted = 1 ORDER BY m.updated_at DESC, m.id"
     ))?
     .query_map([], row)?
     .collect()

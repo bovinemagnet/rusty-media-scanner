@@ -1,7 +1,10 @@
-use crate::collection_table::{CollectionRows, Source};
-use gpui_kit::base::TestSupportExt;
+use crate::{
+    collection_grid::{self, CollectionGrid},
+    collection_table::{Change, CollectionRows, Source, trashed_label},
+};
+use gpui_kit::base::{TestSupportExt, actions as keys};
 use gpui_kit::component::{
-    ActiveTheme, IconName, Selectable, Sizable, Size, Theme, ThemeMode, WindowExt as _,
+    ActiveTheme, Icon, IconName, Selectable, Sizable, Size, Theme, ThemeMode, WindowExt as _,
     button::{Button, ButtonVariants},
     h_flex, h_resizable,
     input::{Input, InputEvent, InputState},
@@ -13,9 +16,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Action, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
-    InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, ParentElement,
-    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, actions,
-    div, img, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, NoAction,
+    ParentElement, Rems, Render, Role, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Window, actions, assets, div, img, prelude::FluentBuilder as _, px, uniform_list,
 };
 use scanner_domain::{
     barcode::{self, BarcodeType},
@@ -23,16 +26,41 @@ use scanner_domain::{
 };
 use std::{rc::Rc, sync::Arc};
 
-actions!(catalogue, [FocusSearch, ShowHelp, MoveToResults]);
+actions!(
+    catalogue,
+    [FocusSearch, ShowHelp, MoveToResults, DeleteItem]
+);
 
 const STRESS_ROWS: usize = 100_000;
+/// Kit's dialogs take Enter for themselves, whatever has the focus, so Enter on Cancel would confirm.
+/// In this key context Enter presses the focused button instead.
+const DIALOG_BUTTONS: &str = "DialogButtons";
+/// One item in the trash; it grows with the text.
+const TRASH_ROW: Rems = Rems(3.);
 
 /// `KeyBinding::load` resolves `secondary-` to Cmd on macOS and Ctrl elsewhere.
 pub fn bind_keys(cx: &mut gpui_kit::App) {
-    let bindings: [(&str, Box<dyn Action>, &str); 3] = [
+    let grid = collection_grid::CONTEXT;
+    let bindings: [(&str, Box<dyn Action>, &str); 17] = [
         ("secondary-f", Box::new(FocusSearch), "CatalogueApp"),
         ("f1", Box::new(ShowHelp), "CatalogueApp"),
         ("down", Box::new(MoveToResults), "CatalogueApp > Input"),
+        ("enter", Box::new(NoAction), DIALOG_BUTTONS),
+        // MyMediaScanner's delete keys, only where a row or a card has the focus.
+        ("delete", Box::new(DeleteItem), "DataTable"),
+        ("backspace", Box::new(DeleteItem), "DataTable"),
+        ("delete", Box::new(DeleteItem), grid),
+        ("backspace", Box::new(DeleteItem), grid),
+        // The grid has the keys Kit gives the table.
+        ("left", Box::new(keys::SelectLeft), grid),
+        ("right", Box::new(keys::SelectRight), grid),
+        ("up", Box::new(keys::SelectUp), grid),
+        ("down", Box::new(keys::SelectDown), grid),
+        ("pageup", Box::new(keys::SelectPageUp), grid),
+        ("pagedown", Box::new(keys::SelectPageDown), grid),
+        ("home", Box::new(keys::SelectFirst), grid),
+        ("end", Box::new(keys::SelectLast), grid),
+        ("escape", Box::new(keys::Cancel), grid),
     ];
     let bindings: Vec<_> = bindings
         .into_iter()
@@ -49,6 +77,9 @@ pub struct CatalogueApp {
     demo_rows: usize,
     search: Entity<InputState>,
     table: Entity<TableState<CollectionRows>>,
+    /// A second view over `table`'s rows and selection; only one of the two is on screen.
+    grid: Entity<CollectionGrid>,
+    show_grid: bool,
     demo_cover: Arc<Image>,
     from_year: Entity<InputState>,
     to_year: Entity<InputState>,
@@ -79,6 +110,7 @@ impl CatalogueApp {
         };
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let table = cx.new(|cx| TableState::new(CollectionRows::new(source), window, cx));
+        let grid = cx.new(|cx| CollectionGrid::new(table.clone(), cx));
         let search_events = cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().to_string();
@@ -113,6 +145,9 @@ impl CatalogueApp {
             demo_rows,
             search,
             table,
+            grid,
+            // MyMediaScanner starts with the grid; here it waits until cards have covers.
+            show_grid: false,
             demo_cover: Arc::new(Image::from_bytes(
                 ImageFormat::Svg,
                 include_bytes!("../assets/demo-cover.svg").to_vec(),
@@ -243,10 +278,14 @@ impl CatalogueApp {
                 footer
                     .child(Label::new("Your library").id("library-label").text_sm())
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(Label::new("Read-only for now")),
+                        Button::new("open-trash")
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .label("Trash")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_trash(window, cx)),
+                            ),
                     )
             });
         v_flex()
@@ -269,17 +308,32 @@ impl CatalogueApp {
             .map(|&ix| &data.items[ix]);
         let panel = v_flex()
             .id("detail-panel")
+            .test_support()
             .size_full()
             .p_5()
             .gap_4()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(Label::new("ITEM DETAILS")),
-            );
+            .overflow_y_scroll();
         let demo = data.source.is_demo();
+        let panel = panel.child(
+            // In a narrow panel at large text sizes the button goes below the heading.
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(Label::new("ITEM DETAILS")),
+                )
+                .when(!demo && item.is_some(), |heading| {
+                    heading.child(Button::new("delete-item").small().label("Delete").on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.confirm_delete(window, cx);
+                        }),
+                    ))
+                }),
+        );
         if let Some(item) = item {
             panel
                 .when(demo, |panel| {
@@ -342,7 +396,65 @@ impl CatalogueApp {
                 table.set_selected_row(0, cx);
             }
         });
-        window.focus(&self.table.focus_handle(cx), cx);
+        if self.show_grid {
+            self.grid.update(cx, |grid, cx| grid.reveal_selection(cx));
+        }
+        window.focus(&self.results_focus(cx), cx);
+    }
+
+    fn results_focus(&self, cx: &gpui_kit::App) -> FocusHandle {
+        if self.show_grid {
+            self.grid.focus_handle(cx)
+        } else {
+            self.table.focus_handle(cx)
+        }
+    }
+
+    /// Switches between the table and the grid. The selected item stays selected and in view, and
+    /// focus never stays on the view that went away, where no shortcut would work.
+    fn show_as_grid(&mut self, show_grid: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let had_focus = self.results_focus(cx).contains_focused(window, cx);
+        self.show_grid = show_grid;
+        if had_focus {
+            window.focus(&self.results_focus(cx), cx);
+        }
+        if show_grid {
+            self.grid.update(cx, |grid, cx| grid.reveal_selection(cx));
+        } else {
+            self.table.update(cx, |table, cx| {
+                if let Some(row) = table.selected_row() {
+                    table.scroll_to_row(row, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    /// MyMediaScanner's view toggle.
+    fn view_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let choice = |id: &'static str, icon: assets::IconName, name: &'static str, grid: bool| {
+            Button::new(id)
+                .small()
+                .icon(Icon::new(icon))
+                .tooltip(name)
+                .selected(self.show_grid == grid)
+                .toggled(self.show_grid == grid)
+                .on_click(cx.listener(move |app, _, window, cx| app.show_as_grid(grid, window, cx)))
+        };
+        h_flex()
+            .gap_1()
+            .child(choice(
+                "view-grid",
+                assets::IconName::LayoutGrid,
+                "Show as a grid",
+                true,
+            ))
+            .child(choice(
+                "view-table",
+                assets::IconName::Rows3,
+                "Show as a table",
+                false,
+            ))
     }
 
     /// Steps the text scale by `delta` within Flutter's range. Kit's root sets the window's rem size
@@ -685,11 +797,167 @@ impl CatalogueApp {
         true
     }
 
+    /// MyMediaScanner's question before a delete, naming the item. Returns false if there is nothing
+    /// to delete: no selection, or the demo.
+    fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let table = self.table.read(cx);
+        let data = table.delegate();
+        let item = table
+            .selected_row()
+            .filter(|_| !data.source.is_demo())
+            .and_then(|row| data.rows.get(row))
+            .map(|&ix| &data.items[ix]);
+        let Some(item) = item else {
+            return false;
+        };
+        let (id, title) = (item.id.clone(), item.title.clone());
+        let view = cx.entity();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (view, id) = (view.clone(), id.clone());
+            dialog
+                .title(Label::new("Delete item?").id("delete-title"))
+                .child(
+                    Label::new(format!(
+                        "“{title}” will be removed from your collection. You can restore it from Trash."
+                    ))
+                    .id("delete-text")
+                    .text_sm(),
+                )
+                .footer(
+                    h_flex()
+                        .key_context(DIALOG_BUTTONS)
+                        .gap_2()
+                        .justify_end()
+                        .child(
+                            Button::new("delete-cancel")
+                                .label("Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("delete-confirm")
+                                .danger()
+                                .label("Delete")
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    view.update(cx, |app, cx| {
+                                        app.change(Change::Delete, id.clone(), cx);
+                                        // The Delete button goes away with the item.
+                                        window.focus(&app.results_focus(cx), cx);
+                                    });
+                                }),
+                        ),
+                )
+        });
+        true
+    }
+
+    fn change(&mut self, change: Change, id: String, cx: &mut Context<Self>) {
+        self.table
+            .update(cx, |table, cx| table.delegate_mut().change(change, id, cx));
+    }
+
+    fn clear_write_failure(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().write_failure = None;
+            cx.notify();
+        });
+    }
+
+    /// The deleted items, each with a way back. Deleting for good comes with P4.4.
+    fn open_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_write_failure(cx);
+        let view = cx.entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let app = view.read(cx);
+            let data = app.table.read(cx).delegate();
+            let count = data.trash.len();
+            let rows = view.clone();
+            dialog
+                .title(Label::new("Trash").id("trash-dialog-title"))
+                .child(
+                    v_flex()
+                        .id("trash")
+                        .key_context(DIALOG_BUTTONS)
+                        .gap_3()
+                        .children(data.write_failure.clone().map(|message| {
+                            div()
+                                .id("trash-error")
+                                .role(Role::Alert)
+                                .test_support()
+                                .aria_label(message.clone())
+                                .child(Label::new(message).text_sm().text_color(cx.theme().danger))
+                        }))
+                        .when(count == 0, |trash| {
+                            trash.child(
+                                Label::new(
+                                    "Nothing in trash. Deleted items appear here so you can restore them.",
+                                )
+                                .id("trash-empty")
+                                .text_sm(),
+                            )
+                        })
+                        .when(count > 0, |trash| {
+                            trash.child(
+                                uniform_list("trash-rows", count, move |range, _, cx| {
+                                    range.map(|ix| Self::trash_row(&rows, ix, cx)).collect()
+                                })
+                                .h(TRASH_ROW * count.min(6) as f32),
+                            )
+                        }),
+                )
+                .footer(
+                    h_flex().justify_end().child(
+                        Button::new("trash-done")
+                            .primary()
+                            .label("Done")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+                )
+        });
+    }
+
+    fn trash_row(view: &Entity<Self>, ix: usize, cx: &gpui_kit::App) -> impl IntoElement + use<> {
+        let data = view.read(cx).table.read(cx).delegate();
+        let item = &data.trash[ix];
+        let (view, id) = (view.clone(), item.id.clone());
+        h_flex()
+            .w_full()
+            .h(TRASH_ROW)
+            .gap_3()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        Label::new(item.title.clone())
+                            .id(("trash-title", ix))
+                            .text_sm()
+                            .truncate(),
+                    )
+                    .child(
+                        Label::new(trashed_label(item, &data.zone))
+                            .id(("trash-when", ix))
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate(),
+                    ),
+            )
+            .child(
+                Button::new(("trash-restore", ix))
+                    .small()
+                    .label("Restore")
+                    .accessibility_label(format!("Restore {}", item.title))
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |app, cx| app.change(Change::Restore, id.clone(), cx))
+                    }),
+            )
+    }
+
     fn show_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let about = if self.table.read(cx).delegate().source.is_demo() {
             "This window uses synthetic demo data only. No user data is opened or changed."
         } else {
-            "This window shows your library, read-only: nothing in it can be changed from here yet."
+            "This window shows your library. You can delete items and restore them from Trash; nothing else in it can be changed from here yet."
         };
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
@@ -717,6 +985,7 @@ impl Render for CatalogueApp {
         let data = self.table.read(cx).delegate();
         let demo = data.source.is_demo();
         let facet_summary = data.query.facets.summary();
+        let write_failure = data.write_failure.clone();
         let status = if data.failure.is_some() {
             "Library unavailable".to_string()
         } else {
@@ -738,6 +1007,11 @@ impl Render for CatalogueApp {
             .on_action(
                 cx.listener(|this, _: &MoveToResults, window, cx| this.move_to_results(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &DeleteItem, window, cx| {
+                if !this.confirm_delete(window, cx) {
+                    cx.propagate();
+                }
+            }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.sidebar(cx))
@@ -833,28 +1107,63 @@ impl Render for CatalogueApp {
                             .child(div().flex_1().min_w_0().when(
                                 !facet_summary.is_empty(),
                                 |line| {
-                                    line.child(
+                                    // One line at most: wrapped, it took the results' last rows in a
+                                    // small window at large text sizes.
+                                    line.truncate().child(
                                         Label::new(format!("Filters: {facet_summary}"))
                                             .id("facet-summary")
-                                            .text_sm(),
+                                            .text_sm()
+                                            .truncate(),
                                     )
                                 },
                             ))
-                            .child(self.sort_control(cx)),
+                            .child(self.sort_control(cx))
+                            .child(self.view_toggle(cx)),
                     )
+                    .children(write_failure.map(|message| {
+                        h_flex()
+                            .px_5()
+                            .pb_4()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("write-error")
+                                    .role(Role::Alert)
+                                    .test_support()
+                                    .aria_label(message.clone())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        Label::new(message).text_sm().text_color(cx.theme().danger),
+                                    ),
+                            )
+                            .child(
+                                Button::new("dismiss-error")
+                                    .small()
+                                    .label("Dismiss")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.clear_write_failure(cx);
+                                        // The button goes away with the message.
+                                        window.focus(&this.results_focus(cx), cx);
+                                    })),
+                            )
+                    }))
                     .child(
                         div().flex_1().min_h_0().child(
                             h_resizable("collection-split")
-                                .child(
-                                    resizable_panel().size_range(px(300.)..px(3000.)).child(
-                                        div().size_full().px_5().child(
+                                .child(resizable_panel().size_range(px(300.)..px(3000.)).child(
+                                    div().size_full().map(|results| {
+                                        if self.show_grid {
+                                            return results.child(self.grid.clone());
+                                        }
+                                        results.px_5().child(
                                             DataTable::new(&self.table)
                                                 .stripe(true)
                                                 // Kit's rows are a fixed 32 px; scale them with the text so descenders are not clipped.
                                                 .with_size(Size::Size(px(32.) * self.text_scale)),
-                                        ),
-                                    ),
-                                )
+                                        )
+                                    }),
+                                ))
                                 .child(
                                     resizable_panel()
                                         .size(px(300.))
@@ -891,7 +1200,7 @@ impl Render for CatalogueApp {
 #[cfg(all(test, feature = "ui-tests"))]
 mod tests {
     use super::CatalogueApp;
-    use crate::collection_table::Source;
+    use crate::collection_table::{Change, Source};
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
     use gpui_kit::{
         AppContext, Entity, ScrollDelta, TestAppContext, WindowHandle, base, point, px, size,
@@ -910,6 +1219,7 @@ mod tests {
         cx: &mut TestAppContext,
         source: Source,
     ) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
+        crate::logging::tests::install();
         cx.update(|cx| {
             gpui_kit::init(cx);
             super::bind_keys(cx);
@@ -1880,6 +2190,338 @@ mod tests {
         .unwrap();
     }
 
+    /// One turn of the app: draws a frame, runs `act` in it, then lets background work finish.
+    fn turn(
+        cx: &mut TestAppContext,
+        handle: WindowHandle<base::Root>,
+        act: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+    ) {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            act(window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn card_label(window: &gpui_kit::Window, ix: usize) -> String {
+        let card = window.find(("card", ix));
+        card.label().unwrap_or_default().to_string()
+    }
+
+    #[gpui_kit::test]
+    fn the_grid_shows_the_same_items_and_keeps_the_selection(cx: &mut TestAppContext) {
+        let (handle, view) = mount_view(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("view-table").checked(), Some(true));
+            assert_eq!(window.find("view-grid").checked(), Some(false));
+            assert_eq!(window.find("view-grid").label(), Some("Show as a grid"));
+            assert!(window.try_find("grid").is_none());
+            window.click("view-grid", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("view-grid").checked(), Some(true));
+            assert!(
+                window.try_find("table").is_none(),
+                "the grid replaces the table"
+            );
+            assert_eq!(window.find("collection-status").label(), Some("8 items"));
+            assert_eq!(
+                card_label(window, 0),
+                "Kind of Blue, Music, 1959, Rated 0.0",
+                "read as MyMediaScanner's card is"
+            );
+            assert_eq!(
+                card_label(window, 2),
+                "The Left Hand of Darkness, Book, 1969",
+                "unrated"
+            );
+            window.click(("card", 1usize), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("card", 1usize)).selected(), Some(true));
+            assert_eq!(window.find(("card", 0usize)).selected(), Some(false));
+            assert_eq!(window.find("detail-title").value(), Some("Arrival"));
+            assert_eq!(window.find("grid").focused(), Some(true));
+            window.click("sort-by", cx);
+        });
+        // The selection follows the item, not its place, when the sort changes.
+        turn(cx, handle, |window, cx| window.click(1usize, cx));
+        turn(cx, handle, |window, cx| {
+            assert!(
+                card_label(window, 7).starts_with("Arrival"),
+                "title, Z to A after the kanji"
+            );
+            assert_eq!(window.find(("card", 7usize)).selected(), Some(true));
+            assert_eq!(window.find("detail-title").value(), Some("Arrival"));
+            window.click("view-table", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("grid").is_none());
+            assert!(window.find("table").visible());
+            assert_eq!(view.read(cx).table.read(cx).selected_row(), Some(7));
+            assert_eq!(window.find("detail-title").value(), Some("Arrival"));
+            // Focus moves with the view, or no shortcut would work.
+            assert_eq!(window.find("table").focused(), Some(true));
+            window.press("up", cx);
+            assert_eq!(view.read(cx).table.read(cx).selected_row(), Some(6));
+            window.click("view-grid", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("grid").focused(), Some(true));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_grid_is_worked_from_the_keyboard(cx: &mut TestAppContext) {
+        let (handle, view) = mount_view(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("view-grid", cx);
+            window.render_frame(cx);
+            window.click("search", cx);
+            window.press("down", cx);
+        });
+        let selected = |cx: &gpui_kit::App| view.read(cx).table.read(cx).selected_row();
+        let mut columns = 0;
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                selected(cx),
+                Some(0),
+                "Down in the search box moves to the first card"
+            );
+            assert_eq!(window.find("grid").focused(), Some(true));
+            let top = window.find(("card", 0usize)).bounds().top();
+            columns = (0..8usize)
+                .take_while(|&ix| window.find(("card", ix)).bounds().top() == top)
+                .count();
+            assert!(
+                (2..8).contains(&columns),
+                "{columns} cards in the first row"
+            );
+            for (key, expected) in [
+                ("right", 1),
+                ("down", 1 + columns),
+                ("left", columns),
+                ("up", 0),
+                ("up", 0),
+                ("left", 0),
+                ("end", 7),
+                ("right", 7),
+                ("down", 7),
+                ("home", 0),
+                ("pagedown", 7),
+                ("pageup", 0),
+            ] {
+                window.press(key, cx);
+                window.render_frame(cx);
+                assert_eq!(selected(cx), Some(expected), "after {key}");
+            }
+            window.press("escape", cx);
+            assert_eq!(
+                selected(cx),
+                None,
+                "Esc clears the selection, as in the table"
+            );
+            window.press("secondary-f", cx);
+            assert_eq!(window.find("search").focused(), Some(true));
+        });
+        // Narrower: fewer columns, and Down follows them.
+        cx.simulate_window_resize(handle.into(), size(px(860.), px(800.)));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            let top = window.find(("card", 0usize)).bounds().top();
+            let narrow = (0..4usize)
+                .take_while(|&ix| window.find(("card", ix)).bounds().top() == top)
+                .count();
+            assert!(narrow < columns, "{narrow} columns, {columns} before");
+            window.click(("card", 0usize), cx);
+            window.press("down", cx);
+            assert_eq!(selected(cx), Some(narrow));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_grid_draws_only_the_cards_in_view(cx: &mut TestAppContext) {
+        let (handle, view) = mount_source(cx, Source::Demo { count: 100_000 });
+        cx.run_until_parked();
+        let drawn = |window: &gpui_kit::Window, from: usize| {
+            (from..from + 200)
+                .filter(|&ix| window.try_find(("card", ix)).is_some())
+                .count()
+        };
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        turn(cx, handle, |window, cx| {
+            assert!((1..60).contains(&drawn(window, 0)), "{}", drawn(window, 0));
+            window.click(("card", 0usize), cx);
+            window.press("end", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(drawn(window, 0), 0, "scrolled away from the first cards");
+            assert!(window.find(("card", 99_999usize)).visible());
+            // Sorting the other way puts the selected card first, and the grid goes with it.
+            window.click("sort-direction", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(view.read(cx).table.read(cx).selected_row(), Some(0));
+            assert!(window.find(("card", 0usize)).visible());
+            window.press("end", cx);
+            window.render_frame(cx);
+            window.press("escape", cx);
+            window.click("filter-Music", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(
+                window.find(("card", 0usize)).visible(),
+                "new results with nothing selected start at the top"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_grid_scrolls_with_the_wheel_and_keeps_the_selection_in_view(cx: &mut TestAppContext) {
+        let (handle, _) = mount_source(cx, Source::Demo { count: 1_000 });
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        turn(cx, handle, |window, cx| {
+            window.scroll("grid", ScrollDelta::Pixels(point(px(0.), px(-4_000.))), cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("card", 0usize)).is_none(), "scrolled down");
+            assert!(
+                (30..120usize).any(|ix| window
+                    .try_find(("card", ix))
+                    .is_some_and(|card| card.visible())),
+                "later cards are drawn"
+            );
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+            window.press("end", cx);
+        });
+        cx.simulate_window_resize(handle.into(), size(px(860.), px(700.)));
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            let grid = window.find("grid").bounds();
+            let card = window.find(("card", 999usize)).bounds();
+            assert!(
+                card.top() >= grid.top() && card.bottom() <= grid.bottom(),
+                "a narrower grid moved the selected card out of view: {card:?} in {grid:?}"
+            );
+        });
+        // The middle of the list moves furthest when the columns change.
+        turn(cx, handle, |window, cx| {
+            for _ in 0..250 {
+                window.press("pageup", cx);
+            }
+        });
+        let mut selected = None;
+        turn(cx, handle, |window, _| {
+            selected = (0..1_000usize).find(|&ix| {
+                window
+                    .try_find(("card", ix))
+                    .is_some_and(|card| card.selected() == Some(true))
+            });
+        });
+        let selected = selected.expect("the selected card is drawn");
+        assert!((100..900).contains(&selected), "{selected}");
+        cx.simulate_window_resize(handle.into(), size(px(1400.), px(700.)));
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            assert!(
+                window
+                    .try_find(("card", selected))
+                    .is_some_and(|card| card.visible()),
+                "a wider grid moved the selected card {selected} out of view"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_grid_says_why_it_is_empty(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("view-grid", cx);
+            window.click("search", cx);
+            window.input("no such title", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                window.find("collection-empty").label(),
+                Some("No matching items. Try another search or category.")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_library_that_cannot_be_opened_shows_why_in_the_grid_too(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("library.sqlite"), b"not a database at all").unwrap();
+        let (handle, _) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        turn(cx, handle, |window, _| {
+            let error = window.find("library-error");
+            assert_eq!(error.role(), Some(gpui_kit::Role::Alert));
+            assert!(error.label().unwrap().contains("couldn't be opened"));
+            assert!(window.try_find(("card", 0usize)).is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_grid_stays_usable_in_a_small_window_at_large_text(cx: &mut TestAppContext) {
+        let (handle, app) = mount_view(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            // Selected before the toolbar grows and leaves the grid less height.
+            window.click(("card", 0usize), cx);
+            for _ in 0..6 {
+                window.click("text-larger", cx);
+                window.render_frame(cx);
+            }
+            let view = window.bounds().size;
+            for id in ["sort-by", "sort-direction", "view-grid", "view-table"] {
+                let found = window.find(id);
+                assert!(
+                    found.visible() && found.bounds().right() <= view.width,
+                    "{id} cut off at 160%: {:?}",
+                    found.bounds()
+                );
+            }
+            let grid = window.find("grid").bounds();
+            let card = window.find(("card", 0usize)).bounds();
+            assert!(
+                card.left() >= grid.left() && card.right() <= grid.right(),
+                "{card:?} outside {grid:?}"
+            );
+            // A card is taller than the grid here, and its title is at the bottom.
+            for key in ["no key", "end", "home", "down"] {
+                if key != "no key" {
+                    window.press(key, cx);
+                }
+                window.render_frame(cx);
+                let ix = app.read(cx).table.read(cx).selected_row().unwrap();
+                let card = window.find(("card", ix)).bounds();
+                assert!(
+                    card.bottom() <= grid.bottom() && card.bottom() > grid.center().y,
+                    "after {key}, card {ix}'s title is out of view: {card:?} in {grid:?}"
+                );
+            }
+            window.press("end", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.find(("card", 7usize)).visible());
+            assert_eq!(
+                window.find("detail-title").value(),
+                Some("Unidentified release")
+            );
+        });
+    }
+
     #[gpui_kit::test]
     fn an_imported_library_is_shown_without_demo_labels_or_demo_controls(cx: &mut TestAppContext) {
         let tmp = imported_library();
@@ -1905,6 +2547,573 @@ mod tests {
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
         })
         .unwrap();
+    }
+
+    /// The label of an element, or nothing if it isn't drawn.
+    fn label(window: &gpui_kit::Window, id: &'static str) -> Option<String> {
+        window
+            .try_find(id)
+            .and_then(|found| found.label().map(String::from))
+    }
+
+    /// A library of 400 numbered items, newest first by number, and its folder.
+    fn long_library() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let database = scanner_storage::DataDir::new(tmp.path().join("data"))
+            .open()
+            .unwrap();
+        database.call(|conn| {
+            for n in 0..400 {
+                let item = scanner_storage::NewMediaItem {
+                    barcode: "5099749534728".into(),
+                    barcode_type: "ean13".into(),
+                    media_type: "music".into(),
+                    title: format!("Album {n:03}"),
+                    ..Default::default()
+                };
+                scanner_storage::media_items::add(conn, &item, 1_000_000 - n).unwrap();
+            }
+        });
+        database.close().unwrap();
+        tmp
+    }
+
+    #[gpui_kit::test]
+    fn an_item_is_deleted_after_a_question_and_restored_from_the_trash(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let source = || Source::Library(tmp.path().join("data"));
+        let (handle, view) = mount_source(cx, source());
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("delete-item").is_none(), "nothing selected");
+            window.click("search", cx);
+            window.press("down", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("detail-title").value(),
+                Some("Fixture Legacy DVD")
+            );
+            window.click("delete-item", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("delete-title").value(), Some("Delete item?"));
+            assert_eq!(
+                window.find("delete-text").value(),
+                Some(
+                    "“Fixture Legacy DVD” will be removed from your collection. You can restore it from Trash."
+                )
+            );
+            window.click("delete-cancel", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            window.click("delete-item", cx);
+            window.render_frame(cx);
+            window.click("delete-confirm", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("5 items"));
+            assert!(
+                window.try_find("detail-empty").is_some(),
+                "the selection is cleared"
+            );
+            // The Delete button went away with the item, so focus must not be left on it.
+            assert_eq!(window.find("table").focused(), Some(true));
+            assert!(window.try_find("write-error").is_none());
+            window.press("down", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("detail-title").value(), Some("Fixture Game"));
+            window.click("open-trash", cx);
+            window.render_frame(cx);
+            // The last one deleted comes first; the film was deleted in MyMediaScanner.
+            assert_eq!(
+                window.find(("trash-title", 0usize)).value(),
+                Some("Fixture Legacy DVD")
+            );
+            let when = window
+                .find(("trash-when", 0usize))
+                .value()
+                .unwrap()
+                .to_string();
+            assert!(when.starts_with("UNKNOWN • Trashed "), "{when}");
+            assert_eq!(
+                window.find(("trash-title", 1usize)).value(),
+                Some("Fixture Film Sequel")
+            );
+            assert_eq!(
+                window.find(("trash-restore", 0usize)).label(),
+                Some("Restore Fixture Legacy DVD")
+            );
+            window.click(("trash-restore", 1usize), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            assert!(window.try_find(("trash-title", 1usize)).is_none());
+            window.click(("trash-restore", 0usize), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("7 items"));
+            assert_eq!(
+                window.find("trash-empty").value(),
+                Some("Nothing in trash. Deleted items appear here so you can restore them.")
+            );
+            // Its Restore button went away too; Esc must still close the dialog.
+            window.press("escape", cx);
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("trash-title").is_none());
+            assert!(window.try_find("trash-empty").is_none(), "Esc closed it");
+            window.click("search", cx);
+            window.input("sequel", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                window.find("collection-status").label(),
+                Some("1 items"),
+                "a restored item is searchable"
+            );
+            window.press("down", cx);
+            window.press("delete", cx);
+            window.render_frame(cx);
+            window.click("delete-confirm", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("collection-status").label(), Some("0 items"));
+        });
+        // It is all in the database: a second window on the folder shows the same.
+        drop(view);
+        cx.update_window(handle.into(), |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        let (handle, _) = mount_source(cx, source());
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            window.click("open-trash", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find(("trash-title", 0usize)).value(),
+                Some("Fixture Film Sequel")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn delete_and_backspace_ask_only_from_the_results(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        let asks = |window: &gpui_kit::Window| window.try_find("delete-title").is_some();
+        for view in ["view-table", "view-grid"] {
+            turn(cx, handle, |window, cx| {
+                window.click(view, cx);
+                window.click("search", cx);
+                window.press("down", cx);
+            });
+            for key in ["delete", "backspace"] {
+                turn(cx, handle, |window, cx| {
+                    window.press(key, cx);
+                    window.render_frame(cx);
+                    assert!(asks(window), "{key} in {view}");
+                    window.press("escape", cx);
+                });
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_secs(1));
+                turn(cx, handle, |window, cx| {
+                    assert!(!asks(window));
+                    // Focus is back in the results, so the next key works.
+                    window.press("down", cx);
+                });
+            }
+            turn(cx, handle, |window, cx| {
+                window.press("escape", cx);
+                window.press("delete", cx);
+                window.render_frame(cx);
+                assert!(!asks(window), "nothing is selected in {view}");
+            });
+        }
+        // In the search box they edit the text, even with an item selected.
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+            window.click("search", cx);
+            window.input("ab", cx);
+            window.press("backspace", cx);
+            window.press("delete", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("search").value(), Some("a"));
+            assert!(!asks(window));
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+        });
+    }
+
+    /// Tabs until `id` has the focus.
+    fn tab_to(
+        window: &mut gpui_kit::Window,
+        id: impl Into<gpui_kit::ElementId>,
+        cx: &mut gpui_kit::App,
+    ) {
+        let id = id.into();
+        for _ in 0..60 {
+            window.render_frame(cx);
+            if window
+                .try_find(id.clone())
+                .is_some_and(|found| found.focused() == Some(true))
+            {
+                return;
+            }
+            window.press("tab", cx);
+        }
+        panic!("Tab never reached {id:?}");
+    }
+
+    #[gpui_kit::test]
+    fn deleting_and_restoring_work_with_the_keyboard_alone(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        let second = std::time::Duration::from_secs(1);
+        turn(cx, handle, |window, cx| {
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+            tab_to(window, "delete-item", cx);
+            // The delete keys belong to the results, not to every control.
+            window.press("backspace", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("delete-title").is_none());
+            window.press("space", cx);
+            tab_to(window, "delete-confirm", cx);
+            window.press("space", cx);
+        });
+        cx.executor().advance_clock(second);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("5 items"));
+            assert_eq!(
+                window.find("table").focused(),
+                Some(true),
+                "focus went with the Delete button"
+            );
+            // Enter presses the button that has the focus, and that is Cancel at first.
+            window.press("down", cx);
+            window.press("delete", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("delete-cancel").focused(), Some(true));
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(second);
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("delete-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("5 items"));
+            window.press("delete", cx);
+            tab_to(window, "delete-confirm", cx);
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(second);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("4 items"));
+            assert_eq!(window.find("table").focused(), Some(true));
+            tab_to(window, "open-trash", cx);
+            window.press("space", cx);
+        });
+        // Restoring the bottom one leaves nothing in its place: Tab must stay in the dialog.
+        turn(cx, handle, |window, cx| {
+            tab_to(window, ("trash-restore", 2usize), cx);
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find(("trash-restore", 2usize)).is_none());
+            window.press("tab", cx);
+            window.render_frame(cx);
+            let inside = window.find("trash-done").focused() == Some(true)
+                || (0..2usize).any(|ix| window.find(("trash-restore", ix)).focused() == Some(true));
+            assert!(inside, "Tab left the dialog");
+        });
+        for left in (0..2usize).rev() {
+            turn(cx, handle, |window, cx| {
+                tab_to(window, ("trash-restore", 0usize), cx);
+                window.press(if left == 1 { "enter" } else { "space" }, cx);
+            });
+            turn(cx, handle, |window, _| {
+                assert!(window.try_find(("trash-restore", left)).is_none());
+                if left > 0 {
+                    let next = window.find(("trash-restore", 0usize));
+                    assert_eq!(next.focused(), Some(true), "focus is on the next item");
+                }
+                assert_eq!(window.try_find("trash-empty").is_some(), left == 0);
+            });
+        }
+        turn(cx, handle, |window, cx| window.press("escape", cx));
+        cx.executor().advance_clock(second);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("trash-empty").is_none(), "Esc closed it");
+            assert_eq!(window.find("collection-status").label(), Some("7 items"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn restore_stays_in_reach_beside_a_long_title_at_large_text(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let database = scanner_storage::DataDir::new(&data).open().unwrap();
+        database.call(|conn| {
+            for title in ["Short", &"A title that can't fit on one line ".repeat(5)] {
+                let item = scanner_storage::NewMediaItem {
+                    title: title.into(),
+                    media_type: "film".into(),
+                    ..Default::default()
+                };
+                let id = scanner_storage::media_items::add(conn, &item, 1).unwrap();
+                scanner_storage::media_items::add(conn, &item, 2).unwrap();
+                scanner_storage::media_items::soft_delete(conn, &id, 3).unwrap();
+            }
+        });
+        database.close().unwrap();
+        let (handle, _) = mount_source(cx, Source::Library(data));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            for _ in 0..6 {
+                window.click("text-larger", cx);
+                window.render_frame(cx);
+            }
+            window.click("search", cx);
+            window.press("down", cx);
+            window.render_frame(cx);
+            let (panel, delete) = (
+                window.find("detail-panel").bounds(),
+                window.find("delete-item").bounds(),
+            );
+            assert!(delete.right() <= panel.right(), "{delete:?} in {panel:?}");
+            window.click("open-trash", cx);
+        });
+        turn(cx, handle, |window, _| {
+            let done = window.find("trash-done").bounds();
+            for ix in 0..2usize {
+                let restore = window.find(("trash-restore", ix)).bounds();
+                assert!(
+                    (restore.right() - done.right()).abs() < px(1.),
+                    "Restore {ix} isn't at the dialog's edge: {restore:?}, Done is at {done:?}"
+                );
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_has_nothing_to_delete(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+            window.press("delete", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("detail-title").is_some());
+            for library_only in ["delete-title", "delete-item", "open-trash"] {
+                assert!(window.try_find(library_only).is_none(), "{library_only}");
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_change_that_cannot_be_saved_says_so_and_changes_nothing(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let database = scanner_storage::DataDir::new(&data).open().unwrap();
+        database
+            .call(|conn| {
+                conn.execute_batch(
+                    "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+                     BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+                )
+            })
+            .unwrap();
+        database.close().unwrap();
+        let (handle, _) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+            window.press("delete", cx);
+            window.render_frame(cx);
+            window.click("delete-confirm", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                label(window, "write-error").as_deref(),
+                Some("The item couldn't be deleted: log unavailable")
+            );
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            assert_eq!(
+                window.find("detail-title").value(),
+                Some("Fixture Legacy DVD"),
+                "the item stays, still selected"
+            );
+            window.click("dismiss-error", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("write-error").is_none());
+            window.click("open-trash", cx);
+            window.render_frame(cx);
+            window.click(("trash-restore", 0usize), cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                label(window, "trash-error").as_deref(),
+                Some("The item couldn't be restored: log unavailable")
+            );
+            assert!(window.try_find(("trash-title", 0usize)).is_some());
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_log_says_what_changed_by_id_and_never_by_title(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, app) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        let change = |cx: &mut TestAppContext, change| {
+            turn(cx, handle, |_, cx| {
+                app.update(cx, |app, cx| {
+                    app.table.update(cx, |table, cx| {
+                        let id = "med-dvd-legacy".to_string();
+                        table.delegate_mut().change(change, id, cx);
+                    })
+                });
+            });
+        };
+        change(cx, Change::Delete);
+        change(cx, Change::Delete);
+        change(cx, Change::Restore);
+        assert_eq!(
+            log.own_lines(),
+            [
+                "INFO rusty_media_scanner::collection_table: library opened items=6 trash=1",
+                "INFO rusty_media_scanner::collection_table: item deleted item=med-dvd-legacy",
+                "WARN rusty_media_scanner::collection_table: the item wasn't there to be deleted item=med-dvd-legacy",
+                "INFO rusty_media_scanner::collection_table: item restored item=med-dvd-legacy",
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn failures_are_logged_without_the_users_text(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let database = scanner_storage::DataDir::new(&data).open().unwrap();
+        database
+            .call(|conn| {
+                conn.execute_batch(
+                    "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+                     BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+                )
+            })
+            .unwrap();
+        database.close().unwrap();
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+            window.press("delete", cx);
+            window.render_frame(cx);
+            window.click("delete-confirm", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("write-error").is_some());
+            scanner_storage::open(&data.join("library.sqlite"))
+                .unwrap()
+                .execute_batch("DROP TABLE media_items_fts")
+                .unwrap();
+            window.click("search", cx);
+            window.input("hunter2", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("library-error").is_some());
+        });
+        let lines = log.own_lines();
+        assert_eq!(
+            lines[1],
+            "ERROR rusty_media_scanner::collection_table: the item couldn't be deleted item=med-dvd-legacy error=SQLite error 1811 (constraint failed)"
+        );
+        assert_eq!(
+            lines.last().unwrap(),
+            "ERROR rusty_media_scanner::collection_table: the search couldn't run error=SQLite error 1 (SQL logic error)"
+        );
+        for text in ["hunter2", "Legacy DVD", "log unavailable", "media_items"] {
+            assert!(!log.text().contains(text), "{text} in {}", log.text());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_library_that_cannot_be_opened_is_logged_without_its_folder(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("library.sqlite"), vec![0xAB; 8192]).unwrap();
+        let (log, _guard) = crate::logging::tests::capture();
+        mount_source(cx, Source::Library(tmp.path().to_path_buf()));
+        cx.run_until_parked();
+        assert_eq!(
+            log.own_lines(),
+            [
+                "ERROR rusty_media_scanner::collection_table: the library couldn't be opened error=SQLite error 26 (file is not a database)"
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn deleting_far_down_a_long_list_keeps_your_place(cx: &mut TestAppContext) {
+        let tmp = long_library();
+        let (handle, app) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        for view in ["view-table", "view-grid"] {
+            turn(cx, handle, |window, cx| {
+                window.click(view, cx);
+                window.click("search", cx);
+                app.update(cx, |app, cx| {
+                    app.table
+                        .update(cx, |table, cx| table.set_selected_row(200, cx))
+                });
+                window.press("down", cx);
+            });
+            turn(cx, handle, |window, cx| {
+                // Moving brings the selected item into view.
+                window.press("up", cx);
+                window.press("delete", cx);
+                window.render_frame(cx);
+                window.click("delete-confirm", cx);
+            });
+            turn(cx, handle, |window, cx| {
+                assert!(window.try_find("detail-empty").is_some());
+                let visible = if view == "view-grid" {
+                    (0..400usize)
+                        .filter(|&ix| {
+                            window
+                                .try_find(("card", ix))
+                                .is_some_and(|card| card.visible())
+                        })
+                        .collect::<Vec<_>>()
+                } else {
+                    let rows = app.read(cx).table.read(cx).visible_range().rows().clone();
+                    rows.collect()
+                };
+                assert!(
+                    visible.iter().any(|ix| (190..200).contains(ix)),
+                    "{view} jumped to {visible:?}"
+                );
+            });
+        }
+        // A new search still starts at the top.
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.input("album", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.find(("card", 0usize)).visible());
+        });
     }
 
     #[gpui_kit::test]

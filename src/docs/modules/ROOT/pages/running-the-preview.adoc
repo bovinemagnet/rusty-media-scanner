@@ -48,6 +48,11 @@ The first build downloads and compiles the dependencies, so it takes a while.
 ** A dragged column keeps its cells and its sort. Column widths grow with the text size, and changing the text size resets widths you dragged.
 ** MyMediaScanner sorts its own "Artist / Director" and "Format" headers by date added. Rusty Media Scanner sorts them by their own text.
 ** In the demo, items get synthetic dates, newest first in their generated order, and synthetic ratings.
+* *Grid:* two buttons beside the sort control, "Show as a grid" and "Show as a table", switch between a grid of cards and the table. The window starts with the table. MyMediaScanner starts with the grid, and the choice is not saved between sessions yet.
+** A card shows a placeholder icon where the cover will go, the media type, the rating, the title (two lines at most) and the year. Covers are not shown yet.
+** Cards are up to 200 px wide, and as many columns fit as the window allows, as in MyMediaScanner.
+** The grid and the table share the same rows, search, filters, sort and selected item. Switching views or resizing the window keeps the selected item selected and in view.
+** An empty result, or a library that cannot be opened, shows the same message in the grid as in the table.
 * *Detail panel:* the details of the selected item, including its description and demo artwork.
 * *Status bar:* the number of matching items and how long the last query took.
 * *Help dialog:* opened by the "Help" button or F1. It repeats the demo-data notice and the shortcuts.
@@ -59,8 +64,8 @@ The window opens with 10,000 synthetic items.
 
 == Viewing an imported library
 
-The window can also show a real library, read-only.
-Nothing can be saved from the window yet.
+The window can also show a real library.
+From the window you can delete an item and restore it from Trash. Nothing else can be changed from it yet.
 
 . Import a MyMediaScanner backup into a data folder with the developer harness:
 +
@@ -79,7 +84,7 @@ There is no default data folder yet, so a plain `cargo run` never creates or ope
 A folder that holds no library gets a new, empty one, and the window shows "This library has no items yet."
 
 In this mode the window shows the items you own, as MyMediaScanner's collection does. Wishlist items and deleted items are not shown. These are absent: the demo label, the stress-test button, the "Add item" button and the demo artwork.
-The sidebar footer says "Your library" and "Read-only for now".
+The sidebar footer says "Your library" and has a "Trash" button. The demo has no delete and no Trash.
 
 * The library is loaded once, in the background.
 * Search works as MyMediaScanner's collection search does. The search box hint is "Search collection…".
@@ -89,10 +94,49 @@ The sidebar footer says "Your library" and "Read-only for now".
 ** One character matches anywhere inside the title only, and the chosen sort applies.
 ** If the search cannot run, for example in a damaged library, the window shows "The search couldn't run: …" as an alert instead of rows. The next query clears it.
 * Filters and sorting run in memory. Paging comes later.
+* *Delete:* select an item, then press the "Delete" button in the detail panel, or press kbd:[Delete] or kbd:[Backspace] with the table or grid focused. In the search box those keys still edit the text.
+** The window asks "Delete item?" and names the item: "“Title” will be removed from your collection. You can restore it from Trash."
+** Cancel has the focus first, and kbd:[Enter] presses the focused button, so kbd:[Enter] alone cancels. Press kbd:[Tab] to reach "Delete", then kbd:[Enter] or kbd:[Space].
+** A delete is a soft delete. The item stays in the database, marked deleted, and is logged for sync as MyMediaScanner logs it. There is no "delete forever" yet; it comes in Phase 4.
+** After a delete the selection is cleared and the list keeps its place.
+* *Trash:* the "Trash" button in the sidebar footer lists deleted items, the most recently deleted first, each with its type and when it was trashed (for example "FILM • Trashed Dec 6, 2025 3:04 PM") and a "Restore" button.
+** Trash also lists deleted wishlist items. The collection leaves the wishlist out, so a restored wishlist item does not appear in the collection.
+** A restored item is back in the collection and in search, and is logged for sync as an update with the whole row, as MyMediaScanner does.
+** "Done" or kbd:[Esc] closes Trash.
+* *Failures:* if a change cannot be saved, the window says so ("The item couldn't be deleted: …", or "…restored: …") and nothing changes. The message appears above the results, with a "Dismiss" button, and in Trash while it is open. The failure is also written to the log, as described in <<The log>>, but without the full message.
+* The help dialog says that you can delete items and restore them from Trash, and that nothing else can be changed from the window yet.
 * "Artist / Director" is MyMediaScanner's subtitle field.
 * A stored media type that the app does not know, such as the legacy `dvd`, is shown as Unknown.
 * If the library cannot be opened, the window shows the reason as an alert and the status bar says "Library unavailable".
 Demo rows are never shown in its place.
+
+== The log
+
+The app writes a log to standard error, which is the terminal you ran `cargo run` from.
+When you start it with `--data-dir DIR`, it also writes `DIR/logs/rusty-media-scanner.log`.
+The demo writes no file.
+Times are UTC.
+
+The log records:
+
+* the start: the version, operating system, architecture and whether a library was given;
+* a library opening, with the number of items and of Trash items;
+* each delete and restore, by item ID;
+* failures to open, read, search, delete or restore;
+* where a panic happened (file and line);
+* warnings and errors from GPUI and GPUI Kit.
+
+The log does not hold titles, barcodes, search text or other values from your library, secrets, or an error's full message.
+SQLite quotes search text and values in its messages, so the log has only an error code and a few fixed words.
+The window still shows the full message.
+Your home folder is written as `~`, and every event stays on one line.
+
+When the next line would take the file over 1 MiB, the app renames it to `rusty-media-scanner.old`, replacing the one before, and starts a new file.
+The log takes about 2 MiB at most.
+If the file can't be created or written, the app carries on with standard error only.
+
+Warnings from GPUI and GPUI Kit are kept as they word them, apart from the home folder and line breaks.
+Addresses are not yet scrubbed of tokens or credentials; that comes with the HTTP client.
 
 == Keyboard use
 
@@ -111,6 +155,18 @@ Demo rows are never shown in its place.
 
 |kbd:[Up] and kbd:[Down] (in the results)
 |Move the selection.
+
+|Arrow keys, kbd:[Home], kbd:[End], kbd:[Page Up] and kbd:[Page Down] (in the grid)
+|Move the selection by card, row or page. The selection stops at the first and last cards.
+
+|kbd:[Esc] (in the grid)
+|Clear the selection.
+
+|kbd:[Delete] or kbd:[Backspace] (in the results of a library)
+|Ask whether to delete the selected item. Nothing happens in the demo or with no selection.
+
+|kbd:[Enter] (in the delete or Trash dialog)
+|Press the focused button. In the delete question, Cancel has the focus first.
 
 |kbd:[Tab] (in the add-item dialog)
 |Move between the fields and buttons.

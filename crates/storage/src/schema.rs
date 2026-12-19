@@ -44,6 +44,36 @@ pub enum StorageError {
 }
 
 impl StorageError {
+    /// The error for the log file. The full message is for the window: SQLite quotes search text,
+    /// values and statements in it, and other variants hold paths, so only codes and fixed words are
+    /// kept here. There is no catch-all, so a new variant has to decide.
+    pub fn for_log(&self) -> String {
+        match self {
+            StorageError::Sqlite(
+                rusqlite::Error::SqliteFailure(e, _)
+                | rusqlite::Error::SqlInputError { error: e, .. },
+            ) => format!(
+                "SQLite error {} ({})",
+                e.extended_code,
+                rusqlite::ffi::code_to_str(e.extended_code)
+            ),
+            StorageError::Sqlite(_) => "SQLite: a value or statement wasn't accepted".into(),
+            StorageError::Worker(_) => "the database worker failed".into(),
+            StorageError::InvalidBackup(_) => "not a usable backup".into(),
+            StorageError::Exists(_) => "the file already exists".into(),
+            StorageError::ReadOnly(_) => "the folder can't be written".into(),
+            StorageError::Activation(_) => "activation refused".into(),
+            StorageError::InvalidSettings(_) => "the settings file can't be read".into(),
+            StorageError::Io(e) => format!("input/output error: {}", e.kind()),
+            StorageError::NotRustDatabase
+            | StorageError::ForeignApplication(_)
+            | StorageError::NewerSchema { .. }
+            | StorageError::DiskFull
+            | StorageError::Interrupted(_)
+            | StorageError::NewerSettings(_) => self.to_string(),
+        }
+    }
+
     /// SQLite's SQLITE_FULL or the operating system's "no space left on device".
     pub(crate) fn is_disk_full(&self) -> bool {
         match self {
