@@ -666,3 +666,84 @@ fn a_damaged_mymediascanner_index_is_not_carried_into_the_import() {
     let conn = scanner_storage::open(&staging).unwrap();
     assert_eq!(ranked(&conn, "Ünïcødé"), ["med-music-1"]);
 }
+
+#[test]
+fn errors_are_written_to_the_log_without_what_they_quote() {
+    use scanner_storage::{Failpoint, StorageError};
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = scanner_storage::open(&tmp.path().join("library.sqlite")).unwrap();
+    // SQLite quotes the text it could not read, here as it would a search.
+    let quoted: StorageError = conn
+        .query_row(
+            "SELECT count(*) FROM media_items_fts WHERE media_items_fts MATCH ?1",
+            ["marker:text"],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_err()
+        .into();
+    assert!(quoted.to_string().contains("marker"), "{quoted}");
+    assert_eq!(quoted.for_log(), "SQLite error 1 (SQL logic error)");
+    // A value that can't be read: rusqlite's message may hold it.
+    let value: StorageError = conn
+        .query_row("SELECT 'marker'", [], |r| r.get::<_, i64>(0))
+        .unwrap_err()
+        .into();
+    assert_eq!(
+        value.for_log(),
+        "SQLite: a value or statement wasn't accepted"
+    );
+    // A statement that can't be prepared: rusqlite's message holds the whole statement.
+    let statement: StorageError = conn
+        .prepare("SELECT marker FROM marker")
+        .unwrap_err()
+        .into();
+    assert!(statement.to_string().contains("marker"));
+    assert_eq!(statement.for_log(), "SQLite error 1 (SQL logic error)");
+
+    let path = || std::path::PathBuf::from("/Users/marker/library.sqlite");
+    for (error, expected) in [
+        (
+            StorageError::Worker("marker".into()),
+            "the database worker failed",
+        ),
+        (
+            StorageError::InvalidBackup("marker".into()),
+            "not a usable backup",
+        ),
+        (StorageError::Exists(path()), "the file already exists"),
+        (
+            StorageError::ReadOnly(path()),
+            "the folder can't be written",
+        ),
+        (
+            StorageError::Activation("marker".into()),
+            "activation refused",
+        ),
+        (
+            StorageError::InvalidSettings("marker".into()),
+            "the settings file can't be read",
+        ),
+        (
+            StorageError::Io(std::io::Error::other("marker")),
+            "input/output error: other error",
+        ),
+        (
+            StorageError::Io(std::io::ErrorKind::PermissionDenied.into()),
+            "input/output error: permission denied",
+        ),
+        // These say nothing about the user's data, so the log has the whole message.
+        (
+            StorageError::NewerSchema {
+                found: 9,
+                supported: 2,
+            },
+            "the database uses schema 9, newer than this build supports (2)",
+        ),
+        (
+            StorageError::Interrupted(Failpoint::AfterJournal),
+            "activation stopped at AfterJournal (test failpoint)",
+        ),
+    ] {
+        assert_eq!(error.for_log(), expected);
+    }
+}

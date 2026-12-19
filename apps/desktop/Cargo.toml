@@ -16,6 +16,9 @@ gpui-kit.workspace = true
 jiff = "1"
 scanner-domain.workspace = true
 scanner-storage.workspace = true
+# The log (decision record 0005, item 12). `tracing` is already in the build through gpui-component.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "tracing-log"] }
 
 [dev-dependencies]
 tempfile = "3"
