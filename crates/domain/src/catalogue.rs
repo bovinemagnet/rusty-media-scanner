@@ -130,6 +130,24 @@ pub enum SortField {
     UserRating,
 }
 
+impl SortField {
+    /// MyMediaScanner's sort menu, in its order. The other fields sort from a table header.
+    pub const MENU: [Self; 4] = [Self::DateAdded, Self::Title, Self::Year, Self::UserRating];
+
+    /// As MyMediaScanner's sort menu and table headers name it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DateAdded => "Date Added",
+            Self::Title => "Title",
+            Self::Creator => "Artist / Director",
+            Self::MediaType => "Type",
+            Self::Format => "Format",
+            Self::Year => "Year",
+            Self::UserRating => "Rating",
+        }
+    }
+}
+
 /// How `query` matches its text. Full-text search, when there is an index, goes through `ranked`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TextMatch {

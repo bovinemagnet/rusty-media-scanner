@@ -34,7 +34,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 5. **Shutdown.** The window drops the `Database` when it closes. That is safe in this slice because no files move while it is open. Import and restore from the window (P2.4) must close it first (`Database::close`), as the harness does.
 
 6. **Columns and sorts (P2.2, second slice).** The table follows MyMediaScanner's `collection_table_view.dart` and `collection_provider.dart`:
-   - **Columns:** Title, Artist / Director, Type, Format, Barcode, Added and Rating, plus Year after Type. MyMediaScanner sorts by year from a menu, not a column. The Year column stands in for that menu until the cover grid, which needs a sort control of its own, brings one.
+   - **Columns:** Title, Artist / Director, Type, Format, Barcode, Added and Rating, plus Year after Type. MyMediaScanner sorts by year from a menu, not a column. The Year column came in as a stand-in for that menu. The menu now exists (decision 9), and the column stays: the year is worth seeing in the table.
    - **Default sort:** Added, newest first. Kit cycles a header through descending, ascending and back to no arrow. No arrow means MyMediaScanner's default, newest first. When the columns are rebuilt (a text-size change), the arrow shows on Added again: the same sort, now marked. Kit's first click sorts descending, where Flutter's sorts ascending.
    - **Sort rules:** text compares lower-cased, a missing year or rating reads as 0, and the media type sorts by its Dart enum name (book, film, game, music, tv, unknown). Ties go to the item ID, so rows never jump; MyMediaScanner's sort isn't stable. Comparison is by code point, where Dart compares UTF-16 code units; the two orders differ only for characters outside the Basic Multilingual Plane. Lower-casing uses Rust's Unicode rules, which can differ from Dart's for a few characters.
    - **A deliberate difference:** MyMediaScanner's Artist / Director and Format headers set `subtitle` and `format`, which its sort doesn't handle, so they sort by date added. Here they sort by their own text. Raising this with MyMediaScanner is the owner's call. The same headers also leave its sort menu with a value that isn't one of its items, which a debug build may reject.
@@ -62,6 +62,12 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **Deliberate difference:** "Clear facets" empties the year boxes. From its code, MyMediaScanner's keep showing the old years, because `initialValue` is only read once (not checked in the app).
    - **Adding a demo item** clears the facets too, so they can't hide the new item.
    - **Not in this slice:** saved searches, which need a place to be stored, and Lent out, Ripped and rip status, which need the other tables (owner: later).
+9. **A sort control, as MyMediaScanner's (P2.2, fifth slice).** A menu (Date Added, Title, Year, Rating) and a direction button, from `sort_selector.dart`. They sit on the line under the search row, with the active filters, so they will serve the cover grid too.
+   - **A new field keeps the direction**, as in MyMediaScanner's `setSort`: going from newest first to Title gives Z to A.
+   - **The control and the headers agree.** Both are drawn from the query. Kit keeps its own copy of the header arrows, so a sort from the menu rebuilds the columns (`CollectionRows::sort_by`), at the widths on screen so that dragged ones survive. A text-size change still resets them.
+   - **A header can sort by a field the menu doesn't offer** (Artist / Director, Type, Format). The button then names that field and the menu ticks nothing. MyMediaScanner's dropdown is left with a value that isn't one of its items there (decision 6).
+   - A full-text search still ignores the sort (decision 7).
+   - **Seen on the way, not changed:** at 800×500 and 160% text, the title row's Help and Light / dark buttons run past the window's right edge. F1 still opens the help.
 
 ## Consequences and tests
 
@@ -70,6 +76,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 - **Storage:** the summaries test also checks `date_added` and `user_rating`.
 - **Search:** storage `search_ids_follow_mymediascanners_full_text_search` (rank order, prefix only on the last word, accents, punctuation, no barcode, quotes); domain `search_takes_mymediascanners_three_paths`; UI `library_search_follows_mymediascanners_full_text_search` ("Fixture" gives the 6 owned items in rank order, "nandu" the novel, a barcode nothing, "m" 4 titles; the library's hint) and `a_search_that_cannot_run_says_so` (a mutation that hides the error fails it). The real window ranks "Fixture" the same way.
 - **Facets:** domain `facets_filter_as_mymediascanner_does`, `facet_genres_are_those_of_the_type_in_darts_order`, `facet_labels_read_as_mymediascanners` and `years_are_read_as_dart_reads_an_int` (mutations of a bound, the genre order and the trimming each fail one); storage, the genres in the summaries test; UI `more_filters_narrow_a_library_as_mymediascanners_facets_do`, `more_filters_stay_reachable_in_a_small_window_at_large_text`, `active_filters_leave_the_search_row_usable_in_a_small_window`, `more_filters_show_what_is_chosen_and_work_from_the_keyboard` and the add-item test.
+- **Sort control:** UI `the_sort_menu_orders_the_collection_as_mymediascanners_does` (the choices, the kept direction, the header following the menu and the menu following a header, a dragged width, and the keyboard). Mutations fail it: not rebuilding the columns, and losing the widths. `active_filters_leave_the_search_row_usable_in_a_small_window` also checks the control and the table's height at 800×500 and 160% text.
 - **Formatting:** `dates_added_read_as_mymediascanner_shows_them` (UTC and UTC−8, and an unrepresentable date); `ratings_show_one_decimal_as_mymediascanner_does`, with the expected values checked against Dart 3.
 - **UI** (`--features ui-tests`):
   - an imported fixture shows 6 items, no demo label or demo controls, and the search finds `Ünïcødé`;
@@ -86,7 +93,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 
 ## Open
 
-- P2.2: the cover grid with a sort control, and saved searches. The lent and ripped filters come with their features. Paging waits for the P2.5 measurements: MyMediaScanner loads the whole collection and sorts in memory.
+- P2.2: the cover grid, and saved searches. The lent and ripped filters come with their features. Paging waits for the P2.5 measurements: MyMediaScanner loads the whole collection and sorts in memory.
 - P2.3: add, edit, soft delete and restore from the window, through `logged_change`.
 - P2.4: import and restore from the window, the unsupported-version screen, and the default data folder.
 - P2.1: the logging framework (moved from Phase 1).

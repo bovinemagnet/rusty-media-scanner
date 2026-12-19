@@ -41,6 +41,8 @@ The first build downloads and compiles the dependencies, so it takes a while.
 * *Table:* the matching items. The columns are Title, Artist / Director, Type, Year, Format, Barcode, Added and Rating. You can resize and drag the columns.
 ** Every column except Barcode sorts from its header. The table starts sorted by Added, newest first, which is MyMediaScanner's default, and the Added header shows a descending arrow.
 ** One header click sorts descending, a second sorts ascending, and a third clears the arrow and returns to newest first.
+** A sort control sits at the right of the line under the search row, and the active filters share that line on the left. The button, for example "Sort: Date Added", opens a menu with Date Added, Title, Year and Rating, with the current one ticked. These are MyMediaScanner's four choices. The arrow button beside it switches between ascending and descending, and choosing a field keeps the direction, as in MyMediaScanner.
+** The control and the headers stay in step: sorting from one updates the other. After a third header click, the headers show no arrow and the button reads "Sort: Date Added". A header can sort by a field the menu doesn't offer (Artist / Director, Type or Format). The button then names that field and nothing in the menu is ticked. Sorting from the menu keeps the column widths you dragged.
 ** Text sorts in lower case. A missing year or rating sorts as 0. The type sorts by its stored name: book, film, game, music, tv, unknown.
 ** Added shows the date in English, such as "Dec 6, 2025", in the computer's local time zone. Rating shows a star and one decimal, such as "★ 4.5", and is blank when there is no rating.
 ** A dragged column keeps its cells and its sort. Column widths grow with the text size, and changing the text size resets widths you dragged.
@@ -82,7 +84,7 @@ The sidebar footer says "Your library" and "Read-only for now".
 * The library is loaded once, in the background.
 * Search works as MyMediaScanner's collection search does. The search box hint is "Search collection…".
 ** Text of two or more characters uses the library's full-text index. It searches title, Artist / Director, description, publisher and genres, but not the barcode.
-** Results come best match first, and the chosen column sort is ignored while you search. The sort applies again when you clear the search. The media-type filter still applies.
+** Results come best match first, and the chosen sort (from the menu or a header) is ignored while you search. The sort applies again when you clear the search. The media-type filter still applies.
 ** Each word must match from its start, and only the last word may be a prefix. So "nand" finds "Ñandú", but "fix album" finds nothing. Accents are ignored, so "nandu" also finds "Ñandú". A word made only of punctuation is ignored.
 ** One character matches anywhere inside the title only, and the chosen sort applies.
 ** If the search cannot run, for example in a damaged library, the window shows "The search couldn't run: …" as an alert instead of rows. The next query clears it.

@@ -16,6 +16,7 @@ Framework-independent read models and rules.
 `catalogue.rs` holds `MediaSummary`, `MediaType`, `CollectionQuery` and the `query` and `selected_row` functions.
 `Facets` holds the "More filters" choices (year bounds, minimum rating and genres), with `admits` and `summary`. `facet_genres`, `parse_year` (which matches Dart's `int.tryParse`) and `MIN_RATINGS` support it. `CollectionQuery.facets` is applied by both `query` and `ranked`, so filters run after the search and keep the best-match order.
 `SortField` is DateAdded (the default, descending), Title, Creator, MediaType, Format, Year or UserRating.
+`SortField::MENU` lists MyMediaScanner's four menu choices (Date Added, Title, Year and Rating), and `SortField::label` gives the name the sort button shows.
 `MediaSummary` carries `date_added` (Unix milliseconds) and `user_rating`.
 This crate must never depend on GPUI, a database driver, HTTP clients or platform SDKs.
 `secrets.rs` is the port for secure storage.
@@ -254,6 +255,9 @@ The GPUI composition root and user interface.
 `collection_table.rs` holds `CollectionRows`, the table delegate, and `Source`, which says where the rows come from: `Demo { count }` or `Library(path)`.
 The genre list for the filters dialog is worked out with the rows on the background executor, never in `render`.
 `media_items::summaries` reads `genres` as the strings of a JSON array; anything else, including invalid JSON, reads as none.
+`CollectionRows::sort_by` sorts from the sort menu and `set_text_scale` rescales the columns.
+GPUI Kit caches the header arrows and widths, so both rebuild the columns. `sort_by` keeps the widths on screen, including dragged ones; `set_text_scale` resets them.
+`CatalogueApp::sort_control` in `app.rs` draws the sort button, its menu and the direction button on the line under the search row, beside the active filters. The control and the headers stay in step.
 The delegate tracks the columns in on-screen order (`move_column`), so a dragged column keeps its cells and its sort.
 Dates are formatted with jiff in the system time zone, which is captured once at start-up.
 `CollectionRows::load` runs `DataDir::open` and then `media_items::summaries` on the background executor, because `Database::call` blocks.
