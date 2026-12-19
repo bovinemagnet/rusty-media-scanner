@@ -1,6 +1,6 @@
 use crate::{
     collection_grid::{self, CollectionGrid},
-    collection_table::{CollectionRows, Source},
+    collection_table::{Change, CollectionRows, Source, trashed_label},
 };
 use gpui_kit::base::{TestSupportExt, actions as keys};
 use gpui_kit::component::{
@@ -16,9 +16,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Action, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
-    InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, ParentElement,
-    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, actions,
-    assets, div, img, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, NoAction,
+    ParentElement, Rems, Render, Role, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Window, actions, assets, div, img, prelude::FluentBuilder as _, px, uniform_list,
 };
 use scanner_domain::{
     barcode::{self, BarcodeType},
@@ -26,17 +26,31 @@ use scanner_domain::{
 };
 use std::{rc::Rc, sync::Arc};
 
-actions!(catalogue, [FocusSearch, ShowHelp, MoveToResults]);
+actions!(
+    catalogue,
+    [FocusSearch, ShowHelp, MoveToResults, DeleteItem]
+);
 
 const STRESS_ROWS: usize = 100_000;
+/// Kit's dialogs take Enter for themselves, whatever has the focus, so Enter on Cancel would confirm.
+/// In this key context Enter presses the focused button instead.
+const DIALOG_BUTTONS: &str = "DialogButtons";
+/// One item in the trash; it grows with the text.
+const TRASH_ROW: Rems = Rems(3.);
 
 /// `KeyBinding::load` resolves `secondary-` to Cmd on macOS and Ctrl elsewhere.
 pub fn bind_keys(cx: &mut gpui_kit::App) {
     let grid = collection_grid::CONTEXT;
-    let bindings: [(&str, Box<dyn Action>, &str); 12] = [
+    let bindings: [(&str, Box<dyn Action>, &str); 17] = [
         ("secondary-f", Box::new(FocusSearch), "CatalogueApp"),
         ("f1", Box::new(ShowHelp), "CatalogueApp"),
         ("down", Box::new(MoveToResults), "CatalogueApp > Input"),
+        ("enter", Box::new(NoAction), DIALOG_BUTTONS),
+        // MyMediaScanner's delete keys, only where a row or a card has the focus.
+        ("delete", Box::new(DeleteItem), "DataTable"),
+        ("backspace", Box::new(DeleteItem), "DataTable"),
+        ("delete", Box::new(DeleteItem), grid),
+        ("backspace", Box::new(DeleteItem), grid),
         // The grid has the keys Kit gives the table.
         ("left", Box::new(keys::SelectLeft), grid),
         ("right", Box::new(keys::SelectRight), grid),
@@ -264,10 +278,14 @@ impl CatalogueApp {
                 footer
                     .child(Label::new("Your library").id("library-label").text_sm())
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(Label::new("Read-only for now")),
+                        Button::new("open-trash")
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .label("Trash")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_trash(window, cx)),
+                            ),
                     )
             });
         v_flex()
@@ -290,17 +308,32 @@ impl CatalogueApp {
             .map(|&ix| &data.items[ix]);
         let panel = v_flex()
             .id("detail-panel")
+            .test_support()
             .size_full()
             .p_5()
             .gap_4()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(Label::new("ITEM DETAILS")),
-            );
+            .overflow_y_scroll();
         let demo = data.source.is_demo();
+        let panel = panel.child(
+            // In a narrow panel at large text sizes the button goes below the heading.
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(Label::new("ITEM DETAILS")),
+                )
+                .when(!demo && item.is_some(), |heading| {
+                    heading.child(Button::new("delete-item").small().label("Delete").on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.confirm_delete(window, cx);
+                        }),
+                    ))
+                }),
+        );
         if let Some(item) = item {
             panel
                 .when(demo, |panel| {
@@ -764,11 +797,167 @@ impl CatalogueApp {
         true
     }
 
+    /// MyMediaScanner's question before a delete, naming the item. Returns false if there is nothing
+    /// to delete: no selection, or the demo.
+    fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let table = self.table.read(cx);
+        let data = table.delegate();
+        let item = table
+            .selected_row()
+            .filter(|_| !data.source.is_demo())
+            .and_then(|row| data.rows.get(row))
+            .map(|&ix| &data.items[ix]);
+        let Some(item) = item else {
+            return false;
+        };
+        let (id, title) = (item.id.clone(), item.title.clone());
+        let view = cx.entity();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (view, id) = (view.clone(), id.clone());
+            dialog
+                .title(Label::new("Delete item?").id("delete-title"))
+                .child(
+                    Label::new(format!(
+                        "“{title}” will be removed from your collection. You can restore it from Trash."
+                    ))
+                    .id("delete-text")
+                    .text_sm(),
+                )
+                .footer(
+                    h_flex()
+                        .key_context(DIALOG_BUTTONS)
+                        .gap_2()
+                        .justify_end()
+                        .child(
+                            Button::new("delete-cancel")
+                                .label("Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("delete-confirm")
+                                .danger()
+                                .label("Delete")
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    view.update(cx, |app, cx| {
+                                        app.change(Change::Delete, id.clone(), cx);
+                                        // The Delete button goes away with the item.
+                                        window.focus(&app.results_focus(cx), cx);
+                                    });
+                                }),
+                        ),
+                )
+        });
+        true
+    }
+
+    fn change(&mut self, change: Change, id: String, cx: &mut Context<Self>) {
+        self.table
+            .update(cx, |table, cx| table.delegate_mut().change(change, id, cx));
+    }
+
+    fn clear_write_failure(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().write_failure = None;
+            cx.notify();
+        });
+    }
+
+    /// The deleted items, each with a way back. Deleting for good comes with P4.4.
+    fn open_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_write_failure(cx);
+        let view = cx.entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let app = view.read(cx);
+            let data = app.table.read(cx).delegate();
+            let count = data.trash.len();
+            let rows = view.clone();
+            dialog
+                .title(Label::new("Trash").id("trash-dialog-title"))
+                .child(
+                    v_flex()
+                        .id("trash")
+                        .key_context(DIALOG_BUTTONS)
+                        .gap_3()
+                        .children(data.write_failure.clone().map(|message| {
+                            div()
+                                .id("trash-error")
+                                .role(Role::Alert)
+                                .test_support()
+                                .aria_label(message.clone())
+                                .child(Label::new(message).text_sm().text_color(cx.theme().danger))
+                        }))
+                        .when(count == 0, |trash| {
+                            trash.child(
+                                Label::new(
+                                    "Nothing in trash. Deleted items appear here so you can restore them.",
+                                )
+                                .id("trash-empty")
+                                .text_sm(),
+                            )
+                        })
+                        .when(count > 0, |trash| {
+                            trash.child(
+                                uniform_list("trash-rows", count, move |range, _, cx| {
+                                    range.map(|ix| Self::trash_row(&rows, ix, cx)).collect()
+                                })
+                                .h(TRASH_ROW * count.min(6) as f32),
+                            )
+                        }),
+                )
+                .footer(
+                    h_flex().justify_end().child(
+                        Button::new("trash-done")
+                            .primary()
+                            .label("Done")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+                )
+        });
+    }
+
+    fn trash_row(view: &Entity<Self>, ix: usize, cx: &gpui_kit::App) -> impl IntoElement + use<> {
+        let data = view.read(cx).table.read(cx).delegate();
+        let item = &data.trash[ix];
+        let (view, id) = (view.clone(), item.id.clone());
+        h_flex()
+            .w_full()
+            .h(TRASH_ROW)
+            .gap_3()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        Label::new(item.title.clone())
+                            .id(("trash-title", ix))
+                            .text_sm()
+                            .truncate(),
+                    )
+                    .child(
+                        Label::new(trashed_label(item, &data.zone))
+                            .id(("trash-when", ix))
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate(),
+                    ),
+            )
+            .child(
+                Button::new(("trash-restore", ix))
+                    .small()
+                    .label("Restore")
+                    .accessibility_label(format!("Restore {}", item.title))
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |app, cx| app.change(Change::Restore, id.clone(), cx))
+                    }),
+            )
+    }
+
     fn show_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let about = if self.table.read(cx).delegate().source.is_demo() {
             "This window uses synthetic demo data only. No user data is opened or changed."
         } else {
-            "This window shows your library, read-only: nothing in it can be changed from here yet."
+            "This window shows your library. You can delete items and restore them from Trash; nothing else in it can be changed from here yet."
         };
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
@@ -796,6 +985,7 @@ impl Render for CatalogueApp {
         let data = self.table.read(cx).delegate();
         let demo = data.source.is_demo();
         let facet_summary = data.query.facets.summary();
+        let write_failure = data.write_failure.clone();
         let status = if data.failure.is_some() {
             "Library unavailable".to_string()
         } else {
@@ -817,6 +1007,11 @@ impl Render for CatalogueApp {
             .on_action(
                 cx.listener(|this, _: &MoveToResults, window, cx| this.move_to_results(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &DeleteItem, window, cx| {
+                if !this.confirm_delete(window, cx) {
+                    cx.propagate();
+                }
+            }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.sidebar(cx))
@@ -925,6 +1120,34 @@ impl Render for CatalogueApp {
                             .child(self.sort_control(cx))
                             .child(self.view_toggle(cx)),
                     )
+                    .children(write_failure.map(|message| {
+                        h_flex()
+                            .px_5()
+                            .pb_4()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("write-error")
+                                    .role(Role::Alert)
+                                    .test_support()
+                                    .aria_label(message.clone())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        Label::new(message).text_sm().text_color(cx.theme().danger),
+                                    ),
+                            )
+                            .child(
+                                Button::new("dismiss-error")
+                                    .small()
+                                    .label("Dismiss")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.clear_write_failure(cx);
+                                        // The button goes away with the message.
+                                        window.focus(&this.results_focus(cx), cx);
+                                    })),
+                            )
+                    }))
                     .child(
                         div().flex_1().min_h_0().child(
                             h_resizable("collection-split")
@@ -2323,6 +2546,478 @@ mod tests {
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
         })
         .unwrap();
+    }
+
+    /// The label of an element, or nothing if it isn't drawn.
+    fn label(window: &gpui_kit::Window, id: &'static str) -> Option<String> {
+        window
+            .try_find(id)
+            .and_then(|found| found.label().map(String::from))
+    }
+
+    /// A library of 400 numbered items, newest first by number, and its folder.
+    fn long_library() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let database = scanner_storage::DataDir::new(tmp.path().join("data"))
+            .open()
+            .unwrap();
+        database.call(|conn| {
+            for n in 0..400 {
+                let item = scanner_storage::NewMediaItem {
+                    barcode: "5099749534728".into(),
+                    barcode_type: "ean13".into(),
+                    media_type: "music".into(),
+                    title: format!("Album {n:03}"),
+                    ..Default::default()
+                };
+                scanner_storage::media_items::add(conn, &item, 1_000_000 - n).unwrap();
+            }
+        });
+        database.close().unwrap();
+        tmp
+    }
+
+    #[gpui_kit::test]
+    fn an_item_is_deleted_after_a_question_and_restored_from_the_trash(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let source = || Source::Library(tmp.path().join("data"));
+        let (handle, view) = mount_source(cx, source());
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("delete-item").is_none(), "nothing selected");
+            window.click("search", cx);
+            window.press("down", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("detail-title").value(),
+                Some("Fixture Legacy DVD")
+            );
+            window.click("delete-item", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("delete-title").value(), Some("Delete item?"));
+            assert_eq!(
+                window.find("delete-text").value(),
+                Some(
+                    "“Fixture Legacy DVD” will be removed from your collection. You can restore it from Trash."
+                )
+            );
+            window.click("delete-cancel", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            window.click("delete-item", cx);
+            window.render_frame(cx);
+            window.click("delete-confirm", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("5 items"));
+            assert!(
+                window.try_find("detail-empty").is_some(),
+                "the selection is cleared"
+            );
+            // The Delete button went away with the item, so focus must not be left on it.
+            assert_eq!(window.find("table").focused(), Some(true));
+            assert!(window.try_find("write-error").is_none());
+            window.press("down", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("detail-title").value(), Some("Fixture Game"));
+            window.click("open-trash", cx);
+            window.render_frame(cx);
+            // The last one deleted comes first; the film was deleted in MyMediaScanner.
+            assert_eq!(
+                window.find(("trash-title", 0usize)).value(),
+                Some("Fixture Legacy DVD")
+            );
+            let when = window
+                .find(("trash-when", 0usize))
+                .value()
+                .unwrap()
+                .to_string();
+            assert!(when.starts_with("UNKNOWN • Trashed "), "{when}");
+            assert_eq!(
+                window.find(("trash-title", 1usize)).value(),
+                Some("Fixture Film Sequel")
+            );
+            assert_eq!(
+                window.find(("trash-restore", 0usize)).label(),
+                Some("Restore Fixture Legacy DVD")
+            );
+            window.click(("trash-restore", 1usize), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            assert!(window.try_find(("trash-title", 1usize)).is_none());
+            window.click(("trash-restore", 0usize), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("7 items"));
+            assert_eq!(
+                window.find("trash-empty").value(),
+                Some("Nothing in trash. Deleted items appear here so you can restore them.")
+            );
+            // Its Restore button went away too; Esc must still close the dialog.
+            window.press("escape", cx);
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("trash-title").is_none());
+            assert!(window.try_find("trash-empty").is_none(), "Esc closed it");
+            window.click("search", cx);
+            window.input("sequel", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                window.find("collection-status").label(),
+                Some("1 items"),
+                "a restored item is searchable"
+            );
+            window.press("down", cx);
+            window.press("delete", cx);
+            window.render_frame(cx);
+            window.click("delete-confirm", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("collection-status").label(), Some("0 items"));
+        });
+        // It is all in the database: a second window on the folder shows the same.
+        drop(view);
+        cx.update_window(handle.into(), |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        let (handle, _) = mount_source(cx, source());
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            window.click("open-trash", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find(("trash-title", 0usize)).value(),
+                Some("Fixture Film Sequel")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn delete_and_backspace_ask_only_from_the_results(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        let asks = |window: &gpui_kit::Window| window.try_find("delete-title").is_some();
+        for view in ["view-table", "view-grid"] {
+            turn(cx, handle, |window, cx| {
+                window.click(view, cx);
+                window.click("search", cx);
+                window.press("down", cx);
+            });
+            for key in ["delete", "backspace"] {
+                turn(cx, handle, |window, cx| {
+                    window.press(key, cx);
+                    window.render_frame(cx);
+                    assert!(asks(window), "{key} in {view}");
+                    window.press("escape", cx);
+                });
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_secs(1));
+                turn(cx, handle, |window, cx| {
+                    assert!(!asks(window));
+                    // Focus is back in the results, so the next key works.
+                    window.press("down", cx);
+                });
+            }
+            turn(cx, handle, |window, cx| {
+                window.press("escape", cx);
+                window.press("delete", cx);
+                window.render_frame(cx);
+                assert!(!asks(window), "nothing is selected in {view}");
+            });
+        }
+        // In the search box they edit the text, even with an item selected.
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+            window.click("search", cx);
+            window.input("ab", cx);
+            window.press("backspace", cx);
+            window.press("delete", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("search").value(), Some("a"));
+            assert!(!asks(window));
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+        });
+    }
+
+    /// Tabs until `id` has the focus.
+    fn tab_to(
+        window: &mut gpui_kit::Window,
+        id: impl Into<gpui_kit::ElementId>,
+        cx: &mut gpui_kit::App,
+    ) {
+        let id = id.into();
+        for _ in 0..60 {
+            window.render_frame(cx);
+            if window
+                .try_find(id.clone())
+                .is_some_and(|found| found.focused() == Some(true))
+            {
+                return;
+            }
+            window.press("tab", cx);
+        }
+        panic!("Tab never reached {id:?}");
+    }
+
+    #[gpui_kit::test]
+    fn deleting_and_restoring_work_with_the_keyboard_alone(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        let second = std::time::Duration::from_secs(1);
+        turn(cx, handle, |window, cx| {
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+            tab_to(window, "delete-item", cx);
+            // The delete keys belong to the results, not to every control.
+            window.press("backspace", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("delete-title").is_none());
+            window.press("space", cx);
+            tab_to(window, "delete-confirm", cx);
+            window.press("space", cx);
+        });
+        cx.executor().advance_clock(second);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("5 items"));
+            assert_eq!(
+                window.find("table").focused(),
+                Some(true),
+                "focus went with the Delete button"
+            );
+            // Enter presses the button that has the focus, and that is Cancel at first.
+            window.press("down", cx);
+            window.press("delete", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("delete-cancel").focused(), Some(true));
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(second);
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("delete-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("5 items"));
+            window.press("delete", cx);
+            tab_to(window, "delete-confirm", cx);
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(second);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("4 items"));
+            assert_eq!(window.find("table").focused(), Some(true));
+            tab_to(window, "open-trash", cx);
+            window.press("space", cx);
+        });
+        // Restoring the bottom one leaves nothing in its place: Tab must stay in the dialog.
+        turn(cx, handle, |window, cx| {
+            tab_to(window, ("trash-restore", 2usize), cx);
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find(("trash-restore", 2usize)).is_none());
+            window.press("tab", cx);
+            window.render_frame(cx);
+            let inside = window.find("trash-done").focused() == Some(true)
+                || (0..2usize).any(|ix| window.find(("trash-restore", ix)).focused() == Some(true));
+            assert!(inside, "Tab left the dialog");
+        });
+        for left in (0..2usize).rev() {
+            turn(cx, handle, |window, cx| {
+                tab_to(window, ("trash-restore", 0usize), cx);
+                window.press(if left == 1 { "enter" } else { "space" }, cx);
+            });
+            turn(cx, handle, |window, _| {
+                assert!(window.try_find(("trash-restore", left)).is_none());
+                if left > 0 {
+                    let next = window.find(("trash-restore", 0usize));
+                    assert_eq!(next.focused(), Some(true), "focus is on the next item");
+                }
+                assert_eq!(window.try_find("trash-empty").is_some(), left == 0);
+            });
+        }
+        turn(cx, handle, |window, cx| window.press("escape", cx));
+        cx.executor().advance_clock(second);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("trash-empty").is_none(), "Esc closed it");
+            assert_eq!(window.find("collection-status").label(), Some("7 items"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn restore_stays_in_reach_beside_a_long_title_at_large_text(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let database = scanner_storage::DataDir::new(&data).open().unwrap();
+        database.call(|conn| {
+            for title in ["Short", &"A title that can't fit on one line ".repeat(5)] {
+                let item = scanner_storage::NewMediaItem {
+                    title: title.into(),
+                    media_type: "film".into(),
+                    ..Default::default()
+                };
+                let id = scanner_storage::media_items::add(conn, &item, 1).unwrap();
+                scanner_storage::media_items::add(conn, &item, 2).unwrap();
+                scanner_storage::media_items::soft_delete(conn, &id, 3).unwrap();
+            }
+        });
+        database.close().unwrap();
+        let (handle, _) = mount_source(cx, Source::Library(data));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            for _ in 0..6 {
+                window.click("text-larger", cx);
+                window.render_frame(cx);
+            }
+            window.click("search", cx);
+            window.press("down", cx);
+            window.render_frame(cx);
+            let (panel, delete) = (
+                window.find("detail-panel").bounds(),
+                window.find("delete-item").bounds(),
+            );
+            assert!(delete.right() <= panel.right(), "{delete:?} in {panel:?}");
+            window.click("open-trash", cx);
+        });
+        turn(cx, handle, |window, _| {
+            let done = window.find("trash-done").bounds();
+            for ix in 0..2usize {
+                let restore = window.find(("trash-restore", ix)).bounds();
+                assert!(
+                    (restore.right() - done.right()).abs() < px(1.),
+                    "Restore {ix} isn't at the dialog's edge: {restore:?}, Done is at {done:?}"
+                );
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_has_nothing_to_delete(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+            window.press("delete", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("detail-title").is_some());
+            for library_only in ["delete-title", "delete-item", "open-trash"] {
+                assert!(window.try_find(library_only).is_none(), "{library_only}");
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_change_that_cannot_be_saved_says_so_and_changes_nothing(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let database = scanner_storage::DataDir::new(&data).open().unwrap();
+        database
+            .call(|conn| {
+                conn.execute_batch(
+                    "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+                     BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+                )
+            })
+            .unwrap();
+        database.close().unwrap();
+        let (handle, _) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+            window.press("delete", cx);
+            window.render_frame(cx);
+            window.click("delete-confirm", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                label(window, "write-error").as_deref(),
+                Some("The item couldn't be deleted: log unavailable")
+            );
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            assert_eq!(
+                window.find("detail-title").value(),
+                Some("Fixture Legacy DVD"),
+                "the item stays, still selected"
+            );
+            window.click("dismiss-error", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("write-error").is_none());
+            window.click("open-trash", cx);
+            window.render_frame(cx);
+            window.click(("trash-restore", 0usize), cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                label(window, "trash-error").as_deref(),
+                Some("The item couldn't be restored: log unavailable")
+            );
+            assert!(window.try_find(("trash-title", 0usize)).is_some());
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn deleting_far_down_a_long_list_keeps_your_place(cx: &mut TestAppContext) {
+        let tmp = long_library();
+        let (handle, app) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        for view in ["view-table", "view-grid"] {
+            turn(cx, handle, |window, cx| {
+                window.click(view, cx);
+                window.click("search", cx);
+                app.update(cx, |app, cx| {
+                    app.table
+                        .update(cx, |table, cx| table.set_selected_row(200, cx))
+                });
+                window.press("down", cx);
+            });
+            turn(cx, handle, |window, cx| {
+                // Moving brings the selected item into view.
+                window.press("up", cx);
+                window.press("delete", cx);
+                window.render_frame(cx);
+                window.click("delete-confirm", cx);
+            });
+            turn(cx, handle, |window, cx| {
+                assert!(window.try_find("detail-empty").is_some());
+                let visible = if view == "view-grid" {
+                    (0..400usize)
+                        .filter(|&ix| {
+                            window
+                                .try_find(("card", ix))
+                                .is_some_and(|card| card.visible())
+                        })
+                        .collect::<Vec<_>>()
+                } else {
+                    let rows = app.read(cx).table.read(cx).visible_range().rows().clone();
+                    rows.collect()
+                };
+                assert!(
+                    visible.iter().any(|ix| (190..200).contains(ix)),
+                    "{view} jumped to {visible:?}"
+                );
+            });
+        }
+        // A new search still starts at the top.
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.input("album", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.find(("card", 0usize)).visible());
+        });
     }
 
     #[gpui_kit::test]

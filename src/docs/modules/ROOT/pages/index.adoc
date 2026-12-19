@@ -21,13 +21,14 @@ Phase 1 (the Rust foundation and data safety) is closed, and Phase 2 (the offlin
 Phase 0, the GPUI feasibility prototype, is still open: it is waiting only for the owner's last manual checks (an unplug check and VoiceOver).
 
 Phase 1 built the `scanner-storage` crate: SQLite storage, importing MyMediaScanner backups, an import preview, backup and restore, and a command-line harness, `rms-storage`.
-The desktop window is still the prototype, because storage is not wired into it yet.
+The desktop window can show an imported library and, for now, change it in only one way: you can delete an item and restore it from Trash.
 
 [IMPORTANT]
 ====
 By default the window shows synthetic demo data, labelled as such.
-Started with `--data-dir`, it shows a library that was imported into a separate Rusty Media Scanner data folder, read-only.
-It never opens or changes MyMediaScanner's own data, and nothing is saved from the window yet.
+Started with `--data-dir`, it shows a library that was imported into a separate Rusty Media Scanner data folder.
+It never opens or changes MyMediaScanner's own data.
+The window can delete an item (a soft delete, so it can be restored from Trash) and restore it. Nothing else can be changed from the window yet.
 A MyMediaScanner backup is imported with the developer harness, `rms-storage`; importing from the window arrives later in Phase 2.
 ====
 

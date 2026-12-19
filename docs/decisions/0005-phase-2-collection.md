@@ -17,7 +17,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 2. **Demo data and a library are never mixed.**
    - The source is an enum in the desktop crate, `collection_table::Source`: `Demo { count }` or `Library(path)`.
    - In library mode:
-     - the demo label, the stress toggle, the add-item button and the demo artwork are absent, and the footer says "Your library · Read-only for now";
+     - the demo label, the stress toggle, the add-item button and the demo artwork are absent, and the footer says "Your library" (and "Read-only for now" until decision 11, which put Trash there);
      - a library that can't be opened shows the storage error's message (`library-error`, an alert) and the status "Library unavailable", never demo rows.
    - No port trait yet: there is one consumer and one implementation. A domain port arrives when a second source or test double needs it (owner, 2026-12-19: port traits with their features).
 3. **The library loads once, in the background, and queries run in memory.**
@@ -77,6 +77,19 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **The table stays the starting view** until cards have covers. MyMediaScanner starts with the grid and remembers the choice. Remembering it here waits for the saved window settings (P2.5), like the text size.
    - **Not in this slice:** the Lent, Ripped and TMDB badges and the card's context menu, which need their features.
    - **Icons:** GPUI Kit bundles about 100 of its icons. Any other name compiles and then draws as nothing, which only a real-window screenshot showed. `icons.rs` adds the ones the app needs, under test.
+11. **The first change from the window: delete, and restore from Trash (P2.3, first slice).**
+   - **Why together.** Without the trash, an item deleted from the window could only be brought back with a developer tool.
+   - **Delete** is in the detail panel, and on Delete and Backspace in the table and the grid (MyMediaScanner's keys, which it has in its table only). In the search box those keys edit the text. The question is MyMediaScanner's "Delete item?", but it names the item and says it can be restored.
+   - **Trash** lists the deleted items, the last one deleted first, with MyMediaScanner's line ("FILM • Trashed Dec 18, 2026 6:14 AM"). MyMediaScanner has it under Settings; here it is in the sidebar until there are settings. Deleted wishlist items are listed too, as in MyMediaScanner. The collection leaves the wishlist out, so restoring one doesn't show it there.
+   - **Sync log.** A delete is logged with the full row. A restore is logged as an update with the full row, as `MediaItemRepositoryImpl.restore` does. Unlike MyMediaScanner, restoring an item that isn't deleted changes and logs nothing.
+   - **Saving.** `CollectionRows::change` runs the write on the database worker from the background executor, then reads the whole library again. Nothing on screen changes before the save. A failure is an alert in the window and in Trash, and the item stays.
+   - **Your place.** The selection is cleared after a delete, as in MyMediaScanner's detail panel, and the list stays where it is. A new search, filter or sort still starts at the top.
+   - **Enter.** Kit's dialogs take Enter for themselves, so Enter on a focused Cancel confirmed the delete. A real-window screenshot showed it; the first tests had accepted it. In the `DialogButtons` key context Enter now presses the focused button, and Cancel has the focus first. The add-item and filter dialogs still have Kit's behaviour: Enter on Cancel adds the demo item. Fix that with the real add form.
+   - **Not in this slice:**
+     - "Delete forever": MyMediaScanner doesn't log it, and purging is P4.4;
+     - the TMDB mirror: MyMediaScanner also removes a deleted film from the linked TMDB account when that is switched on. That is network work and comes with its feature;
+     - undo, which MyMediaScanner doesn't have here either;
+     - logging: a failed change is shown in the window only. The framework (P2.1) was meant to come with the first change; it is the next slice instead.
 
 ## Consequences and tests
 
@@ -87,6 +100,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 - **Facets:** domain `facets_filter_as_mymediascanner_does`, `facet_genres_are_those_of_the_type_in_darts_order`, `facet_labels_read_as_mymediascanners` and `years_are_read_as_dart_reads_an_int` (mutations of a bound, the genre order and the trimming each fail one); storage, the genres in the summaries test; UI `more_filters_narrow_a_library_as_mymediascanners_facets_do`, `more_filters_stay_reachable_in_a_small_window_at_large_text`, `active_filters_leave_the_search_row_usable_in_a_small_window`, `more_filters_show_what_is_chosen_and_work_from_the_keyboard` and the add-item test.
 - **Sort control:** UI `the_sort_menu_orders_the_collection_as_mymediascanners_does` (the choices, the kept direction, the header following the menu and the menu following a header, a dragged width, and the keyboard). Mutations fail it: not rebuilding the columns, and losing the widths. `active_filters_leave_the_search_row_usable_in_a_small_window` also checks the control and the table's height at 800×500 and 160% text.
 - **Grid:** unit tests of the layout (worked out by hand from Flutter's code), the key moves and the card label; `every_icon_the_app_draws_is_bundled`; UI `the_grid_shows_the_same_items_and_keeps_the_selection`, `the_grid_is_worked_from_the_keyboard`, `the_grid_draws_only_the_cards_in_view` (100,000 items), `the_grid_scrolls_with_the_wheel_and_keeps_the_selection_in_view`, `the_grid_says_why_it_is_empty`, `a_library_that_cannot_be_opened_shows_why_in_the_grid_too` and `the_grid_stays_usable_in_a_small_window_at_large_text`. Eleven mutations each fail a test. `tests/real-window/check.py` now covers the grid (90 steps). VoiceOver hasn't been tried on it, and scrolling frame times are not measured yet (P2.5, N04).
+- **Delete and restore:** storage `restoring_an_item_logs_an_update_and_puts_it_back_in_search_once` and `the_trash_lists_deleted_items_newest_first`; UI `an_item_is_deleted_after_a_question_and_restored_from_the_trash` (including a second window on the same folder), `delete_and_backspace_ask_only_from_the_results`, `deleting_and_restoring_work_with_the_keyboard_alone`, `a_change_that_cannot_be_saved_says_so_and_changes_nothing`, `deleting_far_down_a_long_list_keeps_your_place`, `restore_stays_in_reach_beside_a_long_title_at_large_text` and `the_demo_has_nothing_to_delete`. Eleven mutations each fail a test. `tests/real-window/check.py` now also deletes and restores in a temporary imported library, starts the app again and checks the `sync_log` rows (132 steps in all).
 - **Formatting:** `dates_added_read_as_mymediascanner_shows_them` (UTC and UTC−8, and an unrepresentable date); `ratings_show_one_decimal_as_mymediascanner_does`, with the expected values checked against Dart 3.
 - **UI** (`--features ui-tests`):
   - an imported fixture shows 6 items, no demo label or demo controls, and the search finds `Ünïcødé`;
@@ -99,11 +113,11 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
   - The existing interaction tests pass. One keyboard test now expects newest first, so Kind of Blue comes before Homogenic. `tests/real-window/check.py` still passes against the demo (74 steps), and a real-window screenshot of the imported fixture shows the new columns.
 - **Argument parsing:** `the_demo_runs_unless_a_data_folder_is_given`.
 - **Mutation check:** showing the demo footer in library mode fails 2 tests.
-- This slice makes no change from the window, so it claims no persistence from the UI and no parity with MyMediaScanner's collection screen.
+- The first slice made no change from the window, so it claimed no persistence from the UI and no parity with MyMediaScanner's collection screen.
 
 ## Open
 
-- P2.2: covers in the grid and the detail panel, and saved searches. The lent and ripped filters come with their features. Paging waits for the P2.5 measurements: MyMediaScanner loads the whole collection and sorts in memory.
-- P2.3: add, edit, soft delete and restore from the window, through `logged_change`.
+- P2.2: covers in the grid and the detail panel. Saved searches are P4.1 in the plan, so they are no longer listed here. The lent and ripped filters come with their features. Paging waits for the P2.5 measurements: MyMediaScanner loads the whole collection and sorts in memory.
+- P2.3: add and edit from the window, and the rest of the detail panel (rating, review and the other fields).
 - P2.4: import and restore from the window, the unsupported-version screen, and the default data folder.
-- P2.1: the logging framework (moved from Phase 1).
+- P2.1: the logging framework (moved from Phase 1), next.
