@@ -66,7 +66,13 @@ The library-mode tests cover these cases:
 * `restore_stays_in_reach_beside_a_long_title_at_large_text` checks the Delete and Restore buttons in an 800×500 window at 160% text.
 * `the_demo_has_nothing_to_delete` checks that the demo has no Delete button, Trash or question.
 * `a_change_that_cannot_be_saved_says_so_and_changes_nothing` makes the log write fail with a trigger, and checks the message, that nothing changes and that Dismiss clears it.
+* `the_log_says_what_changed_by_id_and_never_by_title` checks that a delete and a restore are logged by item ID and that no title is in the log.
+* `failures_are_logged_without_the_users_text` checks that a failed change and a failed search are logged with an error code and no quoted text.
+* `a_library_that_cannot_be_opened_is_logged_without_its_folder` checks that the log says the library could not be opened, and does not name the folder.
 * `deleting_far_down_a_long_list_keeps_your_place` checks that a delete keeps the list where it was, in both views, and that a new search starts at the top.
+
+The UI tests capture the log of their own thread with `logging::tests::capture()`.
+The unit tests in `logging.rs` check that the app logs from `info` and everything else from `warn`, that an event stays on one line and hides the home folder and a `Secret`, that a panic is logged by its place only, that the file is kept between runs and its size is limited, and that a log that can't be written is given up quietly.
 
 Unit tests also cover the cell text:
 
@@ -85,6 +91,7 @@ The tests use temporary directories only.
 They only ever copy the committed snapshot `tests/fixtures/flutter-schema-26-populated/snapshot.sqlite` and never open it in place.
 
 * `restoring_an_item_logs_an_update_and_puts_it_back_in_search_once` (in `repository.rs`) checks that `restore` logs an update with the full row and `deleted` 0, does nothing to a live or unknown item, and leaves the item in search once.
+* `errors_are_written_to_the_log_without_what_they_quote` (in `repository.rs`) checks that `StorageError::for_log` gives an error code and fixed words, and leaves out the search text, the value or the statement that SQLite quotes.
 * `the_trash_lists_deleted_items_newest_first` (in `repository.rs`) checks the order, and that a deleted wishlist item is listed.
 * Edits (rename, a no-op update, soft delete and restore) leave the full-text index equal to a freshly built one, compared word by word with `fts5vocab`. A library damaged by the old triggers is repaired when it opens, and a schema-1 backup is repaired when it is restored (staged, activated and opened). A damaged index in a MyMediaScanner backup is not imported, and the import test checks the staged file read-only before anything opens it.
 
@@ -221,7 +228,7 @@ The script has 132 steps (139 when it takes screenshots), which cover these beha
 * The 100,000-row stress toggle works, and the table scrolls to the end of the 100,000 rows.
 * The keyboard path of the add-item dialog works: Enter on an empty form shows the error with the alert role, Tab moves to Barcode, and Enter adds the item.
 * "Larger text" raises the in-app text size to its maximum of 160%, and the window stays usable.
-* On a real library, a temporary import of the schema 26 fixture, deleting with the keyboard and with the button, Enter on Cancel, Trash and restoring all work, and the window shows the right counts. The script then starts the app again on the same folder and checks that the deleted item is still in Trash and the restored one is back. Last, it reads the database and checks that `sync_log` holds two deletes and an update for the items changed, in that order.
+* On a real library, a temporary import of the schema 26 fixture, deleting with the keyboard and with the button, Enter on Cancel, Trash and restoring all work, and the window shows the right counts. The script then starts the app again on the same folder and checks that the deleted item is still in Trash and the restored one is back. Last, it reads the database and checks that `sync_log` holds two deletes and an update for the items changed, in that order. After both runs it also reads `logs/rusty-media-scanner.log` and checks its events (two starts, the two library openings with their counts, two deletes and a restore by item ID) and that no fixture title, data folder or home folder is in it.
 * The system clipboard works in both directions.
 The script puts a marker on the macOS pasteboard, and pasting it with ⌘V shows it in the search field.
 It then copies text from the search field with ⌘C, and the macOS pasteboard holds that text.

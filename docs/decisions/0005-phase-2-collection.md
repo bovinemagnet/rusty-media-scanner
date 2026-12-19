@@ -97,7 +97,12 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **In the writer.** An event stays on one line, so logged text can't look like another event, and the home folder is written as `~`.
    - **Where the calls are.** In the app, where a result is handled. The storage and domain crates don't log.
    - **Crates.** `tracing`, already in the build through Kit, and `tracing-subscriber` with only `fmt` and `tracing-log`. GPUI logs through `log` and Kit through `tracing`, and both arrive. This adds five crates to the lock file, all MIT. MyMediaScanner has no log to match: it prints network requests in debug builds only.
-   - **Not yet.** Removing credentials and tokens from URLs comes with the HTTP client. GPUI's and Kit's own warnings are kept as they word them, so check them again when the app starts opening URLs (GPUI logs a URL it can't open). The window doesn't say where the log is; that belongs with the settings.
+   - **Not yet.** Removing credentials and tokens from URLs comes with the HTTP client. GPUI's and Kit's own warnings are kept as they word them, so check them again when the app starts opening URLs (GPUI logs a URL it can't open). The window doesn't say where the log is; that belongs with the settings. `ImportError` and `SnapshotError` need their own `for_log` before P2.4 logs them.
+   - **Known limits.**
+     - GPUI's `log_err` and `detach_and_log_err` log an error's full text, so they must not be used on a storage result.
+     - A line is written on the thread that logs it, so a GPUI warning during a frame writes to the file on the main thread. Such warnings are rare.
+     - The `logs` folder is made before the library is checked, so a folder that is then refused has one too.
+     - Two windows on one folder each set the file aside for themselves, so one can go on adding to the `.old` file.
 
 ## Consequences and tests
 
