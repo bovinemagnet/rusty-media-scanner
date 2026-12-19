@@ -127,7 +127,7 @@ Primary key: `id`. Logged to `sync_log` as `media_item`. Soft-deleted rows stay 
 | `year` | INTEGER | yes |  | Calendar year |
 | `publisher` | TEXT | yes |  |  |
 | `format` | TEXT | yes |  |  |
-| `genres` | TEXT | no | `'[]'` | JSON array of strings, `[]` by default. Non-string elements are dropped on read; a non-array reads as `[]` |
+| `genres` | TEXT | no | `'[]'` | JSON array of strings, `[]` by default. Non-string elements are dropped on read; a non-array reads as `[]`. Invalid JSON also reads as `[]` here, where MyMediaScanner's decode would throw |
 | `extra_metadata` | TEXT | no | `'{}'` | Flat JSON object, `{}` by default; a non-object reads as `{}`. Keys vary by source: TMDB `tmdb_id` (int), `media_type` (`movie`&#124;`tv`); TVDB `tvdb_id`, `tvdb_slug`, `network`, `country`; books `authors` (list), `isbn10`, `isbn13`, `page_count`, `google_books_id`, `open_library_key`; music `artists` (list), `label`, `catalogue_number`, `discogs_release_id`, `musicbrainz_*` ids, `release_date`, `release_country`, `packaging`, `status`, `track_count`, `disc_count`, `track_listing` (list of `{position, title, duration or duration_ms}`); IGDB `igdb_id`, `developer`; GnuDB `gnudb_disc_id`, `gnudb_category`, `gnudb_track_titles`, `gnudb_album_notes`; TheAudioDB `theaudiodb_*`; form `resolution`. The list may be incomplete |
 | `source_apis` | TEXT | no | `'[]'` | JSON array of strings: `tmdb`, `tvdb`, `discogs`, `musicbrainz`, `google_books`, `open_library`, `upcitemdb`, `igdb`, `gnudb` |
 | `user_rating` | REAL | yes |  | 0–5 scale; TMDB conversion stores the TMDB rating ÷ 2 |

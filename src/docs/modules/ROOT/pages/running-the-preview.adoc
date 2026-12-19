@@ -35,7 +35,7 @@ The first build downloads and compiles the dependencies, so it takes a while.
 ** The genres offered are those of the items of the chosen media type. The search and the other filters are ignored. A chosen genre stays listed even if no item has it.
 ** "Clear facets" resets every filter and empties the year boxes. "Done" closes the dialog.
 ** Filters apply after the search, so full-text results keep their best-match order.
-** Active filters are summarised beside the button, for example "year · rating · genre×2".
+** Active filters are shown on their own line under the search row, for example "Filters: year · rating · genre×2".
 ** Adding a demo item clears the filters, as it already clears the search and media type.
 ** Not there yet: saved searches, and the Lent out, Ripped and rip-status filters.
 * *Table:* the matching items. The columns are Title, Artist / Director, Type, Year, Format, Barcode, Added and Rating. You can resize and drag the columns.

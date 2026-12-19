@@ -54,6 +54,8 @@ The library-mode tests cover these cases:
 * A dragged column keeps its cells and its sort.
 * `more_filters_narrow_a_library_as_mymediascanners_facets_do` checks that the year, rating and genre filters narrow a library as MyMediaScanner's do.
 * `more_filters_stay_reachable_in_a_small_window_at_large_text` checks the button and dialog in an 800×500 window at 160% text.
+* `more_filters_show_what_is_chosen_and_work_from_the_keyboard` checks that the chosen rating and genre are exposed as pressed, that Tab and Space choose a genre, and that Esc closes the dialog and the search shortcut still works.
+* `active_filters_leave_the_search_row_usable_in_a_small_window` checks an 800×500 window at 160% text with a year, a rating and two genres set.
 * The add-item visibility test also sets a year filter, which adding an item must clear.
 
 Unit tests also cover the cell text:

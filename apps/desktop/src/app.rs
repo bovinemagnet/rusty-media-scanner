@@ -772,11 +772,18 @@ impl Render for CatalogueApp {
                             ))
                             .child(Button::new("more-filters").label("More filters").on_click(
                                 cx.listener(|this, _, window, cx| this.open_filters(window, cx)),
-                            ))
-                            .when(!facet_summary.is_empty(), |bar| {
-                                bar.child(Label::new(facet_summary).id("facet-summary").text_sm())
-                            }),
+                            )),
                     )
+                    // On its own line: beside the buttons it left a small window at large text sizes.
+                    .when(!facet_summary.is_empty(), |content| {
+                        content.child(
+                            div().px_5().pb_4().child(
+                                Label::new(format!("Filters: {facet_summary}"))
+                                    .id("facet-summary")
+                                    .text_sm(),
+                            ),
+                        )
+                    })
                     .child(
                         div().flex_1().min_h_0().child(
                             h_resizable("collection-split")
@@ -1134,7 +1141,7 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
-            assert_eq!(window.find("facet-summary").value(), Some("year"));
+            assert_eq!(window.find("facet-summary").value(), Some("Filters: year"));
             window.click("add-item", cx);
             window.input("Test Pressing", cx);
             window.click("add-barcode", cx);
@@ -1811,7 +1818,7 @@ mod tests {
                 (
                     status.label().unwrap_or_default().to_string(),
                     summary
-                        .and_then(|s| s.value().map(String::from))
+                        .and_then(|s| s.value().map(|v| v.replace("Filters: ", "")))
                         .unwrap_or_default(),
                     genres,
                 )
@@ -1942,6 +1949,94 @@ mod tests {
                     "{id} outside the window at 160%: {bounds:?}"
                 );
             }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn active_filters_leave_the_search_row_usable_in_a_small_window(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("more-filters", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("from-year", cx);
+            window.input("1950", cx);
+            window.click(("min-rating", 1usize), cx);
+            window.click(("genre", 0usize), cx);
+            window.click(("genre", 1usize), cx);
+            window.click("filters-done", cx);
+        })
+        .unwrap();
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            for _ in 0..6 {
+                window.render_frame(cx);
+                window.click("text-larger", cx);
+            }
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("facet-summary").value(),
+                Some("Filters: year · rating · genre×2")
+            );
+            let view = window.bounds().size;
+            for id in ["search", "clear-search", "more-filters", "facet-summary"] {
+                let bounds = window.find(id).bounds();
+                assert!(
+                    bounds.right() <= view.width && bounds.size.width >= px(80.),
+                    "{id} cut off or squeezed at 160%: {bounds:?}"
+                );
+            }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn more_filters_show_what_is_chosen_and_work_from_the_keyboard(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("more-filters", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find(("min-rating", 0usize)).checked(), Some(true));
+            assert_eq!(window.find(("genre", 0usize)).checked(), Some(false));
+            // From year, To year, five ratings, then the first genre.
+            for _ in 0..7 {
+                window.press("tab", cx);
+                window.render_frame(cx);
+            }
+            assert_eq!(window.find(("genre", 0usize)).focused(), Some(true));
+            window.press("space", cx);
+            window.click(("min-rating", 1usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find(("genre", 0usize)).checked(), Some(true));
+            assert_eq!(window.find(("min-rating", 0usize)).checked(), Some(false));
+            assert_eq!(window.find(("min-rating", 1usize)).checked(), Some(true));
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("filters-title").is_none());
+            window.press("secondary-f", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("search").focused(), Some(true));
         })
         .unwrap();
     }
