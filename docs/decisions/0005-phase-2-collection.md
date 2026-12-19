@@ -68,6 +68,15 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **A header can sort by a field the menu doesn't offer** (Artist / Director, Type, Format). The button then names that field and the menu ticks nothing. MyMediaScanner's dropdown is left with a value that isn't one of its items there (decision 6).
    - A full-text search still ignores the sort (decision 7).
    - **Seen on the way, not changed:** at 800×500 and 160% text, the title row's Help and Light / dark buttons run past the window's right edge. F1 still opens the help.
+10. **A grid of cards, as MyMediaScanner's, without covers yet (P2.2, sixth slice).** Two buttons beside the sort control switch between the grid and the table (`collection_grid.rs`).
+   - **One state, two views.** The table's `TableState` stays the only owner of rows, query and selection, and the grid draws from it. The selected item, search, filters and sort carry over. New results bring the selected card into view, or the first one, as the table does.
+   - **Layout** follows Flutter's `SliverGridDelegateWithMaxCrossAxisExtent.getLayout` with MyMediaScanner's numbers: at most 200 px wide, 12 px gaps, 16 px padding, a 0.65 ratio. The columns depend on the space, so the list is built while the space is being laid out (`canvas`), not a frame later. Only the rows in view are drawn, also with 100,000 items.
+   - **A card** shows the type, the rating, two lines of title and the year, with MyMediaScanner's Classic media colours, and reads as its `_semanticLabel` does ("Arrival, Film, 2016, Rated 2.3"). White on its TV orange and Book green has low contrast at this size; that is MyMediaScanner's choice, kept.
+   - **Keyboard:** the arrows, Home, End, Page Up and Page Down move by card, row and page and stop at the ends. Esc clears the selection. MyMediaScanner has no keys for its grid beyond moving the focus. Down in the search box goes to the view on screen, and switching views takes the focus along: focus on a view that is gone would leave every shortcut dead.
+   - **No covers yet.** Every card has the placeholder of MyMediaScanner's default theme, a plain "no image" icon. Most cover URLs point at other companies' servers, and the app makes no network request today. Covers need an HTTP client (a record 0001 decision), a bounded cache on disk and in memory, and a decision on when the app may contact those servers.
+   - **The table stays the starting view** until cards have covers. MyMediaScanner starts with the grid and remembers the choice. Remembering it here waits for the saved window settings (P2.5), like the text size.
+   - **Not in this slice:** the Lent, Ripped and TMDB badges and the card's context menu, which need their features.
+   - **Icons:** GPUI Kit bundles about 100 of its icons. Any other name compiles and then draws as nothing, which only a real-window screenshot showed. `icons.rs` adds the ones the app needs, under test.
 
 ## Consequences and tests
 
@@ -77,6 +86,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 - **Search:** storage `search_ids_follow_mymediascanners_full_text_search` (rank order, prefix only on the last word, accents, punctuation, no barcode, quotes); domain `search_takes_mymediascanners_three_paths`; UI `library_search_follows_mymediascanners_full_text_search` ("Fixture" gives the 6 owned items in rank order, "nandu" the novel, a barcode nothing, "m" 4 titles; the library's hint) and `a_search_that_cannot_run_says_so` (a mutation that hides the error fails it). The real window ranks "Fixture" the same way.
 - **Facets:** domain `facets_filter_as_mymediascanner_does`, `facet_genres_are_those_of_the_type_in_darts_order`, `facet_labels_read_as_mymediascanners` and `years_are_read_as_dart_reads_an_int` (mutations of a bound, the genre order and the trimming each fail one); storage, the genres in the summaries test; UI `more_filters_narrow_a_library_as_mymediascanners_facets_do`, `more_filters_stay_reachable_in_a_small_window_at_large_text`, `active_filters_leave_the_search_row_usable_in_a_small_window`, `more_filters_show_what_is_chosen_and_work_from_the_keyboard` and the add-item test.
 - **Sort control:** UI `the_sort_menu_orders_the_collection_as_mymediascanners_does` (the choices, the kept direction, the header following the menu and the menu following a header, a dragged width, and the keyboard). Mutations fail it: not rebuilding the columns, and losing the widths. `active_filters_leave_the_search_row_usable_in_a_small_window` also checks the control and the table's height at 800×500 and 160% text.
+- **Grid:** unit tests of the layout (worked out by hand from Flutter's code), the key moves and the card label; `every_icon_the_app_draws_is_bundled`; UI `the_grid_shows_the_same_items_and_keeps_the_selection`, `the_grid_is_worked_from_the_keyboard`, `the_grid_draws_only_the_cards_in_view` (100,000 items), `the_grid_says_why_it_is_empty`, `a_library_that_cannot_be_opened_shows_why_in_the_grid_too` and `the_grid_stays_usable_in_a_small_window_at_large_text`. Seven mutations each fail a test. `tests/real-window/check.py` now covers the grid (86 steps). Scrolling frame times are not measured yet (P2.5, N04).
 - **Formatting:** `dates_added_read_as_mymediascanner_shows_them` (UTC and UTC−8, and an unrepresentable date); `ratings_show_one_decimal_as_mymediascanner_does`, with the expected values checked against Dart 3.
 - **UI** (`--features ui-tests`):
   - an imported fixture shows 6 items, no demo label or demo controls, and the search finds `Ünïcødé`;
@@ -93,7 +103,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 
 ## Open
 
-- P2.2: the cover grid, and saved searches. The lent and ripped filters come with their features. Paging waits for the P2.5 measurements: MyMediaScanner loads the whole collection and sorts in memory.
+- P2.2: covers in the grid and the detail panel, and saved searches. The lent and ripped filters come with their features. Paging waits for the P2.5 measurements: MyMediaScanner loads the whole collection and sorts in memory.
 - P2.3: add, edit, soft delete and restore from the window, through `logged_change`.
 - P2.4: import and restore from the window, the unsupported-version screen, and the default data folder.
 - P2.1: the logging framework (moved from Phase 1).

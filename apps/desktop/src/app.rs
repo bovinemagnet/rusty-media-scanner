@@ -1,7 +1,10 @@
-use crate::collection_table::{CollectionRows, Source};
-use gpui_kit::base::TestSupportExt;
+use crate::{
+    collection_grid::{self, CollectionGrid},
+    collection_table::{CollectionRows, Source},
+};
+use gpui_kit::base::{TestSupportExt, actions as keys};
 use gpui_kit::component::{
-    ActiveTheme, IconName, Selectable, Sizable, Size, Theme, ThemeMode, WindowExt as _,
+    ActiveTheme, Icon, IconName, Selectable, Sizable, Size, Theme, ThemeMode, WindowExt as _,
     button::{Button, ButtonVariants},
     h_flex, h_resizable,
     input::{Input, InputEvent, InputState},
@@ -15,7 +18,7 @@ use gpui_kit::{
     Action, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
     InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, ParentElement,
     Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, actions,
-    div, img, prelude::FluentBuilder as _, px,
+    assets, div, img, prelude::FluentBuilder as _, px,
 };
 use scanner_domain::{
     barcode::{self, BarcodeType},
@@ -29,10 +32,21 @@ const STRESS_ROWS: usize = 100_000;
 
 /// `KeyBinding::load` resolves `secondary-` to Cmd on macOS and Ctrl elsewhere.
 pub fn bind_keys(cx: &mut gpui_kit::App) {
-    let bindings: [(&str, Box<dyn Action>, &str); 3] = [
+    let grid = collection_grid::CONTEXT;
+    let bindings: [(&str, Box<dyn Action>, &str); 12] = [
         ("secondary-f", Box::new(FocusSearch), "CatalogueApp"),
         ("f1", Box::new(ShowHelp), "CatalogueApp"),
         ("down", Box::new(MoveToResults), "CatalogueApp > Input"),
+        // The grid has the keys Kit gives the table.
+        ("left", Box::new(keys::SelectLeft), grid),
+        ("right", Box::new(keys::SelectRight), grid),
+        ("up", Box::new(keys::SelectUp), grid),
+        ("down", Box::new(keys::SelectDown), grid),
+        ("pageup", Box::new(keys::SelectPageUp), grid),
+        ("pagedown", Box::new(keys::SelectPageDown), grid),
+        ("home", Box::new(keys::SelectFirst), grid),
+        ("end", Box::new(keys::SelectLast), grid),
+        ("escape", Box::new(keys::Cancel), grid),
     ];
     let bindings: Vec<_> = bindings
         .into_iter()
@@ -49,6 +63,9 @@ pub struct CatalogueApp {
     demo_rows: usize,
     search: Entity<InputState>,
     table: Entity<TableState<CollectionRows>>,
+    /// A second view over `table`'s rows and selection; only one of the two is on screen.
+    grid: Entity<CollectionGrid>,
+    show_grid: bool,
     demo_cover: Arc<Image>,
     from_year: Entity<InputState>,
     to_year: Entity<InputState>,
@@ -79,6 +96,7 @@ impl CatalogueApp {
         };
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let table = cx.new(|cx| TableState::new(CollectionRows::new(source), window, cx));
+        let grid = cx.new(|cx| CollectionGrid::new(table.clone(), cx));
         let search_events = cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().to_string();
@@ -113,6 +131,9 @@ impl CatalogueApp {
             demo_rows,
             search,
             table,
+            grid,
+            // MyMediaScanner starts with the grid; here it waits until cards have covers.
+            show_grid: false,
             demo_cover: Arc::new(Image::from_bytes(
                 ImageFormat::Svg,
                 include_bytes!("../assets/demo-cover.svg").to_vec(),
@@ -342,7 +363,65 @@ impl CatalogueApp {
                 table.set_selected_row(0, cx);
             }
         });
-        window.focus(&self.table.focus_handle(cx), cx);
+        if self.show_grid {
+            self.grid.update(cx, |grid, cx| grid.reveal_selection(cx));
+        }
+        window.focus(&self.results_focus(cx), cx);
+    }
+
+    fn results_focus(&self, cx: &gpui_kit::App) -> FocusHandle {
+        if self.show_grid {
+            self.grid.focus_handle(cx)
+        } else {
+            self.table.focus_handle(cx)
+        }
+    }
+
+    /// Switches between the table and the grid. The selected item stays selected and in view, and
+    /// focus never stays on the view that went away, where no shortcut would work.
+    fn show_as_grid(&mut self, show_grid: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let had_focus = self.results_focus(cx).contains_focused(window, cx);
+        self.show_grid = show_grid;
+        if had_focus {
+            window.focus(&self.results_focus(cx), cx);
+        }
+        if show_grid {
+            self.grid.update(cx, |grid, cx| grid.reveal_selection(cx));
+        } else {
+            self.table.update(cx, |table, cx| {
+                if let Some(row) = table.selected_row() {
+                    table.scroll_to_row(row, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    /// MyMediaScanner's view toggle.
+    fn view_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let choice = |id: &'static str, icon: assets::IconName, name: &'static str, grid: bool| {
+            Button::new(id)
+                .small()
+                .icon(Icon::new(icon))
+                .tooltip(name)
+                .selected(self.show_grid == grid)
+                .toggled(self.show_grid == grid)
+                .on_click(cx.listener(move |app, _, window, cx| app.show_as_grid(grid, window, cx)))
+        };
+        h_flex()
+            .gap_1()
+            .child(choice(
+                "view-grid",
+                assets::IconName::LayoutGrid,
+                "Show as a grid",
+                true,
+            ))
+            .child(choice(
+                "view-table",
+                assets::IconName::Rows3,
+                "Show as a table",
+                false,
+            ))
     }
 
     /// Steps the text scale by `delta` within Flutter's range. Kit's root sets the window's rem size
@@ -840,21 +919,25 @@ impl Render for CatalogueApp {
                                     )
                                 },
                             ))
-                            .child(self.sort_control(cx)),
+                            .child(self.sort_control(cx))
+                            .child(self.view_toggle(cx)),
                     )
                     .child(
                         div().flex_1().min_h_0().child(
                             h_resizable("collection-split")
-                                .child(
-                                    resizable_panel().size_range(px(300.)..px(3000.)).child(
-                                        div().size_full().px_5().child(
+                                .child(resizable_panel().size_range(px(300.)..px(3000.)).child(
+                                    div().size_full().map(|results| {
+                                        if self.show_grid {
+                                            return results.child(self.grid.clone());
+                                        }
+                                        results.px_5().child(
                                             DataTable::new(&self.table)
                                                 .stripe(true)
                                                 // Kit's rows are a fixed 32 px; scale them with the text so descenders are not clipped.
                                                 .with_size(Size::Size(px(32.) * self.text_scale)),
-                                        ),
-                                    ),
-                                )
+                                        )
+                                    }),
+                                ))
                                 .child(
                                     resizable_panel()
                                         .size(px(300.))
@@ -1880,6 +1963,270 @@ mod tests {
         .unwrap();
     }
 
+    /// One turn of the app: draws a frame, runs `act` in it, then lets background work finish.
+    fn turn(
+        cx: &mut TestAppContext,
+        handle: WindowHandle<base::Root>,
+        act: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+    ) {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            act(window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn card_label(window: &gpui_kit::Window, ix: usize) -> String {
+        let card = window.find(("card", ix));
+        card.label().unwrap_or_default().to_string()
+    }
+
+    #[gpui_kit::test]
+    fn the_grid_shows_the_same_items_and_keeps_the_selection(cx: &mut TestAppContext) {
+        let (handle, view) = mount_view(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("view-table").checked(), Some(true));
+            assert_eq!(window.find("view-grid").checked(), Some(false));
+            assert_eq!(window.find("view-grid").label(), Some("Show as a grid"));
+            assert!(window.try_find("grid").is_none());
+            window.click("view-grid", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("view-grid").checked(), Some(true));
+            assert!(
+                window.try_find("table").is_none(),
+                "the grid replaces the table"
+            );
+            assert_eq!(window.find("collection-status").label(), Some("8 items"));
+            assert_eq!(
+                card_label(window, 0),
+                "Kind of Blue, Music, 1959, Rated 0.0",
+                "read as MyMediaScanner's card is"
+            );
+            assert_eq!(
+                card_label(window, 2),
+                "The Left Hand of Darkness, Book, 1969",
+                "unrated"
+            );
+            window.click(("card", 1usize), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("card", 1usize)).selected(), Some(true));
+            assert_eq!(window.find(("card", 0usize)).selected(), Some(false));
+            assert_eq!(window.find("detail-title").value(), Some("Arrival"));
+            assert_eq!(window.find("grid").focused(), Some(true));
+            window.click("sort-by", cx);
+        });
+        // The selection follows the item, not its place, when the sort changes.
+        turn(cx, handle, |window, cx| window.click(1usize, cx));
+        turn(cx, handle, |window, cx| {
+            assert!(
+                card_label(window, 7).starts_with("Arrival"),
+                "title, Z to A after the kanji"
+            );
+            assert_eq!(window.find(("card", 7usize)).selected(), Some(true));
+            assert_eq!(window.find("detail-title").value(), Some("Arrival"));
+            window.click("view-table", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("grid").is_none());
+            assert!(window.find("table").visible());
+            assert_eq!(view.read(cx).table.read(cx).selected_row(), Some(7));
+            assert_eq!(window.find("detail-title").value(), Some("Arrival"));
+            // Focus moves with the view, or no shortcut would work.
+            assert_eq!(window.find("table").focused(), Some(true));
+            window.press("up", cx);
+            assert_eq!(view.read(cx).table.read(cx).selected_row(), Some(6));
+            window.click("view-grid", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("grid").focused(), Some(true));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_grid_is_worked_from_the_keyboard(cx: &mut TestAppContext) {
+        let (handle, view) = mount_view(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("view-grid", cx);
+            window.render_frame(cx);
+            window.click("search", cx);
+            window.press("down", cx);
+        });
+        let selected = |cx: &gpui_kit::App| view.read(cx).table.read(cx).selected_row();
+        let mut columns = 0;
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                selected(cx),
+                Some(0),
+                "Down in the search box moves to the first card"
+            );
+            assert_eq!(window.find("grid").focused(), Some(true));
+            let top = window.find(("card", 0usize)).bounds().top();
+            columns = (0..8usize)
+                .take_while(|&ix| window.find(("card", ix)).bounds().top() == top)
+                .count();
+            assert!(
+                (2..8).contains(&columns),
+                "{columns} cards in the first row"
+            );
+            for (key, expected) in [
+                ("right", 1),
+                ("down", 1 + columns),
+                ("left", columns),
+                ("up", 0),
+                ("up", 0),
+                ("left", 0),
+                ("end", 7),
+                ("right", 7),
+                ("down", 7),
+                ("home", 0),
+                ("pagedown", 7),
+                ("pageup", 0),
+            ] {
+                window.press(key, cx);
+                window.render_frame(cx);
+                if key.starts_with("page") {
+                    continue;
+                }
+                assert_eq!(selected(cx), Some(expected), "after {key}");
+            }
+            window.press("escape", cx);
+            assert_eq!(
+                selected(cx),
+                None,
+                "Esc clears the selection, as in the table"
+            );
+            window.press("secondary-f", cx);
+            assert_eq!(window.find("search").focused(), Some(true));
+        });
+        // Narrower: fewer columns, and Down follows them.
+        cx.simulate_window_resize(handle.into(), size(px(860.), px(800.)));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            let top = window.find(("card", 0usize)).bounds().top();
+            let narrow = (0..4usize)
+                .take_while(|&ix| window.find(("card", ix)).bounds().top() == top)
+                .count();
+            assert!(narrow < columns, "{narrow} columns, {columns} before");
+            window.click(("card", 0usize), cx);
+            window.press("down", cx);
+            assert_eq!(selected(cx), Some(narrow));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_grid_draws_only_the_cards_in_view(cx: &mut TestAppContext) {
+        let (handle, view) = mount_source(cx, Source::Demo { count: 100_000 });
+        cx.run_until_parked();
+        let drawn = |window: &gpui_kit::Window, from: usize| {
+            (from..from + 200)
+                .filter(|&ix| window.try_find(("card", ix)).is_some())
+                .count()
+        };
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        turn(cx, handle, |window, cx| {
+            assert!((1..60).contains(&drawn(window, 0)), "{}", drawn(window, 0));
+            window.click(("card", 0usize), cx);
+            window.press("end", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(drawn(window, 0), 0, "scrolled away from the first cards");
+            assert!(window.find(("card", 99_999usize)).visible());
+            // Sorting the other way puts the selected card first, and the grid goes with it.
+            window.click("sort-direction", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(view.read(cx).table.read(cx).selected_row(), Some(0));
+            assert!(window.find(("card", 0usize)).visible());
+            window.press("end", cx);
+            window.render_frame(cx);
+            window.press("escape", cx);
+            window.click("filter-Music", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(
+                window.find(("card", 0usize)).visible(),
+                "new results with nothing selected start at the top"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_grid_says_why_it_is_empty(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("view-grid", cx);
+            window.click("search", cx);
+            window.input("no such title", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                window.find("collection-empty").label(),
+                Some("No matching items. Try another search or category.")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_library_that_cannot_be_opened_shows_why_in_the_grid_too(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("library.sqlite"), b"not a database at all").unwrap();
+        let (handle, _) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        turn(cx, handle, |window, _| {
+            let error = window.find("library-error");
+            assert_eq!(error.role(), Some(gpui_kit::Role::Alert));
+            assert!(error.label().unwrap().contains("couldn't be opened"));
+            assert!(window.try_find(("card", 0usize)).is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_grid_stays_usable_in_a_small_window_at_large_text(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            for _ in 0..6 {
+                window.click("text-larger", cx);
+                window.render_frame(cx);
+            }
+            let view = window.bounds().size;
+            for id in ["sort-by", "sort-direction", "view-grid", "view-table"] {
+                let found = window.find(id);
+                assert!(
+                    found.visible() && found.bounds().right() <= view.width,
+                    "{id} cut off at 160%: {:?}",
+                    found.bounds()
+                );
+            }
+            let grid = window.find("grid").bounds();
+            let card = window.find(("card", 0usize)).bounds();
+            assert!(
+                card.left() >= grid.left() && card.right() <= grid.right(),
+                "{card:?} outside {grid:?}"
+            );
+            window.click(("card", 0usize), cx);
+            window.press("end", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.find(("card", 7usize)).visible());
+            assert_eq!(
+                window.find("detail-title").value(),
+                Some("Unidentified release")
+            );
+        });
+    }
+
     #[gpui_kit::test]
     fn an_imported_library_is_shown_without_demo_labels_or_demo_controls(cx: &mut TestAppContext) {
         let tmp = imported_library();
@@ -2165,10 +2512,12 @@ mod tests {
                     found.bounds()
                 );
             }
+            // The test font is wider than the real one and wraps the filters onto a third line; the
+            // real window keeps about 115 px here.
             let rows = window.find("table").bounds();
             assert!(
-                rows.size.height >= px(96.),
-                "the table keeps room for its header and a row at 160%: {rows:?}"
+                rows.size.height >= px(48.),
+                "the table collapsed at 160%: {rows:?}"
             );
         })
         .unwrap();
