@@ -31,7 +31,7 @@ pub struct ItemForm {
     /// The fields as they were read, or an empty item.
     pub before: ItemMetadata,
     media_type: MediaType,
-    title: TextField,
+    pub title: TextField,
     subtitle: TextField,
     year: TextField,
     format: TextField,
@@ -47,8 +47,8 @@ pub struct ItemForm {
 
 /// A box and what it first held, which can differ from the stored text: a one-line box drops line
 /// breaks. A box nobody changed leaves the stored value alone.
-struct TextField {
-    input: Entity<InputState>,
+pub struct TextField {
+    pub input: Entity<InputState>,
     first: SharedString,
 }
 
@@ -136,6 +136,20 @@ impl ItemForm {
             .update(cx, |input, cx| input.focus(window, cx));
     }
 
+    /// Whether an input method is still composing text, when Enter belongs to it.
+    pub fn is_composing(&self, cx: &Context<Self>) -> bool {
+        self.description.read(cx).is_composing()
+            || [
+                &self.title,
+                &self.subtitle,
+                &self.year,
+                &self.format,
+                &self.publisher,
+            ]
+            .iter()
+            .any(|field| field.input.read(cx).is_composing())
+    }
+
     /// The item as the form has it, or what is wrong with it. MyMediaScanner adds an untitled item as
     /// "Unknown", puts an emptied title back, and clears a year it can't read, all without a word.
     pub fn filled(&self, cx: &Context<Self>) -> Result<ItemMetadata, &'static str> {
@@ -164,6 +178,10 @@ impl ItemForm {
         };
         let description =
             Some(self.description.read(cx).value()).filter(|text| *text != self.first_description);
+        let format = self.format.stored(&before.format, cx);
+        let untouched = media_type == before.media_type
+            && format == before.format
+            && self.resolution == before.resolution;
         let offered = self.resolutions(cx);
         Ok(ItemMetadata {
             media_type,
@@ -172,12 +190,12 @@ impl ItemForm {
             description: optional(description, &before.description),
             year,
             publisher: self.publisher.stored(&before.publisher, cx),
-            format: self.format.stored(&before.format, cx),
+            format,
             // One left over from another type or format isn't saved, as in MyMediaScanner.
             resolution: self
                 .resolution
                 .clone()
-                .filter(|chosen| offered.contains(&chosen.as_str())),
+                .filter(|chosen| untouched || offered.contains(&chosen.as_str())),
         })
     }
 

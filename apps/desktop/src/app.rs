@@ -884,6 +884,8 @@ impl CatalogueApp {
             self.open_add_item(window, cx);
         } else {
             self.clear_write_failure(cx);
+            // An edit still being read would open over this form.
+            self.opening = None;
             self.open_form(None, window, cx);
         }
     }
@@ -932,7 +934,7 @@ impl CatalogueApp {
             let form = shown.read(cx);
             let (saving, error) = (form.saving, form.error.clone());
             let (save, confirm) = (view.clone(), view.clone());
-            let (cancel, escape) = (shown.clone(), shown.clone());
+            let (cancel, escape, composing) = (shown.clone(), shown.clone(), shown.clone());
             dialog
                 // A click beside the form would lose what you typed.
                 .overlay_closable(false)
@@ -975,7 +977,9 @@ impl CatalogueApp {
                 )
                 // Enter in a one-line box saves too. The form closes itself once it is saved.
                 .on_ok(move |_, window, cx| {
-                    confirm.update(cx, |app, cx| app.save_form(window, cx));
+                    if !composing.update(cx, |form, cx| form.is_composing(cx)) {
+                        confirm.update(cx, |app, cx| app.save_form(window, cx));
+                    }
                     false
                 })
                 // While it is saving the form stays, so there is somewhere to say if that fails.
@@ -3549,6 +3553,75 @@ mod tests {
             assert!(window.try_find("form-title").is_none());
             assert!(window.try_find("write-error").is_none());
             assert_eq!(window.find("detail-title").value(), Some("Typed"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_resolution_nobody_touched_stays_even_if_the_form_cannot_offer_it(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            r#"UPDATE media_items SET extra_metadata = '{"resolution":"576p"}'
+               WHERE id = 'med-dvd-legacy'"#,
+        );
+        let count = "SELECT count(*) || '' FROM sync_log";
+        let before = stored(&data, count);
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        edit_first(cx, handle);
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(stored(&data, count), before, "no change, no write");
+        edit_first(cx, handle);
+        turn(cx, handle, |window, cx| {
+            replace(window, "form-title", "Renamed", cx);
+            window.click("form-save", cx);
+        });
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT title, extra_metadata FROM media_items WHERE id = 'med-dvd-legacy'"
+            ),
+            ["Renamed", r#"{"resolution":"576p"}"#]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn enter_while_composing_does_not_save_the_form(cx: &mut TestAppContext) {
+        use gpui_kit::{ElementInputHandler, test::TestInput};
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("add-item", cx));
+        turn(cx, handle, |window, cx| {
+            let form = app.read(cx).form.clone().unwrap();
+            let title = form.read(cx).title.input.clone();
+            let bounds = window.find("form-title").bounds();
+            TestInput::new(ElementInputHandler::new(bounds, title.clone()), window)
+                .compose_text(None, "せん", None, cx);
+            assert!(title.read(cx).is_composing());
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("form-title").is_some(), "still open");
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            let id = description(&app, cx);
+            let form = app.read(cx).form.clone().unwrap();
+            let text = form.read(cx).description.clone();
+            window.click(id.clone(), cx);
+            let bounds = window.find(id).bounds();
+            TestInput::new(ElementInputHandler::new(bounds, text.clone()), window)
+                .compose_text(None, "せん", None, cx);
+            assert!(text.read(cx).is_composing());
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_some(), "still open");
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
         });
     }
 

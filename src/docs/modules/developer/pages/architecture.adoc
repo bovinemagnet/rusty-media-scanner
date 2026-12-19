@@ -270,6 +270,7 @@ The domain crate decides the path with `catalogue::uses_full_text`, and `catalog
 Shorter text matches inside the title only (`TextMatch::Title`), and the demo keeps its in-memory word search (`TextMatch::Words`).
 `CollectionRows::change` takes a `Change` (`Delete` or `Restore`) and an item ID. It runs `media_items::soft_delete` or `media_items::restore` on the database worker from the background executor, then reads the library again. Nothing on screen changes before the save. The task is detached, so a second change never cancels the first.
 A failure goes to `CollectionRows::write_failure`, and the window shows it. After a successful change `keep_place` is set, so the next query keeps the scroll position and does not bump `finished`; `request` clears it, so a new search, filter or sort still starts at the top. `trashed_label` formats a trash row.
+`item_form.rs` holds the form for a library's items. `CatalogueApp::open_form` opens it for an add or, through `edit_item`, an edit, and `save_form` validates it (a title is needed, and the year must be a number or empty) and saves it. `media_items::metadata` reads the item, `media_items::edit` writes only the changed fields, and `media_items::add_by_hand` adds an item with a `MANUAL-` barcode. Each change is logged for sync, and a failure leaves the form open.
 `CatalogueApp::confirm_delete` opens the question, and `open_trash` opens the Trash dialog. The `DeleteItem` action is bound to Delete and Backspace in the `DataTable` and grid key contexts only.
 GPUI Kit's dialogs take Enter for themselves, so Enter on Cancel would confirm. A `NoAction` binding for Enter in the `DialogButtons` key context, set on the delete question's buttons and on the Trash list, lets the focused button have it (`DIALOG_BUTTONS` in `app.rs`).
 `collection_grid.rs` holds `CollectionGrid`, the second view over the same table state: it reads the delegate's rows and query and the table's selection, so both views stay in step.
@@ -318,7 +319,7 @@ The storage and domain crates do not log; the app logs where it handles a result
 * If the file can't be created or written, the app carries on with standard error only.
 * A panic hook logs the source place (file and line) of a panic. The panic message goes to standard error only, because it can quote a value.
 
-The app logs its start (version, operating system, architecture and whether a library was given), a library opening (item and Trash counts), each delete and restore by item ID, and failures to open, read, search, delete or restore.
+The app logs its start (version, operating system, architecture and whether a library was given), a library opening (item and Trash counts), each item added or edited, each delete and each restore by item ID, and failures to open, read, search, add, edit, delete or restore.
 It never logs titles, barcodes, search text or other library values, secrets, or an error's full message, because SQLite quotes search text and values in its messages.
 The window still shows the full message.
 A failure is logged with `StorageError::for_log`, which has no catch-all arm, so a new error variant must decide what the log may say.
