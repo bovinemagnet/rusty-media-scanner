@@ -19,7 +19,7 @@ pub use data_dir::{
 pub use import::{
     CopiedTable, ImportError, ImportOptions, ImportReport, import_snapshot, import_snapshot_with,
 };
-pub use media_items::{MediaItemRow, NewMediaItem};
+pub use media_items::{ItemMetadata, MediaItemRow, NewMediaItem};
 pub use paths::{BUNDLE_ID, default_data_dir};
 pub use preview::{Attention, ImportPreview, MediaCheck, preview_import};
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, StorageError, open};

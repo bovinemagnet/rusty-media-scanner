@@ -2,7 +2,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 use scanner_storage::{
-    Database, Entity, NewMediaItem, Operation, import_snapshot, media_items, sync_log,
+    Database, Entity, ItemMetadata, NewMediaItem, Operation, import_snapshot, media_items, sync_log,
 };
 
 const SNAPSHOT_26: &str = "../../tests/fixtures/flutter-schema-26-populated/snapshot.sqlite";
@@ -746,4 +746,217 @@ fn errors_are_written_to_the_log_without_what_they_quote() {
     ] {
         assert_eq!(error.for_log(), expected);
     }
+}
+
+/// Every column of an item as SQLite holds it, so that a test sees any column that changed.
+fn columns(
+    conn: &Connection,
+    id: &str,
+) -> std::collections::BTreeMap<String, rusqlite::types::Value> {
+    let mut statement = conn
+        .prepare("SELECT * FROM media_items WHERE id = ?1")
+        .unwrap();
+    let names: Vec<String> = statement.column_names().map(Into::into).collect();
+    statement
+        .query_row([id], |r| {
+            names
+                .iter()
+                .enumerate()
+                .map(|(ix, name)| Ok((name.clone(), r.get(ix)?)))
+                .collect()
+        })
+        .unwrap()
+}
+
+fn changed(conn: &Connection, id: &str, change: impl FnOnce()) -> Vec<String> {
+    let before = columns(conn, id);
+    change();
+    let after = columns(conn, id);
+    before
+        .into_iter()
+        .filter(|(name, value)| after[name] != *value)
+        .map(|(name, _)| name)
+        .collect()
+}
+
+#[test]
+fn an_edit_writes_only_what_changed_and_logs_the_full_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = imported(dir.path());
+    let conn = scanner_storage::open(&path).unwrap();
+    let mut writer = scanner_storage::open(&path).unwrap();
+
+    // A type MyMediaScanner doesn't know stays as it is stored; MyMediaScanner would save "unknown".
+    let id = "med-dvd-legacy";
+    let before = media_items::metadata(&conn, id).unwrap().unwrap();
+    assert_eq!(before.media_type, "dvd");
+    let after = ItemMetadata {
+        title: "Renamed".into(),
+        ..before.clone()
+    };
+    let logged = log(&conn, id).len();
+    let names = changed(&conn, id, || {
+        assert!(media_items::edit(&mut writer, id, &before, &after, 1_900_000_000_000).unwrap());
+    });
+    assert_eq!(names, ["title", "updated_at"]);
+    assert_eq!(media_items::metadata(&conn, id).unwrap().unwrap(), after);
+    let entries = log(&conn, id);
+    assert_eq!(entries.len(), logged + 1);
+    let (entity, operation, at, payload) = entries.last().unwrap();
+    assert_eq!(
+        (entity.as_str(), operation.as_str(), *at),
+        ("media_item", "update", 1_900_000_000_000)
+    );
+    let payload: serde_json::Value = serde_json::from_str(payload).unwrap();
+    assert_eq!(payload["title"], "Renamed");
+    assert_eq!(payload["media_type"], "dvd");
+    assert_eq!(media_items::search_ids(&conn, "renamed").unwrap(), [id]);
+
+    // Every field, then every field emptied: emptied ones become NULL, as in MyMediaScanner.
+    let id = "med-film-1";
+    let before = media_items::metadata(&conn, id).unwrap().unwrap();
+    let full = ItemMetadata {
+        media_type: "tv".into(),
+        title: "T".into(),
+        subtitle: Some("S".into()),
+        description: Some("line 1\nline 2".into()),
+        year: Some(-5),
+        publisher: Some("P".into()),
+        format: Some("DVD".into()),
+        resolution: Some("576p".into()),
+    };
+    let names = changed(&conn, id, || {
+        assert!(media_items::edit(&mut writer, id, &before, &full, 2).unwrap());
+    });
+    assert_eq!(
+        names,
+        [
+            "description",
+            "extra_metadata",
+            "format",
+            "media_type",
+            "publisher",
+            "subtitle",
+            "title",
+            "updated_at",
+            "year",
+        ]
+    );
+    assert_eq!(media_items::metadata(&conn, id).unwrap().unwrap(), full);
+    let empty = ItemMetadata {
+        media_type: "tv".into(),
+        title: "T".into(),
+        ..Default::default()
+    };
+    assert!(media_items::edit(&mut writer, id, &full, &empty, 3).unwrap());
+    assert_eq!(media_items::metadata(&conn, id).unwrap().unwrap(), empty);
+    for column in ["subtitle", "description", "year", "publisher", "format"] {
+        assert_eq!(
+            columns(&conn, id)[column],
+            rusqlite::types::Value::Null,
+            "{column}"
+        );
+    }
+}
+
+#[test]
+fn a_resolution_leaves_the_rest_of_the_extra_metadata_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let id = media_items::add(&mut conn, &album(), 1).unwrap();
+    let extra = |conn: &Connection| -> String {
+        conn.query_row("SELECT extra_metadata FROM media_items", [], |r| r.get(0))
+            .unwrap()
+    };
+    // Keys out of order, a decimal that a float would shorten, and text outside ASCII.
+    let original = r#"{"tmdb_id":7,"a":{"z":1.0,"b":[1,"é"]},"long":12345678901234567890}"#;
+    conn.execute("UPDATE media_items SET extra_metadata = ?1", [original])
+        .unwrap();
+    let before = media_items::metadata(&conn, &id).unwrap().unwrap();
+    let chosen = ItemMetadata {
+        resolution: Some("1080p".into()),
+        ..before.clone()
+    };
+    media_items::edit(&mut conn, &id, &before, &chosen, 2).unwrap();
+    assert_eq!(
+        extra(&conn),
+        original.replace("67890}", r#"67890,"resolution":"1080p"}"#)
+    );
+    media_items::edit(&mut conn, &id, &chosen, &before, 3).unwrap();
+    assert_eq!(extra(&conn), original);
+
+    // Anything that isn't an object with text there has no resolution, and can still be edited.
+    for odd in ["[1]", "not json", r#"{"resolution":1080}"#] {
+        conn.execute("UPDATE media_items SET extra_metadata = ?1", [odd])
+            .unwrap();
+        let before = media_items::metadata(&conn, &id).unwrap().unwrap();
+        assert_eq!(before.resolution, None, "{odd}");
+        let after = ItemMetadata {
+            title: format!("with {odd}"),
+            ..before.clone()
+        };
+        assert!(media_items::edit(&mut conn, &id, &before, &after, 4).unwrap());
+        assert_eq!(extra(&conn), odd);
+    }
+}
+
+#[test]
+fn an_edit_of_a_missing_or_deleted_item_or_with_no_change_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let id = media_items::add(&mut conn, &album(), 1).unwrap();
+    let before = media_items::metadata(&conn, &id).unwrap().unwrap();
+    assert!(media_items::edit(&mut conn, &id, &before, &before, 2).unwrap());
+    assert_eq!(log(&conn, &id).len(), 1, "nothing changed, nothing logged");
+    let after = ItemMetadata {
+        year: Some(1998),
+        ..before.clone()
+    };
+    media_items::soft_delete(&mut conn, &id, 3).unwrap();
+    assert!(!media_items::edit(&mut conn, &id, &before, &after, 4).unwrap());
+    assert_eq!(log(&conn, &id).len(), 2);
+    assert_eq!(media_items::metadata(&conn, &id).unwrap(), None);
+    assert_eq!(media_items::metadata(&conn, "no-such-item").unwrap(), None);
+}
+
+#[test]
+fn an_item_added_by_hand_is_stored_as_mymediascanner_stores_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let metadata = ItemMetadata {
+        media_type: "film".into(),
+        title: "Solaris".into(),
+        description: Some("A station.".into()),
+        year: Some(1972),
+        format: Some("DVD".into()),
+        resolution: Some("576p".into()),
+        ..Default::default()
+    };
+    let id = media_items::add_by_hand(&mut conn, &metadata, 5).unwrap();
+    let row = columns(&conn, &id);
+    let text = |name: &str| match &row[name] {
+        rusqlite::types::Value::Text(text) => text.clone(),
+        other => panic!("{name}: {other:?}"),
+    };
+    let barcode = text("barcode");
+    let uuid = barcode.strip_prefix("MANUAL-").unwrap();
+    assert_eq!((uuid.len(), &uuid[14..15]), (36, "7"));
+    assert_ne!(uuid, id, "its own UUID");
+    assert_eq!(text("barcode_type"), "MANUAL");
+    assert_eq!(text("ownership_status"), "owned");
+    assert_eq!(text("extra_metadata"), r#"{"resolution":"576p"}"#);
+    assert_eq!(text("genres"), "[]");
+    // An owned item enters the collection now (`SaveMediaItemUseCase`).
+    for column in ["date_added", "date_scanned", "updated_at", "acquired_at"] {
+        assert_eq!(row[column], rusqlite::types::Value::Integer(5), "{column}");
+    }
+    assert_eq!(row["subtitle"], rusqlite::types::Value::Null);
+    assert_eq!(
+        media_items::metadata(&conn, &id).unwrap().unwrap(),
+        metadata
+    );
+    let entries = log(&conn, &id);
+    assert_eq!(entries.len(), 1, "one insert");
+    assert_eq!(entries[0].1, "insert");
+    assert!(entries[0].3.contains("576p"));
 }
