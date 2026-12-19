@@ -558,6 +558,19 @@ fn edits_keep_every_live_item_in_full_text_search() {
     .unwrap();
     assert!(index_matches_live_rows(&conn), "after a restore");
     assert!(ranked(&conn, "Fixture").contains(&"med-game-1".to_owned()));
+    // An item that was already deleted when it was imported has never been in the index.
+    assert!(media_items::restore(&mut conn, "med-film-2", 3).unwrap());
+    assert!(
+        index_matches_live_rows(&conn),
+        "after its first restore here"
+    );
+    assert_eq!(ranked(&conn, "Sequel"), ["med-film-2"]);
+    assert!(media_items::soft_delete(&mut conn, "med-film-2", 4).unwrap());
+    assert!(
+        index_matches_live_rows(&conn),
+        "and after deleting it again"
+    );
+    assert!(ranked(&conn, "Sequel").is_empty());
 }
 
 #[test]

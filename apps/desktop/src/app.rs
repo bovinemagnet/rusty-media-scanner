@@ -2818,7 +2818,20 @@ mod tests {
             tab_to(window, "open-trash", cx);
             window.press("space", cx);
         });
-        for left in (0..3usize).rev() {
+        // Restoring the bottom one leaves nothing in its place: Tab must stay in the dialog.
+        turn(cx, handle, |window, cx| {
+            tab_to(window, ("trash-restore", 2usize), cx);
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find(("trash-restore", 2usize)).is_none());
+            window.press("tab", cx);
+            window.render_frame(cx);
+            let inside = window.find("trash-done").focused() == Some(true)
+                || (0..2usize).any(|ix| window.find(("trash-restore", ix)).focused() == Some(true));
+            assert!(inside, "Tab left the dialog");
+        });
+        for left in (0..2usize).rev() {
             turn(cx, handle, |window, cx| {
                 tab_to(window, ("trash-restore", 0usize), cx);
                 window.press(if left == 1 { "enter" } else { "space" }, cx);
