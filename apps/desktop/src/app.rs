@@ -932,13 +932,13 @@ impl CatalogueApp {
             let form = shown.read(cx);
             let (saving, error) = (form.saving, form.error.clone());
             let (save, confirm) = (view.clone(), view.clone());
-            let (body, cancel, escape) = (shown.clone(), shown.clone(), shown.clone());
+            let (cancel, escape) = (shown.clone(), shown.clone());
             dialog
                 // A click beside the form would lose what you typed.
                 .overlay_closable(false)
                 .w(window.rem_size() * 32.)
                 .title(Label::new(title).id("form-dialog-title"))
-                .content(move |content, _, _| content.min_h_0().child(body.clone()))
+                .child(shown.clone())
                 .footer(
                     v_flex()
                         .gap_2()
@@ -3553,6 +3553,40 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_form_saves_once_and_stays_until_it_has(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+             BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+        );
+        turn(cx, handle, |window, cx| {
+            window.click("add-item", cx);
+            window.input("Solaris", cx);
+            window.press("enter", cx);
+            window.press("escape", cx);
+            window.render_frame(cx);
+            window.click("form-cancel", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "form-title"), "Solaris");
+            assert!(window.try_find("form-error").is_some());
+            in_library(&data, "DROP TRIGGER fail_log");
+            window.press("enter", cx);
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("7 items"));
+        });
+    }
+
+    #[gpui_kit::test]
     fn an_item_that_is_gone_cannot_be_edited_and_the_window_says_so(cx: &mut TestAppContext) {
         let tmp = imported_library();
         let data = tmp.path().join("data");
@@ -3695,16 +3729,24 @@ mod tests {
         });
         // Tab brings each box into view.
         let description = cx.update(|cx| description(&app, cx));
-        for id in ["form-title".into(), "form-year".into(), description] {
+        for id in [
+            "form-title".into(),
+            "form-year".into(),
+            ("form-format-choice", 2usize).into(),
+            description,
+            ("form-type", 0usize).into(),
+            ("form-format-choice", 0usize).into(),
+        ] {
             turn(cx, handle, |window, cx| tab_to(window, id.clone(), cx));
             turn(cx, handle, |window, _| {
                 let (field, save) = (
                     window.find(id.clone()).bounds(),
                     window.find("form-save").bounds(),
                 );
+                let top = window.find("form-dialog-title").bounds().bottom();
                 assert!(
-                    field.top() >= px(0.) && field.bottom() <= save.top(),
-                    "{id} {field:?} is under the buttons {save:?}"
+                    field.top() >= top && field.bottom() <= save.top(),
+                    "{id} {field:?} is not between {top:?} and {save:?}"
                 );
             });
         }

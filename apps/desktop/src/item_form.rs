@@ -7,13 +7,11 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputState, Textarea, TextareaState},
     label::Label,
-    scroll::ScrollableElement as _,
     v_flex,
 };
 use gpui_kit::{
-    AppContext, Context, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Window, actions, div,
+    AppContext, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    Render, SharedString, Styled, Subscription, Window, actions, prelude::FluentBuilder as _,
 };
 use scanner_domain::catalogue::{self, MediaType};
 use scanner_domain::item_form::{
@@ -44,15 +42,8 @@ pub struct ItemForm {
     resolution: Option<String>,
     pub error: Option<SharedString>,
     pub saving: bool,
-    scroll: ScrollHandle,
-    /// One for each row, to notice when the focus moves into it.
-    row_focus: [FocusHandle; ROWS],
-    /// The rows drawn, in order: some are only for some types.
-    shown: Vec<usize>,
-    _subscriptions: Vec<Subscription>,
+    _format_changed: Subscription,
 }
-
-const ROWS: usize = 9;
 
 /// A box and what it first held, which can differ from the stored text: a one-line box drops line
 /// breaks. A box nobody changed leaves the stored value alone.
@@ -120,17 +111,7 @@ impl ItemForm {
             input
         });
         // The resolutions on offer follow the format as it is typed.
-        let mut subscriptions = vec![cx.observe(&format.input, |_, _, cx| cx.notify())];
-        // Tab can reach a row that is out of view in a small window.
-        let row_focus = std::array::from_fn(|_| cx.focus_handle());
-        for (row, focus) in row_focus.iter().enumerate() {
-            subscriptions.push(cx.on_focus_in(focus, window, move |form, _, cx| {
-                if let Some(ix) = form.shown.iter().position(|&shown| shown == row) {
-                    form.scroll.scroll_to_item(ix);
-                    cx.notify();
-                }
-            }));
-        }
+        let format_changed = cx.observe(&format.input, |_, _, cx| cx.notify());
         Self {
             media_type: MediaType::from_stored(&before.media_type),
             resolution: before.resolution.clone(),
@@ -145,10 +126,7 @@ impl ItemForm {
             description,
             error: None,
             saving: false,
-            scroll: ScrollHandle::new(),
-            row_focus,
-            shown: Vec::new(),
-            _subscriptions: subscriptions,
+            _format_changed: format_changed,
         }
     }
 
@@ -272,78 +250,48 @@ impl Render for ItemForm {
                 },
             ))
         });
-        // Each row is a direct child of the scroll area, so that it can be scrolled to.
-        let rows: [Option<gpui_kit::AnyElement>; ROWS] = [
-            Some(labelled("Type", button_row().children(types)).into_any_element()),
-            Some(field("Title", "form-title", &self.title).into_any_element()),
-            Some(
-                field(
-                    subtitle_label(self.media_type),
-                    "form-subtitle",
-                    &self.subtitle,
-                )
-                .into_any_element(),
-            ),
-            self.suggestions(
-                "form-subtitle-choice",
-                subtitle_suggestions(self.media_type),
-                &self.subtitle.input,
-            )
-            .map(IntoElement::into_any_element),
-            Some(
-                h_flex()
-                    .gap_3()
-                    .child(field("Year", "form-year", &self.year))
-                    .child(field("Format", "form-format", &self.format))
-                    .into_any_element(),
-            ),
-            self.suggestions(
-                "form-format-choice",
-                format_suggestions(self.media_type),
-                &self.format.input,
-            )
-            .map(IntoElement::into_any_element),
-            (!resolutions.is_empty()).then(|| {
-                labelled("Resolution", button_row().children(resolution_choices)).into_any_element()
-            }),
-            Some(
-                field(
-                    "Publisher / Studio / Label",
-                    "form-publisher",
-                    &self.publisher,
-                )
-                .into_any_element(),
-            ),
-            Some(
-                labelled(
-                    "Description",
-                    Textarea::new(&self.description).aria_label("Description"),
-                )
-                .into_any_element(),
-            ),
-        ];
-        self.shown = (0..ROWS).filter(|&row| rows[row].is_some()).collect();
-        let rows = rows
-            .into_iter()
-            .zip(&self.row_focus)
-            .filter_map(|(row, focus)| Some(div().flex_none().track_focus(focus).child(row?)));
         v_flex()
             .key_context(CONTEXT)
             .on_action(|_: &NextField, window, cx| window.focus_next(cx))
             .on_action(|_: &PreviousField, window, cx| window.focus_prev(cx))
-            .min_h_0()
+            .gap_3()
+            .child(labelled("Type", button_row().children(types)))
+            .child(field("Title", "form-title", &self.title))
+            .child(field(
+                subtitle_label(self.media_type),
+                "form-subtitle",
+                &self.subtitle,
+            ))
+            .children(self.suggestions(
+                "form-subtitle-choice",
+                subtitle_suggestions(self.media_type),
+                &self.subtitle.input,
+            ))
             .child(
-                v_flex()
-                    .id("form-rows")
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
+                h_flex()
                     .gap_3()
-                    // Room for the focus rings, and for the scrollbar.
-                    .py_1()
-                    .px_3()
-                    .children(rows),
+                    .child(field("Year", "form-year", &self.year))
+                    .child(field("Format", "form-format", &self.format)),
             )
-            .vertical_scrollbar(&self.scroll)
+            .children(self.suggestions(
+                "form-format-choice",
+                format_suggestions(self.media_type),
+                &self.format.input,
+            ))
+            .when(!resolutions.is_empty(), |form| {
+                form.child(labelled(
+                    "Resolution",
+                    button_row().children(resolution_choices),
+                ))
+            })
+            .child(field(
+                "Publisher / Studio / Label",
+                "form-publisher",
+                &self.publisher,
+            ))
+            .child(labelled(
+                "Description",
+                Textarea::new(&self.description).aria_label("Description"),
+            ))
     }
 }
