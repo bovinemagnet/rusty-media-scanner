@@ -6,6 +6,8 @@
 [![Platform: macOS (Apple Silicon)](https://img.shields.io/badge/platform-macOS%20%28Apple%20Silicon%29-3b3b3b?logo=apple&logoColor=white)](docs/PRD.md)
 [![Planned: Windows and Linux](https://img.shields.io/badge/planned-Windows%20%7C%20Linux-8b8b8b)](docs/IMPLEMENTATION_PLAN.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-2ea043)](LICENSE)
+[![unsafe: forbidden](https://img.shields.io/badge/unsafe-forbidden-success)](Cargo.toml)
+[![Companion: MyMediaScanner](https://img.shields.io/badge/companion-MyMediaScanner-02569b?logo=flutter&logoColor=white)](https://github.com/bovinemagnet/MyMediaScanner)
 
 Planned Rust port of **MyMediaScanner**, using **GPUI** for the desktop interface.
 
