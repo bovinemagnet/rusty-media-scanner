@@ -1,5 +1,12 @@
 # Rusty Media Scanner
 
+[![CI](https://github.com/bovinemagnet/rusty-media-scanner/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bovinemagnet/rusty-media-scanner/actions/workflows/ci.yml)
+[![Rust](https://img.shields.io/badge/Rust-1.100.1%20%C2%B7%202024-dea584?logo=rust&logoColor=white)](rust-toolchain.toml)
+[![UI: GPUI](https://img.shields.io/badge/UI-GPUI-c4642d)](https://www.gpui.rs/)
+[![Platform: macOS (Apple Silicon)](https://img.shields.io/badge/platform-macOS%20%28Apple%20Silicon%29-3b3b3b?logo=apple&logoColor=white)](docs/PRD.md)
+[![Planned: Windows and Linux](https://img.shields.io/badge/planned-Windows%20%7C%20Linux-8b8b8b)](docs/IMPLEMENTATION_PLAN.md)
+[![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-2ea043)](LICENSE)
+
 Planned Rust port of **MyMediaScanner**, using **GPUI** for the desktop interface.
 
 Status: **Phase 2 (offline collection) in progress**; the feasibility and storage phases are closed. The window shows synthetic demo data by default. With `--data-dir` it opens a library imported from a copy of a MyMediaScanner database. It never opens MyMediaScanner's own database for writing, and importing from the window isn't there yet. See [STATUS.md](STATUS.md) for current progress.
