@@ -191,6 +191,12 @@ LIBRARY_STEPS = [
     ("wait 1200", None),
     ("find id:collection-status", {"label": "6 items"}),
     ("find id:detail-title", {"value": "Solaris"}),
+    ("find id:detail-Format", {"value": "Blu-ray"}),
+    ("click id:rate-3", None),
+    ("wait 800", None),
+    ("find id:detail-rating", {"value": "4.0"}),
+    ("find id:rate-3", {"role": "button", "label": "Rate 4 stars"}),
+    ("screenshot {shots}/rated.png", None),
     ("quit", None),
 ]
 # The app started again on the same folder.
@@ -201,6 +207,7 @@ REOPENED_STEPS = [
     ("key down", None),
     ("wait 300", None),
     ("find id:detail-title", {"value": "Solaris"}),
+    ("find id:detail-rating", {"value": "4.0"}),
     ("key down", None),
     ("wait 300", None),
     ("find id:detail-title", {"value": "Edited in the window"}),
@@ -249,6 +256,7 @@ def check_log(data, added):
         "item restored item=med-dvd-legacy",
         "item edited item=med-dvd-legacy",
         f"item added item={added}",
+        f"item rated item={added}",
         "started",
         "library opened items=6 trash=2",
     ]
@@ -285,7 +293,7 @@ def check_library():
         if [row[1:] for row in stored] != [("film", "Blu-ray", '{"resolution":"1080p"}', "MANUAL-")]:
             reopened.append(f"the added item is stored as {stored}")
         expected = [("med-dvd-legacy", "delete"), ("med-game-1", "delete"), ("med-dvd-legacy", "update"),
-                    ("med-dvd-legacy", "update"), (added, "insert")]
+                    ("med-dvd-legacy", "update"), (added, "insert"), (added, "update")]
         if changes != expected:
             reopened.append(f"sync_log after the changes: expected {expected}, got {changes}")
         reopened += check_log(data, added)

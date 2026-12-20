@@ -1369,7 +1369,7 @@ impl CatalogueApp {
         let about = if self.table.read(cx).delegate().source.is_demo() {
             "This window uses synthetic demo data only. No user data is opened or changed."
         } else {
-            "This window shows your library. You can add, edit and delete items, and restore deleted ones from Trash."
+            "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash."
         };
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
