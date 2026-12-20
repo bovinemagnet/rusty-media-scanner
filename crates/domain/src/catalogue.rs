@@ -60,6 +60,19 @@ impl MediaType {
     }
 }
 
+/// Dart's `toStringAsFixed(1)`, for a rating.
+pub fn one_decimal(rating: f64) -> String {
+    // x.25 and x.75 are exact halves in tenths. Dart rounds them away from zero, and Rust's
+    // formatting rounds them to even, so round them here first.
+    let quarters = rating * 4.0;
+    let rating = if quarters.fract() == 0.0 && quarters % 2.0 != 0.0 {
+        (rating * 10.0).abs().ceil().copysign(rating) / 10.0
+    } else {
+        rating
+    };
+    format!("{rating:.1}")
+}
+
 /// A collection row, not the complete persisted media-item model.
 #[derive(Clone, Debug)]
 pub struct MediaSummary {

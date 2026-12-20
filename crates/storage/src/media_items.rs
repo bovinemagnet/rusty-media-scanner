@@ -1,7 +1,7 @@
 //! Media item repository: each mutation and its `sync_log` entry commit together.
 
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
-use scanner_domain::catalogue::{MediaSummary, MediaType};
+use scanner_domain::catalogue::{MediaSummary, MediaType, one_decimal};
 
 use crate::sync_log::{Entity, Operation, logged_change};
 
@@ -19,6 +19,7 @@ pub struct NewMediaItem {
     pub format: Option<String>,
     /// Kept in `extra_metadata`.
     pub resolution: Option<String>,
+    pub review: Option<String>,
 }
 
 /// What the add and edit form holds: the columns MyMediaScanner's `EditableMetadataForm` lets the
@@ -34,6 +35,23 @@ pub struct ItemMetadata {
     pub format: Option<String>,
     /// `extra_metadata.resolution`, if it is text.
     pub resolution: Option<String>,
+    pub review: Option<String>,
+}
+
+/// What the detail panel shows beyond the title and creator, as MyMediaScanner's
+/// `collection_detail_panel.dart` words it. Empty text reads as nothing.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ItemDetails {
+    /// On a 0–5 scale; MyMediaScanner sets whole stars, and an import can bring halves.
+    pub rating: Option<f64>,
+    pub review: Option<String>,
+    /// The score, its scale and where it is from.
+    pub critic: Option<String>,
+    pub description: Option<String>,
+    /// Labelled values, in order, without the empty ones.
+    pub rows: Vec<(&'static str, String)>,
+    /// The services the metadata came from.
+    pub sources: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,9 +68,9 @@ pub struct MediaItemRow {
 pub fn add(conn: &mut Connection, item: &NewMediaItem, now_ms: i64) -> rusqlite::Result<String> {
     let id = uuid::Uuid::now_v7().to_string();
     logged_change(conn,
-        "INSERT INTO media_items (id, barcode, barcode_type, media_type, title, subtitle, year, publisher, format, description, extra_metadata, date_added, date_scanned, updated_at, acquired_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, iif(?11 IS NULL, '{}', json_object('resolution', ?11)), ?12, ?12, ?12, ?12)",
-        params![id, item.barcode, item.barcode_type, item.media_type, item.title, item.subtitle, item.year, item.publisher, item.format, item.description, item.resolution, now_ms],
+        "INSERT INTO media_items (id, barcode, barcode_type, media_type, title, subtitle, year, publisher, format, description, extra_metadata, user_review, date_added, date_scanned, updated_at, acquired_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, iif(?11 IS NULL, '{}', json_object('resolution', ?11)), ?12, ?13, ?13, ?13, ?13)",
+        params![id, item.barcode, item.barcode_type, item.media_type, item.title, item.subtitle, item.year, item.publisher, item.format, item.description, item.resolution, item.review, now_ms],
         Entity::MediaItem, &id, Operation::Insert, now_ms)?;
     Ok(id)
 }
@@ -76,6 +94,7 @@ pub fn add_by_hand(
         publisher: item.publisher,
         format: item.format,
         resolution: item.resolution,
+        review: item.review,
     };
     add(conn, &item, now_ms)
 }
@@ -86,7 +105,8 @@ pub fn metadata(conn: &Connection, id: &str) -> rusqlite::Result<Option<ItemMeta
         "SELECT media_type, title, subtitle, description, year, publisher, format,
                 CASE WHEN json_valid(extra_metadata)
                      THEN iif(json_type(extra_metadata, '$.resolution') = 'text',
-                              json_extract(extra_metadata, '$.resolution'), NULL) END
+                              json_extract(extra_metadata, '$.resolution'), NULL) END,
+                user_review
          FROM media_items WHERE id = ?1 AND deleted = 0",
         [id],
         |r| {
@@ -99,6 +119,7 @@ pub fn metadata(conn: &Connection, id: &str) -> rusqlite::Result<Option<ItemMeta
                 publisher: r.get(5)?,
                 format: r.get(6)?,
                 resolution: r.get(7)?,
+                review: r.get(8)?,
             })
         },
     )
@@ -116,7 +137,7 @@ pub fn edit(
     after: &ItemMetadata,
     now_ms: i64,
 ) -> rusqlite::Result<bool> {
-    let fields: [(&str, &dyn ToSql, bool); 8] = [
+    let fields: [(&str, &dyn ToSql, bool); 9] = [
         (
             "media_type = ?",
             &after.media_type,
@@ -140,6 +161,11 @@ pub fn edit(
             after.publisher != before.publisher,
         ),
         ("format = ?", &after.format, after.format != before.format),
+        (
+            "user_review = ?",
+            &after.review,
+            after.review != before.review,
+        ),
         // SQLite edits the JSON text in place, so every other key keeps its order and its value.
         (
             match after.resolution {
@@ -172,6 +198,113 @@ pub fn edit(
         Operation::Update,
         now_ms,
     )
+}
+
+/// Sets or removes a live item's rating and logs the update with the full row. Returns false (and logs
+/// nothing) if the item is gone.
+pub fn rate(
+    conn: &mut Connection,
+    id: &str,
+    rating: Option<f64>,
+    now_ms: i64,
+) -> rusqlite::Result<bool> {
+    logged_change(
+        conn,
+        "UPDATE media_items SET user_rating = ?1, updated_at = ?2 WHERE id = ?3 AND deleted = 0",
+        params![rating, now_ms, id],
+        Entity::MediaItem,
+        id,
+        Operation::Update,
+        now_ms,
+    )
+}
+
+/// A live item's details, or `None` if there is no such item.
+pub fn details(conn: &Connection, id: &str) -> rusqlite::Result<Option<ItemDetails>> {
+    conn.query_row(
+        "SELECT user_rating, user_review, critic_score, critic_source, description, format,
+                publisher, year, barcode, barcode_type, genres, media_type, extra_metadata, source_apis
+         FROM media_items WHERE id = ?1 AND deleted = 0",
+        [id],
+        |r| {
+            let text = |ix| -> rusqlite::Result<Option<String>> {
+                Ok(r.get::<_, Option<String>>(ix)?
+                    .filter(|text| !text.is_empty()))
+            };
+            let barcode = format!("{} ({})", r.get::<_, String>(8)?, r.get::<_, String>(9)?);
+            let mut rows = vec![
+                ("Format", text(5)?),
+                ("Publisher", text(6)?),
+                ("Year", r.get::<_, Option<i64>>(7)?.map(|year| year.to_string())),
+                ("Barcode", Some(barcode)),
+                ("Genres", Some(string_list(&r.get::<_, String>(10)?).join(", "))),
+            ];
+            rows.extend(type_fields(
+                MediaType::from_stored(&r.get::<_, String>(11)?),
+                &r.get::<_, String>(12)?,
+            ));
+            let source = text(3)?;
+            Ok(ItemDetails {
+                rating: r.get(0)?,
+                review: text(1)?,
+                critic: r
+                    .get::<_, Option<f64>>(2)?
+                    .map(|score| critic_label(score, source.as_deref())),
+                description: text(4)?,
+                rows: rows
+                    .into_iter()
+                    .filter_map(|(label, value)| Some((label, value.filter(|v| !v.is_empty())?)))
+                    .collect(),
+                sources: string_list(&r.get::<_, String>(13)?),
+            })
+        },
+    )
+    .optional()
+}
+
+/// MyMediaScanner writes every score as out of 10, but IGDB's are out of 100 (`igdb_mapper.dart`
+/// stores them as they come), so it shows "94.5/10".
+fn critic_label(score: f64, source: Option<&str>) -> String {
+    let scale = if score > 10.0 { 100 } else { 10 };
+    let label = format!(
+        "{}/{scale} {}",
+        one_decimal(score),
+        source.unwrap_or_default()
+    );
+    label.trim_end().to_string()
+}
+
+/// The `extra_metadata` fields MyMediaScanner shows for each type (`MediaTypeMetadataFields`). A value
+/// of another shape than it expects, which breaks its panel, is left out.
+fn type_fields(media_type: MediaType, extra: &str) -> Vec<(&'static str, Option<String>)> {
+    let extra: serde_json::Value = serde_json::from_str(extra).unwrap_or_default();
+    let text = |key: &str| extra[key].as_str().map(String::from);
+    let any = |key: &str| match &extra[key] {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => Some(text.clone()),
+        value => Some(value.to_string()),
+    };
+    let list = |key: &str| {
+        let values = extra[key].as_array()?.iter();
+        let values = values.map(|v| v.as_str().map_or_else(|| v.to_string(), String::from));
+        Some(values.collect::<Vec<_>>().join(", "))
+    };
+    match media_type {
+        MediaType::Film | MediaType::Tv => vec![
+            ("Director", text("director")),
+            (
+                "Runtime",
+                any("runtime_minutes").map(|m| format!("{m} min")),
+            ),
+        ],
+        MediaType::Music => vec![("Artist", list("artists")), ("Label", text("label"))],
+        MediaType::Book => vec![
+            ("Author", list("authors")),
+            ("Pages", any("page_count")),
+            ("ISBN", text("isbn13").or_else(|| text("isbn10"))),
+        ],
+        MediaType::Game | MediaType::Unknown => Vec::new(),
+    }
 }
 
 /// Changes a live item's title and logs the update. Returns false (and logs nothing) if there is no such item.

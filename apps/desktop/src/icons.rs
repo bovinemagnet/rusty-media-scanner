@@ -8,7 +8,7 @@ use gpui_kit::{
     assets::{Assets, icon_assets},
 };
 
-icon_assets!(ExtraIcons, [ImageOff, LayoutGrid, Rows3]);
+icon_assets!(ExtraIcons, [ImageOff, LayoutGrid, Rows3, Star, StarFill]);
 
 pub struct AppAssets;
 
@@ -40,6 +40,8 @@ mod tests {
             IconName::Rows3,
             IconName::ArrowUp,
             IconName::ArrowDown,
+            IconName::Star,
+            IconName::StarFill,
         ] {
             let path = icon.path();
             let svg = AppAssets.load(&path).ok().flatten();

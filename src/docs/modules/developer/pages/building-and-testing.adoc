@@ -218,7 +218,7 @@ It builds the debug app with the desktop crate's `driver` feature, which forward
 It then runs the app with the environment variable `GPUI_KIT_DRIVER=stdin` and sends one line-protocol command per step: find, key, type, click, wait, screenshot and quit.
 It checks each JSON reply against the expected accessibility facts: role, label, value and focused state.
 
-The script has 173 steps (181 when it takes screenshots), which cover these behaviours:
+The script has 179 steps (188 when it takes screenshots), which cover these behaviours:
 
 * Switching to the grid, moving in it with the arrow keys, scrolling it with the wheel, and switching back to the table with the selection kept.
 * ⌘F focuses the search input.
@@ -229,7 +229,7 @@ The script has 173 steps (181 when it takes screenshots), which cover these beha
 * The keyboard path of the add-item dialog works: Enter on an empty form shows the error with the alert role, Tab moves to Barcode, and Enter adds the item.
 * "Larger text" raises the in-app text size to its maximum of 160%, and the window stays usable.
 * On a real library, a temporary import of the schema 26 fixture, deleting with the keyboard and with the button, Enter on Cancel, Trash and restoring all work, and the window shows the right counts. The script then starts the app again on the same folder and checks that the deleted item is still in Trash and the restored one is back. Last, it reads the database and checks that `sync_log` holds two deletes and an update for the items changed, in that order. After both runs it also reads `logs/rusty-media-scanner.log` and checks its events (two starts, the two library openings with their counts, two deletes and a restore by item ID) and that no fixture title, data folder or home folder is in it.
-* On a real library, the form edits an item and adds one by hand, and the window shows the result.
+* On a real library, the form edits an item and adds one by hand, and the window shows the result. The script then rates the added item (Solaris, 4 stars), checks the stored rating, the `sync_log` update row and the "item rated" log line, and checks that the rating is still shown after a restart.
 * The system clipboard works in both directions.
 The script puts a marker on the macOS pasteboard, and pasting it with ⌘V shows it in the search field.
 It then copies text from the search field with ⌘C, and the macOS pasteboard holds that text.

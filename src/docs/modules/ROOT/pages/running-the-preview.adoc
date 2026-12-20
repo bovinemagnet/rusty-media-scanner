@@ -65,7 +65,7 @@ The window opens with 10,000 synthetic items.
 == Viewing an imported library
 
 The window can also show a real library.
-From the window you can add an item by hand, edit an item, delete an item and restore it from Trash. Nothing else can be changed from it yet.
+From the window you can add an item by hand, edit an item, rate an item, delete an item and restore it from Trash. Nothing else can be changed from it yet.
 
 . Import a MyMediaScanner backup into a data folder with the developer harness:
 +
@@ -103,7 +103,17 @@ The sidebar footer says "Your library" and has a "Trash" button. The demo has no
 ** Only the fields you changed are written, and the change is logged for sync. Saving with no change writes nothing.
 ** An added item clears the search and the filters, and is selected. An edited item stays selected, unless it no longer matches the search or the filters.
 ** An item added by hand gets a made-up barcode that starts with `MANUAL-`, as in MyMediaScanner.
-** Not there yet: rating and review, looking items up online, and covers.
+** The form also has a "Your review" box after Description. MyMediaScanner shows a review but has no way to write one, so this is a deliberate difference.
+** Not there yet: looking items up online, and covers.
+* *Detail panel:* under the title, creator and type, the panel shows what MyMediaScanner's does. Empty values are left out.
+** *Rating:* five star buttons, "Rate 1 star" to "Rate 5 stars". Star n is filled from a rating of n, and clicking it saves n. The rating is shown beside the stars with one decimal, so a half from an import shows. A "Clear" button appears when there is a rating. MyMediaScanner has no "Clear", so this is a deliberate difference.
+** *Critic score:* shown as, for example, "87.0/100 fixture". A score above 10 is out of 100, and any other is out of 10.
+** The sections are YOUR REVIEW, DESCRIPTION, DETAILS and SOURCES.
+** DETAILS lists Format, Publisher, Year, Barcode with its type, and Genres. Film and TV add Director and Runtime. Music adds Artist and Label. Books add Author, Pages and ISBN.
+** Tags, purchase, value, location, progress and lending come in Phase 4. Covers come later.
+** A rating writes only the rating and its update time, and is logged for sync as an update. Rating the same value again writes nothing. The item stays selected.
+** Tab reaches the stars and "Clear", and kbd:[Enter] or kbd:[Space] presses them. The panel scrolls the focused control into view.
+** If the details cannot be read or a rating cannot be saved, the panel says so.
 * *Delete:* select an item, then press the "Delete" button in the detail panel, or press kbd:[Delete] or kbd:[Backspace] with the table or grid focused. In the search box those keys still edit the text.
 ** The window asks "Delete item?" and names the item: "“Title” will be removed from your collection. You can restore it from Trash."
 ** Cancel has the focus first, and kbd:[Enter] presses the focused button, so kbd:[Enter] alone cancels. Press kbd:[Tab] to reach "Delete", then kbd:[Enter] or kbd:[Space].
@@ -114,7 +124,7 @@ The sidebar footer says "Your library" and has a "Trash" button. The demo has no
 ** A restored item is back in the collection and in search, and is logged for sync as an update with the whole row, as MyMediaScanner does.
 ** "Done" or kbd:[Esc] closes Trash.
 * *Failures:* if a change cannot be saved, the window says so ("The item couldn't be deleted: …", or "…restored: …") and nothing changes. The message appears above the results, with a "Dismiss" button, and in Trash while it is open. The failure is also written to the log, as described in <<The log>>, but without the full message.
-* The help dialog says that you can add, edit and delete items, and restore deleted ones from Trash.
+* The help dialog says: "You can add, edit, rate and delete items, and restore deleted ones from Trash."
 * "Artist / Director" is MyMediaScanner's subtitle field.
 * A stored media type that the app does not know, such as the legacy `dvd`, is shown as Unknown.
 * If the library cannot be opened, the window shows the reason as an alert and the status bar says "Library unavailable".
