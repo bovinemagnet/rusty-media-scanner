@@ -390,7 +390,9 @@ impl CatalogueApp {
                         .child(Label::new("Demo artwork").text_xs())
                 })
                 .child(Label::new(item.title.clone()).id("detail-title").text_xl())
-                .child(Label::new(item.creator.clone()).text_sm())
+                .when(!item.creator.is_empty(), |panel| {
+                    panel.child(Label::new(item.creator.clone()).text_sm())
+                })
                 .child(
                     Label::new(match item.year {
                         _ if !demo => item.media_type.label().to_string(),
@@ -4168,7 +4170,7 @@ mod tests {
             window.render_frame(cx);
             assert!(window.try_find("detail-review").is_none());
         });
-        turn(cx, handle, |window, _| {
+        turn(cx, handle, |window, cx| {
             assert_eq!(window.find("detail-title").value(), Some("Fixture Game"));
             assert_eq!(stars(window), 0);
             for absent in [
@@ -4183,6 +4185,23 @@ mod tests {
                 assert!(window.try_find(absent).is_none(), "{absent}");
             }
             assert!(window.try_find("detail-Barcode").is_some());
+            window.click("view-grid", cx);
+        });
+        // The grid's cards show the same panel, and rate as the table's rows do.
+        turn(cx, handle, |window, cx| {
+            let card = (0..6usize)
+                .find(|&ix| card_label(window, ix).contains("Café"))
+                .unwrap();
+            window.click(("card", card), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "detail-critic"), "87.0/100 fixture");
+            assert_eq!(stars(window), 4);
+            window.click(("rate", 4usize), cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(value(window, "detail-rating"), "5.0");
+            assert!(window.find("grid").visible());
         });
     }
 
