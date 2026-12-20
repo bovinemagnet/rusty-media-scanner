@@ -14,7 +14,9 @@ use jiff::{Timestamp, tz::TimeZone};
 use scanner_domain::catalogue::{
     self, CollectionQuery, Facets, MediaSummary, MediaType, SortField, TextMatch,
 };
-use scanner_storage::{DataDir, Database, ItemMetadata, MediaItemRow, StorageError, media_items};
+use scanner_storage::{
+    DataDir, Database, ItemDetails, ItemMetadata, MediaItemRow, StorageError, media_items,
+};
 
 /// Where the rows come from. Demo data and a library are never mixed (decision record 0005).
 #[derive(Clone, Debug)]
@@ -45,13 +47,21 @@ pub enum Change {
         after: Box<ItemMetadata>,
     },
     Add(ItemMetadata),
+    /// Sets or removes the rating.
+    Rate {
+        id: String,
+        rating: Option<f64>,
+    },
 }
 
 impl Change {
     /// The item, for the log.
     fn item(&self) -> &str {
         match self {
-            Change::Delete(id) | Change::Restore(id) | Change::Edit { id, .. } => id,
+            Change::Delete(id)
+            | Change::Restore(id)
+            | Change::Edit { id, .. }
+            | Change::Rate { id, .. } => id,
             Change::Add(_) => "new",
         }
     }
@@ -130,20 +140,9 @@ fn local_time(millis: i64, zone: &TimeZone, format: &str) -> String {
 
 /// A star and one decimal, as MyMediaScanner shows a rating; blank without one.
 pub fn rating_label(rating: Option<f64>) -> String {
-    rating.map_or_else(String::new, |rating| format!("★ {}", one_decimal(rating)))
-}
-
-/// Dart's `toStringAsFixed(1)`, for a rating.
-pub fn one_decimal(rating: f64) -> String {
-    // x.25 and x.75 are exact halves in tenths. Dart rounds them away from zero, and Rust's
-    // formatting rounds them to even, so round them here first.
-    let quarters = rating * 4.0;
-    let rating = if quarters.fract() == 0.0 && quarters % 2.0 != 0.0 {
-        (rating * 10.0).abs().ceil().copysign(rating) / 10.0
-    } else {
-        rating
-    };
-    format!("{rating:.1}")
+    rating.map_or_else(String::new, |rating| {
+        format!("★ {}", catalogue::one_decimal(rating))
+    })
 }
 
 pub struct CollectionRows {
@@ -337,9 +336,11 @@ impl CollectionRows {
             Change::Restore(_) => "restored",
             Change::Edit { .. } => "edited",
             Change::Add(_) => "added",
+            Change::Rate { .. } => "rated",
         };
         let added = matches!(change, Change::Add(_));
         let edited = matches!(change, Change::Edit { .. });
+        let rated = matches!(change, Change::Rate { .. });
         let work = cx.background_executor().spawn(async move {
             let item = change.item().to_string();
             // The item's ID, and whether it was there to be changed.
@@ -351,6 +352,9 @@ impl CollectionRows {
                         Ok((media_items::edit(conn, &id, &before, &after, now)?, id))
                     }
                     Change::Add(item) => Ok((true, media_items::add_by_hand(conn, &item, now)?)),
+                    Change::Rate { id, rating } => {
+                        Ok((media_items::rate(conn, &id, rating, now)?, id))
+                    }
                 });
             match &saved {
                 Ok((true, item)) => tracing::info!(%item, "item {what}"),
@@ -375,7 +379,7 @@ impl CollectionRows {
                         if added || edited {
                             data.pending_select = Some(id);
                         }
-                        if edited && !found {
+                        if (edited || rated) && !found {
                             data.write_failure =
                                 Some(format!("The item couldn't be {what}: {GONE}"));
                         }
@@ -406,6 +410,32 @@ impl CollectionRows {
         self.query.text.clear();
         self.query.media_type = None;
         self.query.facets = Facets::default();
+    }
+
+    /// How many times the library has been read; the details are read again each time.
+    pub fn loads(&self) -> u64 {
+        self.load_generation
+    }
+
+    /// Reads what the detail panel shows of an item: `None` if it has gone, or why it couldn't be read.
+    pub fn details(
+        &self,
+        id: String,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Result<Option<ItemDetails>, String>> {
+        let Some(database) = self.database.clone() else {
+            return Task::ready(Ok(None));
+        };
+        cx.background_executor().spawn(async move {
+            let item = id.clone();
+            database
+                .call(move |conn| media_items::details(conn, &id))
+                .map_err(|e| {
+                    let e = StorageError::from(e);
+                    tracing::error!(%item, error = %e.for_log(), "the details couldn't be read");
+                    format!("The details couldn't be read: {e}")
+                })
+        })
     }
 
     /// Reads an item's form fields for an edit. A failure, or an item that is no longer there, goes

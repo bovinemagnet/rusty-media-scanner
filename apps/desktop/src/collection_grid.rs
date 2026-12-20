@@ -18,9 +18,9 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle, Window, canvas,
     div, prelude::FluentBuilder as _, px, rems, rgb, uniform_list, white,
 };
-use scanner_domain::catalogue::{MediaSummary, MediaType};
+use scanner_domain::catalogue::{self, MediaSummary, MediaType};
 
-use crate::collection_table::{CollectionRows, one_decimal};
+use crate::collection_table::CollectionRows;
 
 /// The key context of the grid's shortcuts (`app::bind_keys`).
 pub const CONTEXT: &str = "CollectionGrid";
@@ -105,7 +105,7 @@ fn card_label(item: &MediaSummary) -> String {
     parts.extend(item.year.map(|year| year.to_string()));
     parts.extend(
         item.user_rating
-            .map(|rating| format!("Rated {}", one_decimal(rating))),
+            .map(|rating| format!("Rated {}", catalogue::one_decimal(rating))),
     );
     parts.join(", ")
 }
@@ -214,7 +214,7 @@ impl CollectionGrid {
                         .gap(px(2.))
                         .text_xs()
                         .child(div().text_color(rgb(0xFFA000)).child("★"))
-                        .child(one_decimal(rating)),
+                        .child(catalogue::one_decimal(rating)),
                 )
             });
         v_flex()

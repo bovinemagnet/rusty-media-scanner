@@ -39,6 +39,9 @@ pub struct ItemForm {
     pub description: Entity<TextareaState>,
     /// The description as the box first held it.
     first_description: SharedString,
+    /// MyMediaScanner shows a review, but has nowhere to write one.
+    pub review: Entity<TextareaState>,
+    first_review: SharedString,
     resolution: Option<String>,
     pub error: Option<SharedString>,
     pub saving: bool,
@@ -105,17 +108,23 @@ impl ItemForm {
         let year = TextField::new(&year, window, cx);
         let format = TextField::new(&text(&before.format), window, cx);
         let publisher = TextField::new(&text(&before.publisher), window, cx);
-        let description = cx.new(|cx| {
-            let mut input = TextareaState::new(window, cx).rows(4);
-            input.set_value(text(&before.description), window, cx);
-            input
-        });
+        let mut text_area = |stored: &Option<String>| {
+            cx.new(|cx| {
+                let mut input = TextareaState::new(window, cx).rows(4);
+                input.set_value(text(stored), window, cx);
+                input
+            })
+        };
+        let description = text_area(&before.description);
+        let review = text_area(&before.review);
         // The resolutions on offer follow the format as it is typed.
         let format_changed = cx.observe(&format.input, |_, _, cx| cx.notify());
         Self {
             media_type: MediaType::from_stored(&before.media_type),
             resolution: before.resolution.clone(),
             first_description: description.read(cx).value(),
+            first_review: review.read(cx).value(),
+            review,
             id,
             before,
             title,
@@ -136,18 +145,18 @@ impl ItemForm {
             .update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// Whether an input method is still composing text, when Enter belongs to it.
+    /// Whether an input method is still composing text, when Enter belongs to it. Only the one-line
+    /// boxes count: a text area keeps Enter for itself.
     pub fn is_composing(&self, cx: &Context<Self>) -> bool {
-        self.description.read(cx).is_composing()
-            || [
-                &self.title,
-                &self.subtitle,
-                &self.year,
-                &self.format,
-                &self.publisher,
-            ]
-            .iter()
-            .any(|field| field.input.read(cx).is_composing())
+        [
+            &self.title,
+            &self.subtitle,
+            &self.year,
+            &self.format,
+            &self.publisher,
+        ]
+        .iter()
+        .any(|field| field.input.read(cx).is_composing())
     }
 
     /// The item as the form has it, or what is wrong with it. MyMediaScanner adds an untitled item as
@@ -178,6 +187,7 @@ impl ItemForm {
         };
         let description =
             Some(self.description.read(cx).value()).filter(|text| *text != self.first_description);
+        let review = Some(self.review.read(cx).value()).filter(|text| *text != self.first_review);
         let format = self.format.stored(&before.format, cx);
         let untouched = media_type == before.media_type
             && format == before.format
@@ -188,6 +198,7 @@ impl ItemForm {
             title,
             subtitle: self.subtitle.stored(&before.subtitle, cx),
             description: optional(description, &before.description),
+            review: optional(review, &before.review),
             year,
             publisher: self.publisher.stored(&before.publisher, cx),
             format,
@@ -310,6 +321,10 @@ impl Render for ItemForm {
             .child(labelled(
                 "Description",
                 Textarea::new(&self.description).aria_label("Description"),
+            ))
+            .child(labelled(
+                "Your review",
+                Textarea::new(&self.review).aria_label("Your review"),
             ))
     }
 }

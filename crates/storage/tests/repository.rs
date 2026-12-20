@@ -824,6 +824,7 @@ fn an_edit_writes_only_what_changed_and_logs_the_full_row() {
         publisher: Some("P".into()),
         format: Some("DVD".into()),
         resolution: Some("576p".into()),
+        review: Some("R\n\nR".into()),
     };
     let names = changed(&conn, id, || {
         assert!(media_items::edit(&mut writer, id, &before, &full, 2).unwrap());
@@ -839,6 +840,7 @@ fn an_edit_writes_only_what_changed_and_logs_the_full_row() {
             "subtitle",
             "title",
             "updated_at",
+            "user_review",
             "year",
         ]
     );
@@ -850,7 +852,14 @@ fn an_edit_writes_only_what_changed_and_logs_the_full_row() {
     };
     assert!(media_items::edit(&mut writer, id, &full, &empty, 3).unwrap());
     assert_eq!(media_items::metadata(&conn, id).unwrap().unwrap(), empty);
-    for column in ["subtitle", "description", "year", "publisher", "format"] {
+    for column in [
+        "subtitle",
+        "description",
+        "year",
+        "publisher",
+        "format",
+        "user_review",
+    ] {
         assert_eq!(
             columns(&conn, id)[column],
             rusqlite::types::Value::Null,
@@ -930,6 +939,7 @@ fn an_item_added_by_hand_is_stored_as_mymediascanner_stores_it() {
         year: Some(1972),
         format: Some("DVD".into()),
         resolution: Some("576p".into()),
+        review: Some("Slow.".into()),
         ..Default::default()
     };
     let id = media_items::add_by_hand(&mut conn, &metadata, 5).unwrap();
@@ -959,4 +969,143 @@ fn an_item_added_by_hand_is_stored_as_mymediascanner_stores_it() {
     assert_eq!(entries.len(), 1, "one insert");
     assert_eq!(entries[0].1, "insert");
     assert!(entries[0].3.contains("576p"));
+}
+
+#[test]
+fn a_rating_is_the_only_change_and_logs_the_full_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = imported(dir.path());
+    let conn = scanner_storage::open(&path).unwrap();
+    let mut writer = scanner_storage::open(&path).unwrap();
+    let id = "med-film-1";
+    let logged = log(&conn, id).len();
+    for (now, rating, stored) in [
+        (
+            1_900_000_000_000,
+            Some(3.0),
+            rusqlite::types::Value::Real(3.0),
+        ),
+        (1_900_000_000_001, None, rusqlite::types::Value::Null),
+    ] {
+        let names = changed(&conn, id, || {
+            assert!(media_items::rate(&mut writer, id, rating, now).unwrap());
+        });
+        assert_eq!(names, ["updated_at", "user_rating"]);
+        assert_eq!(columns(&conn, id)["user_rating"], stored);
+    }
+    let entries = log(&conn, id);
+    assert_eq!(entries.len(), logged + 2);
+    assert_eq!(entries[logged].1, "update");
+    let payload: serde_json::Value = serde_json::from_str(&entries[logged].3).unwrap();
+    assert_eq!(payload["user_rating"], 3.0);
+    assert_eq!(payload["user_review"], "Synthetic review.");
+
+    // Deleted or missing: nothing written, nothing logged.
+    assert!(!media_items::rate(&mut writer, "med-film-2", Some(1.0), 5).unwrap());
+    assert!(!media_items::rate(&mut writer, "no-such-item", Some(1.0), 5).unwrap());
+    assert!(log(&conn, "no-such-item").is_empty());
+}
+
+#[test]
+fn details_read_as_mymediascanners_metadata_section() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = scanner_storage::open(&imported(dir.path())).unwrap();
+    let details = |id: &str| media_items::details(&conn, id).unwrap().unwrap();
+    let rows = |id: &str| {
+        let rows = details(id).rows.into_iter();
+        rows.map(|(label, value)| format!("{label}: {value}"))
+            .collect::<Vec<_>>()
+    };
+
+    let film = details("med-film-1");
+    assert_eq!(film.rating, Some(4.5));
+    assert_eq!(film.review.as_deref(), Some("Synthetic review."));
+    assert_eq!(film.critic.as_deref(), Some("87.0/100 fixture"));
+    assert_eq!(
+        film.description.as_deref(),
+        Some("A synthetic film record with Unicode text.")
+    );
+    assert_eq!(film.sources, ["tmdb"]);
+    assert_eq!(
+        rows("med-film-1"),
+        [
+            "Format: Blu-ray",
+            "Publisher: Fixture Pictures",
+            "Year: 2001",
+            "Barcode: 5012345678900 (ean13)",
+            "Genres: Animation, Fantasy",
+        ]
+    );
+    // Only the barcode is always there.
+    let game = details("med-game-1");
+    assert_eq!((game.rating, game.review, game.critic), (None, None, None));
+    assert_eq!(rows("med-game-1").len(), 1);
+
+    let set = |id: &str, sql: &str| {
+        conn.execute(&format!("UPDATE media_items SET {sql} WHERE id = ?1"), [id])
+            .unwrap();
+    };
+    // Empty text reads as nothing, a year is shown as stored, and a score keeps its scale.
+    set(
+        "med-game-1",
+        "format = '', user_review = '', description = '', year = 70000, critic_score = 8.25, critic_source = NULL",
+    );
+    let game = details("med-game-1");
+    assert_eq!((game.review, game.description), (None, None));
+    assert_eq!(game.critic.as_deref(), Some("8.3/10"));
+    assert_eq!(rows("med-game-1")[0], "Year: 70000");
+
+    // The fields for each type, with the values of MyMediaScanner's own tests.
+    for (media_type, extra, expected) in [
+        (
+            "film",
+            r#"{"director":"Ridley Scott","runtime_minutes":117}"#,
+            "Director: Ridley Scott|Runtime: 117 min",
+        ),
+        ("TV", r#"{"runtime_minutes":"45"}"#, "Runtime: 45 min"),
+        (
+            "music",
+            r#"{"artists":["Daft Punk","Pharrell Williams"],"label":"Columbia"}"#,
+            "Artist: Daft Punk, Pharrell Williams|Label: Columbia",
+        ),
+        (
+            "book",
+            r#"{"authors":["Terry Pratchett","Neil Gaiman"],"page_count":412,"isbn13":"9780552137034","isbn10":"0552137030"}"#,
+            "Author: Terry Pratchett, Neil Gaiman|Pages: 412|ISBN: 9780552137034",
+        ),
+        (
+            "book",
+            r#"{"isbn10":"0552137030","isbn13":null,"authors":[]}"#,
+            "ISBN: 0552137030",
+        ),
+        ("game", r#"{"director":"Nobody"}"#, ""),
+        ("dvd", r#"{"director":"Nobody"}"#, ""),
+        // MyMediaScanner's panel fails on these; here the field is left out.
+        (
+            "film",
+            r#"{"director":["A","B"],"runtime_minutes":null}"#,
+            "",
+        ),
+        ("music", r#"{"artists":"One","label":3}"#, ""),
+        ("film", "[1]", ""),
+        ("film", "not json", ""),
+    ] {
+        conn.execute(
+            "UPDATE media_items SET media_type = ?1, extra_metadata = ?2 WHERE id = 'med-tv-1'",
+            [media_type, extra],
+        )
+        .unwrap();
+        assert_eq!(
+            rows("med-tv-1")[1..].join("|"),
+            expected,
+            "{media_type} {extra}"
+        );
+    }
+
+    assert_eq!(
+        media_items::details(&conn, "med-film-2").unwrap(),
+        None,
+        "deleted"
+    );
+    assert_eq!(media_items::details(&conn, "no-such-item").unwrap(), None);
 }

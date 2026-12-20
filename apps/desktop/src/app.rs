@@ -12,6 +12,7 @@ use gpui_kit::component::{
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
     resizable_panel,
+    scroll::ScrollableElement as _,
     table::{DataTable, TableState},
     v_flex,
 };
@@ -26,7 +27,7 @@ use scanner_domain::{
     barcode::{self, BarcodeType},
     catalogue::{self, Facets, MediaSummary, MediaType, SortField},
 };
-use scanner_storage::ItemMetadata;
+use scanner_storage::{ItemDetails, ItemMetadata};
 use std::{rc::Rc, sync::Arc};
 
 actions!(
@@ -95,6 +96,13 @@ pub struct CatalogueApp {
     add_barcode: Entity<InputState>,
     add_error: Option<SharedString>,
     session_added: usize,
+    /// The selected item's details, read when it is selected and each time the library is read.
+    details: Option<(String, Result<ItemDetails, String>)>,
+    /// The item and library read the details are for, or being read for.
+    details_for: Option<(String, u64)>,
+    details_task: Option<Task<()>>,
+    /// The detail panel's, so that the focus can move on when what had it goes away.
+    panel_focus: FocusHandle,
     /// The form that adds or edits a library's item, kept from one opening to the next.
     form: Option<Entity<ItemForm>>,
     /// Reading an item for the edit form.
@@ -147,7 +155,10 @@ impl CatalogueApp {
                 this.change_facets(cx, |facets| facets.max_year = year);
             }
         });
-        let table_updates = cx.observe(&table, |_, _, cx| cx.notify());
+        let table_updates = cx.observe_in(&table, window, |app, _, window, cx| {
+            app.follow_selection(window, cx);
+            cx.notify();
+        });
         table.update(cx, |table, cx| table.delegate_mut().load(cx));
         let add_title = cx.new(|cx| InputState::new(window, cx));
         let add_barcode =
@@ -171,6 +182,10 @@ impl CatalogueApp {
             add_error: None,
             session_added: 0,
             form: None,
+            details: None,
+            details_for: None,
+            details_task: None,
+            panel_focus: cx.focus_handle(),
             opening: None,
             text_scale: 1.0,
             base_font_size: cx.theme().font_size,
@@ -314,19 +329,23 @@ impl CatalogueApp {
     }
 
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("detail-panel")
+            .track_focus(&self.panel_focus)
+            .test_support()
+            .size_full()
+            // Kit's scroll area brings what has the focus into view, as Tab moves through the panel.
+            .child(self.detail_contents(cx).overflow_y_scrollbar())
+    }
+
+    fn detail_contents(&self, cx: &mut Context<Self>) -> gpui_kit::Stateful<gpui_kit::Div> {
         let table = self.table.read(cx);
         let data = table.delegate();
         let item = table
             .selected_row()
             .and_then(|row| data.rows.get(row))
             .map(|&ix| &data.items[ix]);
-        let panel = v_flex()
-            .id("detail-panel")
-            .test_support()
-            .size_full()
-            .p_5()
-            .gap_4()
-            .overflow_y_scroll();
+        let panel = v_flex().size_full().p_5().gap_4();
         let demo = data.source.is_demo();
         let panel = panel.child(
             // In a narrow panel at large text sizes the button goes below the heading.
@@ -374,6 +393,7 @@ impl CatalogueApp {
                 .child(Label::new(item.creator.clone()).text_sm())
                 .child(
                     Label::new(match item.year {
+                        _ if !demo => item.media_type.label().to_string(),
                         Some(year) => {
                             format!("{} · {year} · {}", item.media_type.label(), item.format)
                         }
@@ -382,20 +402,39 @@ impl CatalogueApp {
                     .id("detail-meta")
                     .text_sm(),
                 )
-                .child(
-                    div()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .pt_4()
-                        .child(Label::new(item.description.clone()).text_sm()),
-                )
-                .child(Label::new(format!("Reference: {}", item.barcode)).text_xs())
                 .when(demo, |panel| {
-                    panel.child(
-                        Label::new("This entry is synthetic. No user data has been opened.")
-                            .text_xs(),
-                    )
+                    panel
+                        .child(
+                            div()
+                                .border_t_1()
+                                .border_color(cx.theme().border)
+                                .pt_4()
+                                .child(Label::new(item.description.clone()).text_sm()),
+                        )
+                        .child(Label::new(format!("Reference: {}", item.barcode)).text_xs())
+                        .child(
+                            Label::new("This entry is synthetic. No user data has been opened.")
+                                .text_xs(),
+                        )
                 })
+                .children(self.details.as_ref().filter(|(id, _)| *id == item.id).map(
+                    |(_, details)| {
+                        match details {
+                            Ok(details) => self.library_details(details, cx).into_any_element(),
+                            Err(message) => div()
+                                .id("detail-error")
+                                .role(Role::Alert)
+                                .test_support()
+                                .aria_label(message.clone())
+                                .child(
+                                    Label::new(message.clone())
+                                        .text_sm()
+                                        .text_color(cx.theme().danger),
+                                )
+                                .into_any_element(),
+                        }
+                    },
+                ))
         } else {
             panel.child(
                 Label::new("Select an item to explore its details.")
@@ -403,6 +442,7 @@ impl CatalogueApp {
                     .text_sm(),
             )
         }
+        .id("detail-contents")
     }
 
     /// Down in the search box selects the first result (if nothing is selected) and hands focus to the table.
@@ -888,6 +928,172 @@ impl CatalogueApp {
             self.opening = None;
             self.open_form(None, window, cx);
         }
+    }
+
+    /// The selected item's ID, in a library.
+    fn selected_id(&self, cx: &gpui_kit::App) -> Option<String> {
+        let table = self.table.read(cx);
+        let data = table.delegate();
+        if data.source.is_demo() {
+            return None;
+        }
+        let row = table.selected_row()?;
+        Some(data.items[*data.rows.get(row)?].id.clone())
+    }
+
+    /// Reads the details of the selected item when it changes, or when the library was read again.
+    fn follow_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let loads = self.table.read(cx).delegate().loads();
+        let wanted = self.selected_id(cx).map(|id| (id, loads));
+        if wanted == self.details_for {
+            return;
+        }
+        // Details of another item stay until these arrive, but the panel never shows them.
+        self.details_for = wanted.clone();
+        let Some((id, _)) = wanted else {
+            // The stars went with the item: the results take the keys.
+            if self.panel_focus.contains_focused(window, cx) {
+                window.focus(&self.results_focus(cx), cx);
+            }
+            self.details_task = None;
+            return;
+        };
+        let read = self
+            .table
+            .update(cx, |table, cx| table.delegate().details(id.clone(), cx));
+        self.details_task = Some(cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |app, cx| {
+                if app.details_for.as_ref().map(|(wanted, _)| wanted) != Some(&id) {
+                    return;
+                }
+                app.details = match read {
+                    Ok(Some(details)) => Some((id, Ok(details))),
+                    // Gone since it was read: the reload that follows clears the selection.
+                    Ok(None) => None,
+                    Err(message) => Some((id, Err(message))),
+                };
+                cx.notify();
+            });
+        }));
+    }
+
+    /// What MyMediaScanner's collection panel shows below the title: the rating, the critic score,
+    /// the review, the description, the details and the sources.
+    fn library_details(&self, details: &ItemDetails, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let heading = |text: &'static str| Label::new(text).text_xs().text_color(muted);
+        let rows = details.rows.iter().map(|(label, value)| {
+            h_flex()
+                .items_start()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(gpui_kit::rems(6.))
+                        .child(Label::new(*label).text_sm().text_color(muted)),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Label::new(value.clone())
+                            .id(SharedString::from(format!("detail-{label}")))
+                            .text_sm(),
+                    ),
+                )
+        });
+        v_flex()
+            .gap_4()
+            .child(self.rating(details.rating, cx))
+            .children(details.critic.clone().map(|critic| {
+                Label::new(critic)
+                    .id("detail-critic")
+                    .text_sm()
+                    .text_color(muted)
+            }))
+            .children(details.review.clone().map(|review| {
+                v_flex()
+                    .gap_1()
+                    .child(heading("YOUR REVIEW"))
+                    .child(Label::new(review).id("detail-review").text_sm())
+            }))
+            .children(details.description.clone().map(|description| {
+                v_flex()
+                    .gap_1()
+                    .child(heading("DESCRIPTION"))
+                    .child(Label::new(description).id("detail-description").text_sm())
+            }))
+            .child(v_flex().gap_2().child(heading("DETAILS")).children(rows))
+            .when(!details.sources.is_empty(), |panel| {
+                panel.child(
+                    v_flex().gap_1().child(heading("SOURCES")).child(
+                        Label::new(details.sources.join(", "))
+                            .id("detail-sources")
+                            .text_sm(),
+                    ),
+                )
+            })
+    }
+
+    /// Saves a rating, unless it is the one the item has.
+    fn rate(&mut self, rating: Option<f64>, cx: &mut Context<Self>) {
+        let Some((id, Ok(details))) = &self.details else {
+            return;
+        };
+        if details.rating == rating {
+            return;
+        }
+        let id = id.clone();
+        self.change(Change::Rate { id, rating }, cx);
+    }
+
+    /// MyMediaScanner's star rating: star n is filled from a rating of n, and gives n. Unlike there,
+    /// the rating can be removed.
+    fn rating(&self, rating: Option<f64>, cx: &mut Context<Self>) -> impl IntoElement {
+        let stars = (0..5usize).map(|ix| {
+            let stars = ix + 1;
+            let filled = rating.is_some_and(|rating| rating >= stars as f64);
+            Button::new(("rate", ix))
+                .ghost()
+                .small()
+                .icon(Icon::new(if filled {
+                    assets::IconName::StarFill
+                } else {
+                    assets::IconName::Star
+                }))
+                .when(filled, |star| star.text_color(cx.theme().yellow))
+                .accessibility_label(if stars == 1 {
+                    "Rate 1 star".to_string()
+                } else {
+                    format!("Rate {stars} stars")
+                })
+                .selected(filled)
+                .toggled(filled)
+                .on_click(cx.listener(move |app, _, _, cx| app.rate(Some(stars as f64), cx)))
+        });
+        h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .children(stars)
+            .children(rating.map(|rating| {
+                Label::new(catalogue::one_decimal(rating))
+                    .id("detail-rating")
+                    .text_sm()
+            }))
+            .when(rating.is_some(), |row| {
+                row.child(
+                    Button::new("clear-rating")
+                        .ghost()
+                        .small()
+                        .label("Clear")
+                        .accessibility_label("Clear your rating")
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.rate(None, cx);
+                            // The button goes once the rating has.
+                            window.focus(&app.results_focus(cx), cx);
+                        })),
+                )
+            })
     }
 
     /// Reads the selected item afresh, then opens the form on it.
@@ -3359,7 +3565,7 @@ mod tests {
         turn(cx, handle, |window, _| {
             assert!(window.try_find("form-title").is_none(), "saved, so closed");
             assert_eq!(window.find("detail-title").value(), Some("Renamed DVD"));
-            assert!(value(window, "detail-meta").contains("1999"));
+            assert_eq!(value(window, "detail-Year"), "1999");
             assert_eq!(window.find("collection-status").label(), Some("6 items"));
             assert_eq!(window.find("table").focused(), Some(true));
         });
@@ -3608,15 +3814,23 @@ mod tests {
         turn(cx, handle, |window, cx| {
             assert!(window.try_find("form-title").is_some(), "still open");
             assert_eq!(window.find("collection-status").label(), Some("6 items"));
-            let id = description(&app, cx);
             let form = app.read(cx).form.clone().unwrap();
-            let text = form.read(cx).description.clone();
-            window.click(id.clone(), cx);
-            let bounds = window.find(id).bounds();
-            TestInput::new(ElementInputHandler::new(bounds, text.clone()), window)
-                .compose_text(None, "せん", None, cx);
-            assert!(text.read(cx).is_composing());
-            window.press("enter", cx);
+            for text in [
+                form.read(cx).description.clone(),
+                form.read(cx).review.clone(),
+            ] {
+                let id: gpui_kit::ElementId = ("input", text.entity_id()).into();
+                window.click(id.clone(), cx);
+                let bounds = window.find(id).bounds();
+                TestInput::new(ElementInputHandler::new(bounds, text.clone()), window)
+                    .compose_text(None, "せん", None, cx);
+                assert!(text.read(cx).is_composing());
+                window.press("enter", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("form-title").is_some(), "still open");
+                TestInput::new(ElementInputHandler::new(bounds, text), window)
+                    .commit_text("千", cx);
+            }
         });
         cx.executor().advance_clock(SECOND);
         turn(cx, handle, |window, _| {
@@ -3731,9 +3945,17 @@ mod tests {
                 "Enter is a new line"
             );
             // Tab leaves the box, both ways, and types nothing.
+            let review = app
+                .read(cx)
+                .form
+                .clone()
+                .unwrap()
+                .read(cx)
+                .review
+                .entity_id();
             window.press("tab", cx);
             window.render_frame(cx);
-            assert_eq!(window.find("form-cancel").focused(), Some(true));
+            assert_eq!(window.find(("input", review)).focused(), Some(true));
             window.press("shift-tab", cx);
             window.render_frame(cx);
             assert_eq!(window.find(description.clone()).focused(), Some(true));
@@ -3888,6 +4110,299 @@ mod tests {
             assert!(window.try_find("detail-empty").is_some());
             assert_eq!(window.find("grid").focused(), Some(true));
         });
+    }
+
+    /// Selects an item of the library by its ID.
+    fn select(app: &Entity<CatalogueApp>, id: &str, cx: &mut gpui_kit::App) {
+        app.update(cx, |app, cx| {
+            app.table.update(cx, |table, cx| {
+                let data = table.delegate();
+                let row = data.rows.iter().position(|&ix| data.items[ix].id == id);
+                table.set_selected_row(row.unwrap(), cx);
+            })
+        });
+    }
+
+    /// How many stars are filled.
+    fn stars(window: &gpui_kit::Window) -> usize {
+        (0..5usize)
+            .filter(|&ix| window.find(("rate", ix)).checked() == Some(true))
+            .count()
+    }
+
+    #[gpui_kit::test]
+    fn the_detail_panel_shows_what_mymediascanners_does(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        turn(cx, handle, |_, cx| select(&app, "med-film-1", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                window.find("detail-title").value(),
+                Some("Fixture Film 千と千尋 Café")
+            );
+            assert_eq!(value(window, "detail-meta"), "Film");
+            // Four and a half: the half isn't filled, as in MyMediaScanner, but the number says it.
+            assert_eq!(stars(window), 4);
+            assert_eq!(window.find(("rate", 0usize)).label(), Some("Rate 1 star"));
+            assert_eq!(window.find(("rate", 2usize)).label(), Some("Rate 3 stars"));
+            assert_eq!(value(window, "detail-rating"), "4.5");
+            assert_eq!(value(window, "detail-critic"), "87.0/100 fixture");
+            assert_eq!(value(window, "detail-review"), "Synthetic review.");
+            assert_eq!(
+                value(window, "detail-description"),
+                "A synthetic film record with Unicode text."
+            );
+            for (row, expected) in [
+                ("detail-Format", "Blu-ray"),
+                ("detail-Publisher", "Fixture Pictures"),
+                ("detail-Year", "2001"),
+                ("detail-Barcode", "5012345678900 (ean13)"),
+                ("detail-Genres", "Animation, Fantasy"),
+                ("detail-sources", "tmdb"),
+            ] {
+                assert_eq!(value(window, row), expected, "{row}");
+            }
+            // Nothing of the last item stays with the next one, not even for a frame.
+            select(&app, "med-game-1", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("detail-review").is_none());
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("detail-title").value(), Some("Fixture Game"));
+            assert_eq!(stars(window), 0);
+            for absent in [
+                "detail-rating",
+                "detail-critic",
+                "detail-review",
+                "detail-description",
+                "detail-Format",
+                "detail-sources",
+                "clear-rating",
+            ] {
+                assert!(window.try_find(absent).is_none(), "{absent}");
+            }
+            assert!(window.try_find("detail-Barcode").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_rating_is_saved_with_a_star_and_can_be_cleared(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let rating = "SELECT user_rating || '' FROM media_items WHERE id = 'med-film-1'";
+        let count = "SELECT count(*) || '' FROM sync_log";
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |_, cx| select(&app, "med-film-1", cx));
+        turn(cx, handle, |window, cx| window.click(("rate", 2usize), cx));
+        turn(cx, handle, |window, _| {
+            assert_eq!(stars(window), 3);
+            assert_eq!(value(window, "detail-rating"), "3.0");
+            let row = (0..6usize)
+                .map(|ix| window.find(("row", ix)).label().unwrap().to_string())
+                .find(|row| row.contains("Café"))
+                .unwrap();
+            assert!(row.contains("★ 3.0"), "the table follows: {row}");
+        });
+        assert_eq!(stored(&data, rating), ["3.0"]);
+        assert_eq!(
+            log.own_lines().last().unwrap(),
+            "INFO rusty_media_scanner::collection_table: item rated item=med-film-1"
+        );
+        assert!(!log.text().contains("Fixture"));
+
+        // The same rating again writes nothing.
+        let before = stored(&data, count);
+        turn(cx, handle, |window, cx| window.click(("rate", 2usize), cx));
+        assert_eq!(stored(&data, count), before);
+
+        turn(cx, handle, |window, cx| window.click("clear-rating", cx));
+        turn(cx, handle, |window, _| {
+            assert_eq!(stars(window), 0);
+            assert!(window.try_find("detail-rating").is_none());
+            assert_eq!(window.find("table").focused(), Some(true));
+        });
+        assert_eq!(stored(&data, rating), ["NULL"]);
+    }
+
+    #[gpui_kit::test]
+    fn ratings_work_from_the_keyboard_and_keep_the_selection(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "UPDATE media_items SET user_rating = 2 WHERE id = 'med-game-1'",
+        );
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |_, cx| {
+            app.update(cx, |app, cx| {
+                app.sort_by(super::SortField::UserRating, true, cx)
+            })
+        });
+        turn(cx, handle, |window, cx| {
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+        });
+        // The best rated film goes below the game, and stays selected.
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "detail-rating"), "4.5");
+            tab_to(window, ("rate", 0usize), cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "detail-rating"), "1.0");
+            assert_eq!(app.read(cx).table.read(cx).selected_row(), Some(1));
+            assert_eq!(window.find(("rate", 0usize)).focused(), Some(true));
+            app.update(cx, |app, cx| {
+                app.table.update(cx, |table, cx| {
+                    table.delegate_mut().query.facets.min_rating = Some(1.0);
+                    table.delegate_mut().request(cx);
+                })
+            });
+        });
+        // A rating that the filter leaves out: the item goes, and the keys still work.
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("2 items"));
+            window.click("clear-rating", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert!(window.try_find("detail-empty").is_some());
+            assert_eq!(window.find("table").focused(), Some(true));
+            app.update(cx, |app, cx| {
+                app.table.update(cx, |table, cx| {
+                    table.delegate_mut().query.facets.min_rating = Some(2.0);
+                    table.delegate_mut().request(cx);
+                })
+            });
+        });
+        turn(cx, handle, |window, cx| window.press("down", cx));
+        turn(cx, handle, |window, cx| {
+            tab_to(window, ("rate", 0usize), cx);
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("collection-status").label(), Some("0 items"));
+            assert_eq!(
+                window.find("table").focused(),
+                Some(true),
+                "the stars went away with the item, so the results have the focus"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_rating_or_details_that_fail_say_so(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+             BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;
+             UPDATE media_items SET source_apis = x'ff' WHERE id = 'med-game-1';",
+        );
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |_, cx| select(&app, "med-film-1", cx));
+        turn(cx, handle, |window, cx| window.click(("rate", 0usize), cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                label(window, "write-error").as_deref(),
+                Some("The item couldn't be rated: log unavailable")
+            );
+            assert_eq!(stars(window), 4, "nothing changed");
+            in_library(
+                &data,
+                "UPDATE media_items SET deleted = 1 WHERE id = 'med-film-1'",
+            );
+            window.click(("rate", 0usize), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                label(window, "write-error").as_deref(),
+                Some("The item couldn't be rated: it is no longer in your library.")
+            );
+            select(&app, "med-game-1", cx);
+        });
+        turn(cx, handle, |window, _| {
+            let error = window.find("detail-error");
+            assert_eq!(error.role(), Some(gpui_kit::Role::Alert));
+            assert!(
+                error
+                    .label()
+                    .unwrap()
+                    .starts_with("The details couldn't be read: ")
+            );
+            assert_eq!(window.find("detail-title").value(), Some("Fixture Game"));
+            assert!(window.try_find(("rate", 0usize)).is_none());
+        });
+        assert!(
+            log.own_lines()
+                .last()
+                .unwrap()
+                .contains("the details couldn't be read item=med-game-1"),
+            "{:?}",
+            log.own_lines()
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_review_is_written_in_the_form(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |_, cx| select(&app, "med-film-1", cx));
+        turn(cx, handle, |window, cx| window.click("edit-item", cx));
+        turn(cx, handle, |window, cx| {
+            let form = app.read(cx).form.clone().unwrap();
+            let id: gpui_kit::ElementId = ("input", form.read(cx).review.entity_id()).into();
+            assert_eq!(window.find(id.clone()).label(), Some("Your review"));
+            assert_eq!(value(window, id.clone()), "Synthetic review.");
+            tab_to(window, id, cx);
+            window.press("secondary-a", cx);
+            window.input("Better twice.", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert_eq!(value(window, "detail-review"), "Better twice.");
+        });
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT user_review, user_rating || '' FROM media_items WHERE id = 'med-film-1'"
+            ),
+            ["Better twice.", "4.5"]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_stars_stay_in_reach_in_a_small_window_at_large_text(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        turn(cx, handle, |_, cx| select(&app, "med-film-1", cx));
+        for ix in 0..5usize {
+            turn(cx, handle, |window, cx| tab_to(window, ("rate", ix), cx));
+            turn(cx, handle, |window, _| {
+                let star = window.find(("rate", ix));
+                assert!(
+                    star.visible()
+                        && star.bounds().right() <= px(800.)
+                        && star.bounds().bottom() <= px(500.),
+                    "star {ix}: {:?}",
+                    star.bounds()
+                );
+            });
+        }
     }
 
     #[gpui_kit::test]
