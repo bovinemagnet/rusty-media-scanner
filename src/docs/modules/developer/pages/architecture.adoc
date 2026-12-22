@@ -294,6 +294,9 @@ The arrow keys, Home, End, Page Up, Page Down and Esc are handled in the `Collec
 `CollectionRows::empty_state` draws the message for no rows, in both views. `one_decimal` formats ratings for the table and the cards.
 `icons.rs` holds `AppAssets`, which adds the icons the app needs (`ImageOff`, `LayoutGrid` and `Rows3`) to GPUI Kit's default bundle. An icon that is not bundled draws as nothing and gives no error in the window, so a unit test checks each icon the app draws.
 `demo.rs` generates synthetic data.
+`main.rs` chooses the `Source`: `--demo` gives the demo, `--data-dir DIR` that folder's library, and no argument the default folder (`default_data_dir()`). Anything else is an error on standard error.
+`CollectionRows::load` checks `DataDir::has_library` first. A folder without a library gives `first_run`, and the welcome screen (`CatalogueApp::welcome`) offers "Start an empty library", which calls `start_empty`. Nothing is created before that.
+`open_failure` turns a `StorageError` into a `Failure` with a heading and what to do, which the window draws in place of the list (`refused`); it never falls back to demo rows. A failed "Start an empty library" clears `first_run`, so its reason replaces the welcome screen. When recovery finished or undid an interrupted activation, a `notice` is shown above the list until dismissed.
 `apps/desktop` now depends on `scanner-storage`, and `scanner-storage` depends on `scanner-domain` for `MediaSummary`.
 
 .Crate dependencies
@@ -326,7 +329,7 @@ Stale results are discarded, so the latest query wins.
 Both crates are in the desktop crate only.
 The storage and domain crates do not log; the app logs where it handles a result.
 
-* The log goes to standard error. With `--data-dir DIR` it also goes to `DIR/logs/rusty-media-scanner.log`. The demo writes no file.
+* The log goes to standard error. Once a library opens (`logging::attach`, called from `CollectionRows::load`), it also goes to `logs/rusty-media-scanner.log` in that folder, starting with a "log file started" line. Before that, and for a library that is refused, it goes to standard error only, so a refused folder gets nothing written to it. The demo writes no file.
 * The app's own events are kept from `info` up. Everything else, which means GPUI (through `log`) and GPUI Kit (through `tracing`), is kept from `warn` up, worded as they word it. Times are UTC.
 * Each event is one `write` and stays on one line: a line break in a message is written as `\n` or `\r`, so nothing logged can look like another event. The home folder is written as `~`.
 * When the next line would take the file over 1 MiB, the file is renamed to `rusty-media-scanner.old`, replacing the one before, and a new file starts. The log takes about 2 MiB at most.

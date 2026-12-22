@@ -1,6 +1,6 @@
 use crate::{
     collection_grid::{self, CollectionGrid},
-    collection_table::{Change, CollectionRows, Source, trashed_label},
+    collection_table::{Change, CollectionRows, Failure, Source, trashed_label},
     item_form::{self, ItemForm},
 };
 use gpui_kit::base::{TestSupportExt, actions as keys};
@@ -932,6 +932,56 @@ impl CatalogueApp {
         }
     }
 
+    /// A first run: where the library will be kept, and how to begin. Nothing is made until asked.
+    fn welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let data = self.table.read(cx).delegate();
+        let folder = match &data.source {
+            Source::Library(dir) => crate::logging::shorten_home(&dir.display().to_string()),
+            Source::Demo { .. } => String::new(),
+        };
+        // Centred while it fits; taller than the window, it scrolls from its top.
+        div().flex_1().min_h_0().child(
+            div()
+                .id("welcome")
+                .size_full()
+                .overflow_y_scrollbar()
+                .child(
+                    // Full width, so long lines wrap at large text sizes.
+                    v_flex()
+                        .min_h_full()
+                        .p_5()
+                        .justify_center()
+                        .text_center()
+                        .gap_3()
+                        .child(
+                            Label::new("Welcome to Rusty Media Scanner")
+                                .id("welcome-title")
+                                .text_xl(),
+                        )
+                        .child(Label::new("Your library will be kept in this folder:").text_sm())
+                        .child(Label::new(folder).id("welcome-folder").text_sm())
+                        .child(
+                            Label::new("Nothing is created until you choose how to begin.")
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                        .child(
+                            h_flex().justify_center().child(
+                                Button::new("start-empty")
+                                    .primary()
+                                    .label("Start an empty library")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.table.update(cx, |table, cx| {
+                                            table.delegate_mut().start_empty(cx)
+                                        });
+                                        window.focus(&this.results_focus(cx), cx);
+                                    })),
+                            ),
+                        ),
+                ),
+        )
+    }
+
     /// The selected item's ID, in a library.
     fn selected_id(&self, cx: &gpui_kit::App) -> Option<String> {
         let table = self.table.read(cx);
@@ -1394,6 +1444,37 @@ impl Focusable for CatalogueApp {
     }
 }
 
+/// A library that couldn't be opened or made, in place of the list: a heading and what to do. It
+/// scrolls from its top when the text is larger than the window.
+fn refused(failure: Failure, cx: &mut Context<CatalogueApp>) -> impl IntoElement {
+    div().flex_1().min_h_0().child(
+        div()
+            .id("library-refused")
+            .size_full()
+            .overflow_y_scrollbar()
+            .child(
+                v_flex().min_h_full().p_5().justify_center().child(
+                    v_flex()
+                        .id("library-error")
+                        .role(Role::Alert)
+                        .test_support()
+                        .aria_label(failure.spoken())
+                        .w_full()
+                        .max_w(gpui_kit::rems(36.))
+                        .mx_auto()
+                        .gap_2()
+                        .child(
+                            Label::new(failure.title)
+                                .id("library-error-title")
+                                .text_lg()
+                                .text_color(cx.theme().danger),
+                        )
+                        .child(Label::new(failure.message)),
+                ),
+            ),
+    )
+}
+
 impl Render for CatalogueApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A small window at a large text size needs the room for the list.
@@ -1402,8 +1483,13 @@ impl Render for CatalogueApp {
         let can_add = data.can_add();
         let facet_summary = data.query.facets.summary();
         let write_failure = data.write_failure.clone();
+        let first_run = data.first_run;
+        let failure = data.failure.clone();
+        let notice = data.notice.clone();
         let status = if data.failure.is_some() {
             "Library unavailable".to_string()
+        } else if first_run {
+            "No library yet".to_string()
         } else {
             format!("{} items", data.rows.len())
         };
@@ -1567,30 +1653,66 @@ impl Render for CatalogueApp {
                                     })),
                             )
                     }))
-                    .child(
-                        div().flex_1().min_h_0().child(
-                            h_resizable("collection-split")
-                                .child(resizable_panel().size_range(px(300.)..px(3000.)).child(
-                                    div().size_full().map(|results| {
-                                        if self.show_grid {
-                                            return results.child(self.grid.clone());
-                                        }
-                                        results.px_5().child(
-                                            DataTable::new(&self.table)
-                                                .stripe(true)
-                                                // Kit's rows are a fixed 32 px; scale them with the text so descenders are not clipped.
-                                                .with_size(Size::Size(px(32.) * self.text_scale)),
-                                        )
-                                    }),
-                                ))
-                                .child(
-                                    resizable_panel()
-                                        .size(px(300.))
-                                        .size_range(px(240.)..px(600.))
-                                        .child(self.detail(cx)),
-                                ),
-                        ),
-                    )
+                    .children(notice.map(|message| {
+                        h_flex()
+                            .px_5()
+                            .pb_4()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("library-notice")
+                                    .role(Role::Status)
+                                    .test_support()
+                                    .aria_label(message.clone())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Label::new(message).text_sm()),
+                            )
+                            .child(
+                                Button::new("dismiss-notice")
+                                    .small()
+                                    .label("Dismiss")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.table.update(cx, |table, cx| {
+                                            table.delegate_mut().notice = None;
+                                            cx.notify();
+                                        });
+                                        window.focus(&this.results_focus(cx), cx);
+                                    })),
+                            )
+                    }))
+                    .when(first_run, |main| main.child(self.welcome(cx)))
+                    .when_some(failure.clone(), |main, failure| {
+                        main.child(refused(failure, cx))
+                    })
+                    .when(!first_run && failure.is_none(), |main| {
+                        main.child(
+                            div().flex_1().min_h_0().child(
+                                h_resizable("collection-split")
+                                    .child(resizable_panel().size_range(px(300.)..px(3000.)).child(
+                                        div().size_full().map(|results| {
+                                            if self.show_grid {
+                                                return results.child(self.grid.clone());
+                                            }
+                                            results.px_5().child(
+                                                DataTable::new(&self.table)
+                                                    .stripe(true)
+                                                    // Kit's rows are a fixed 32 px; scale them with the text so descenders are not clipped.
+                                                    .with_size(Size::Size(
+                                                        px(32.) * self.text_scale,
+                                                    )),
+                                            )
+                                        }),
+                                    ))
+                                    .child(
+                                        resizable_panel()
+                                            .size(px(300.))
+                                            .size_range(px(240.)..px(600.))
+                                            .child(self.detail(cx)),
+                                    ),
+                            ),
+                        )
+                    })
                     .child(
                         h_flex()
                             .p_4()
@@ -3407,8 +3529,14 @@ mod tests {
         change(cx, Change::Delete(id()));
         change(cx, Change::Delete(id()));
         change(cx, Change::Restore(id()));
+        let lines = log.own_lines();
+        assert!(
+            lines[0].starts_with("INFO rusty_media_scanner::logging: log file started version="),
+            "{}",
+            lines[0]
+        );
         assert_eq!(
-            log.own_lines(),
+            lines[1..],
             [
                 "INFO rusty_media_scanner::collection_table: library opened items=6 trash=1",
                 "INFO rusty_media_scanner::collection_table: item deleted item=med-dvd-legacy",
@@ -3456,7 +3584,7 @@ mod tests {
         });
         let lines = log.own_lines();
         assert_eq!(
-            lines[1],
+            lines[2],
             "ERROR rusty_media_scanner::collection_table: the item couldn't be deleted item=med-dvd-legacy error=SQLite error 1811 (constraint failed)"
         );
         assert_eq!(
@@ -4897,24 +5025,236 @@ mod tests {
         .unwrap();
     }
 
+    /// A file's bytes, to show that nothing changed it.
+    fn bytes(path: &std::path::Path) -> Vec<u8> {
+        std::fs::read(path).unwrap()
+    }
+
     #[gpui_kit::test]
-    fn an_empty_data_folder_starts_an_empty_library_not_the_demo(cx: &mut TestAppContext) {
+    fn a_first_run_creates_nothing_until_you_start_a_library(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
-        let (handle, _) = mount_source(cx, Source::Library(tmp.path().to_path_buf()));
+        let data = tmp.path().join("data");
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
         cx.run_until_parked();
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            assert_eq!(window.find("collection-status").label(), Some("0 items"));
-            assert!(window.try_find("library-error").is_none());
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                window.find("welcome-title").value(),
+                Some("Welcome to Rusty Media Scanner")
+            );
+            let folder = value(window, "welcome-folder");
+            assert!(folder.contains("data"), "{folder}");
+            assert_eq!(
+                window.find("collection-status").label(),
+                Some("No library yet")
+            );
+            for absent in ["demo-label", "library-error", "add-item", "table"] {
+                assert!(window.try_find(absent).is_none(), "{absent}");
+            }
+        });
+        assert!(!data.exists(), "nothing is created before you choose");
+        turn(cx, handle, |window, cx| window.click("start-empty", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("welcome-title").is_none());
             assert_eq!(
                 window.find("collection-empty").label(),
                 Some("This library has no items yet.")
             );
-        })
-        .unwrap();
+            assert_eq!(window.find("collection-status").label(), Some("0 items"));
+            assert!(window.try_find("add-item").is_some());
+        });
+        assert!(data.join("library.sqlite").exists());
         assert!(
-            tmp.path().join("library.sqlite").exists(),
-            "a new library, in the folder given"
+            data.join("logs").is_dir(),
+            "the log file starts with the library"
         );
+        assert!(
+            log.own_lines()
+                .contains(&"INFO rusty_media_scanner::collection_table: library created".into()),
+            "{:?}",
+            log.own_lines()
+        );
+        assert!(!log.text().contains(&*tmp.path().to_string_lossy()));
+    }
+
+    #[gpui_kit::test]
+    fn a_library_the_app_cannot_open_says_what_to_do_and_is_left_as_it_was(
+        cx: &mut TestAppContext,
+    ) {
+        let newer = tempfile::tempdir().unwrap();
+        let dir = scanner_storage::DataDir::new(newer.path());
+        dir.open().unwrap().close().unwrap();
+        in_library(
+            newer.path(),
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (99, 'future', 0)",
+        );
+        let mymediascanner = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            "../../tests/fixtures/flutter-schema-26-populated/snapshot.sqlite",
+            mymediascanner.path().join("library.sqlite"),
+        )
+        .unwrap();
+        let damaged = tempfile::tempdir().unwrap();
+        std::fs::write(damaged.path().join("library.sqlite"), vec![0xAB; 8192]).unwrap();
+        for (folder, title, advice) in [
+            (
+                newer.path(),
+                "This library is from a newer version",
+                "Update Rusty Media Scanner to open it.",
+            ),
+            (
+                mymediascanner.path(),
+                "This isn't a Rusty Media Scanner library",
+                "make a backup, then import that",
+            ),
+            (
+                damaged.path(),
+                "The library couldn't be opened",
+                "file is not a database",
+            ),
+        ] {
+            let file = folder.join("library.sqlite");
+            let before = bytes(&file);
+            let (handle, _) = mount_source(cx, Source::Library(folder.to_path_buf()));
+            cx.run_until_parked();
+            turn(cx, handle, |window, _| {
+                assert_eq!(window.find("library-error-title").value(), Some(title));
+                let error = window.find("library-error");
+                assert_eq!(error.role(), Some(gpui_kit::Role::Alert));
+                let message = error.label().unwrap().to_string();
+                assert!(message.starts_with(title), "{message}");
+                assert!(message.contains(advice), "{message}");
+                assert_eq!(
+                    window.find("collection-status").label(),
+                    Some("Library unavailable")
+                );
+                for absent in ["demo-label", "welcome-title", "add-item", "table"] {
+                    assert!(window.try_find(absent).is_none(), "{absent}");
+                }
+            });
+            assert!(bytes(&file) == before, "{title}: the file is as it was");
+            assert!(
+                !folder.join("logs").exists(),
+                "{title}: no log folder either"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_interrupted_import_is_finished_or_undone_and_the_window_says_which(
+        cx: &mut TestAppContext,
+    ) {
+        use scanner_storage::{DataDir, Failpoint};
+        for (failpoint, notice, line) in [
+            (
+                Failpoint::AfterMovedAside,
+                "An import or restore was interrupted, and has now been finished. The library it replaced is kept in the previous folder.",
+                "INFO rusty_media_scanner::collection_table: an interrupted activation was finished",
+            ),
+            (
+                Failpoint::AfterJournal,
+                "An import or restore was interrupted, and has been undone. Your library is as it was.",
+                "INFO rusty_media_scanner::collection_table: an interrupted activation was undone",
+            ),
+        ] {
+            let tmp = imported_library();
+            let data = tmp.path().join("data");
+            let dir = DataDir::new(&data);
+            let backup = tmp.path().join("backup.sqlite");
+            let report = dir.import(&backup, "again").unwrap();
+            assert!(dir.activate(&report.staging, Some(failpoint)).is_err());
+            let (log, _guard) = crate::logging::tests::capture();
+            let (handle, _) = mount_source(cx, Source::Library(data));
+            cx.run_until_parked();
+            turn(cx, handle, |window, cx| {
+                let shown = window.find("library-notice");
+                assert_eq!(shown.label(), Some(notice), "{failpoint:?}");
+                assert_ne!(window.find("collection-status").label(), Some("0 items"));
+                window.click("dismiss-notice", cx);
+            });
+            turn(cx, handle, |window, _| {
+                assert!(window.try_find("library-notice").is_none());
+            });
+            assert!(
+                log.own_lines().contains(&line.into()),
+                "{:?}",
+                log.own_lines()
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_library_that_cannot_be_made_says_why_in_place_of_the_welcome(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("file"), "not a folder").unwrap();
+        let data = tmp.path().join("file").join("data");
+        let (handle, _) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("start-empty", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("welcome-title").is_none());
+            assert_eq!(
+                window.find("library-error-title").value(),
+                Some("The library couldn't be opened")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_log_file_starts_once_a_library_opens(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        assert!(!data.join("logs").exists());
+        mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        assert!(data.join("logs").is_dir());
+    }
+
+    #[gpui_kit::test]
+    fn the_new_screens_work_from_the_keyboard_in_a_small_window_at_large_text(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let damaged = tempfile::tempdir().unwrap();
+        std::fs::write(damaged.path().join("library.sqlite"), vec![0xAB; 8192]).unwrap();
+        // The theme's font size is the app's, and each window scales from it, so only the first
+        // window steps it up to 160%.
+        for (ix, source) in [data.clone(), damaged.path().to_path_buf()]
+            .into_iter()
+            .enumerate()
+        {
+            let (handle, _) = mount_source(cx, Source::Library(source));
+            cx.run_until_parked();
+            cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+            for _ in 0..if ix == 0 { 6 } else { 0 } {
+                turn(cx, handle, |window, cx| window.click("text-larger", cx));
+            }
+            // The heading shows; what follows scrolls into view (Tab, below).
+            turn(cx, handle, |window, _| {
+                let shown = window
+                    .try_find("welcome-title")
+                    .unwrap_or_else(|| window.find("library-error-title"));
+                let bounds = shown.bounds();
+                assert!(
+                    shown.visible() && bounds.right() <= px(800.) && bounds.top() >= px(0.),
+                    "{bounds:?}"
+                );
+            });
+        }
+        // The first window: Tab reaches the button, and Enter presses it.
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        turn(cx, handle, |window, cx| tab_to(window, "start-empty", cx));
+        turn(cx, handle, |window, cx| {
+            let button = window.find("start-empty").bounds();
+            assert!(button.bottom() <= px(500.), "in view: {button:?}");
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("welcome-title").is_none());
+        });
+        assert!(data.join("library.sqlite").exists());
     }
 }

@@ -219,11 +219,34 @@ REOPENED_STEPS = [
 ]
 
 
-def drive(steps, *args):
+FIRST_RUN_STEPS = [
+    ("wait 800", None),
+    ("find id:welcome-title", {"value": "Welcome to Rusty Media Scanner"}),
+    ("find id:welcome-folder", {"value": "~/Library/Application Support/com.paulsnow.rustymediascanner"}),
+    ("find id:start-empty", {"role": "button", "label": "Start an empty library"}),
+    ("find id:collection-status", {"label": "No library yet"}),
+    ("screenshot {shots}/welcome.png", None),
+    ("click id:start-empty", None),
+    ("wait 800", None),
+    ("find id:collection-empty", {"label": "This library has no items yet."}),
+    ("find id:collection-status", {"label": "0 items"}),
+    ("find id:add-item", {"role": "button"}),
+    ("quit", None),
+]
+
+FIRST_RUN_REOPENED_STEPS = [
+    ("wait 800", None),
+    ("find id:collection-status", {"label": "0 items"}),
+    ("find id:welcome-title", {"visible": None}),
+    ("quit", None),
+]
+
+
+def drive(steps, *args, home=None):
     """Runs the app through the steps and returns how many there were and what went wrong."""
     steps = [(c, e) for c, e in steps if SHOTS or not c.startswith("screenshot")]
     script = "".join(command.format(shots=SHOTS) + "\n" for command, _ in steps)
-    env = dict(os.environ, GPUI_KIT_DRIVER="stdin")
+    env = dict(os.environ, GPUI_KIT_DRIVER="stdin", **({"HOME": str(home)} if home else {}))
     run = subprocess.run([str(ROOT / "target/debug/rusty-media-scanner"), *args], input=script, capture_output=True, text=True, env=env, timeout=180)
     replies = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
     failures = []
@@ -249,7 +272,7 @@ def check_log(data, added):
     events = [line.split("::collection_table: ")[-1].split("rusty_media_scanner::logging: ")[-1].split(" version=")[0]
               for line in text.splitlines() if " rusty_media_scanner::" in line]
     expected = [
-        "started",
+        "log file started",
         "library opened items=6 trash=1",
         "item deleted item=med-dvd-legacy",
         "item deleted item=med-game-1",
@@ -257,7 +280,7 @@ def check_log(data, added):
         "item edited item=med-dvd-legacy",
         f"item added item={added}",
         f"item rated item={added}",
-        "started",
+        "log file started",
         "library opened items=6 trash=2",
     ]
     failures = [] if events == expected else [f"log: expected {expected}, got {events}"]
@@ -300,6 +323,27 @@ def check_library():
         return first + second, failures + reopened
 
 
+def check_first_run():
+    """A plain launch with HOME in a temporary folder: the default library is made only when asked."""
+    with tempfile.TemporaryDirectory() as home:
+        data = Path(home) / "Library/Application Support/com.paulsnow.rustymediascanner"
+        first, failures = drive(FIRST_RUN_STEPS, home=home)
+        if not (data / "library.sqlite").exists():
+            failures.append(f"no library at {data} after Start an empty library")
+        second, reopened = drive(FIRST_RUN_REOPENED_STEPS, home=home)
+        log = data / "logs" / "rusty-media-scanner.log"
+        text = log.read_text() if log.exists() else ""
+        events = [line.split("::collection_table: ")[-1].split("rusty_media_scanner::logging: ")[-1].split(" version=")[0]
+                  for line in text.splitlines() if " rusty_media_scanner::" in line]
+        expected = ["log file started", "library created", "library opened items=0 trash=0",
+                    "log file started", "library opened items=0 trash=0"]
+        if events != expected:
+            reopened.append(f"first-run log: expected {expected}, got {events}")
+        if home in text:
+            reopened.append("the first-run log holds the home folder")
+        return first + second, failures + reopened
+
+
 def main():
     subprocess.run(["cargo", "build", "--locked", "-p", "rusty-media-scanner", "--features", "driver"], cwd=ROOT, check=True)
     if SHOTS:
@@ -307,7 +351,7 @@ def main():
     saved = subprocess.run(["pbpaste"], capture_output=True).stdout
     try:
         subprocess.run(["pbcopy"], input="pasted-from-macos-é".encode(), check=True)
-        count, failures = drive(STEPS)
+        count, failures = drive(STEPS, "--demo")
         copied = subprocess.run(["pbpaste"], capture_output=True).stdout.decode()
     finally:
         subprocess.run(["pbcopy"], input=saved)  # restores plain text only; images or files on the clipboard are lost
@@ -315,6 +359,9 @@ def main():
         failures.append(f"system clipboard after secondary-c: expected 'copied-from-app-ö', got {copied!r}")
     library_count, library_failures = check_library()
     failures += library_failures
+    first_run_count, first_run_failures = check_first_run()
+    library_count += first_run_count
+    failures += first_run_failures
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))
         sys.exit(1)
