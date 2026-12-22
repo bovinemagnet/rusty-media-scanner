@@ -8,6 +8,7 @@ mod collection_grid;
 mod collection_table;
 mod demo;
 mod icons;
+mod import;
 mod item_form;
 mod logging;
 

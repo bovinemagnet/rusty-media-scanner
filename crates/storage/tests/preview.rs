@@ -266,3 +266,23 @@ fn an_absolute_path_from_the_other_platform_is_not_on_this_computer() {
         "{media:?}"
     );
 }
+
+#[test]
+fn the_preview_counts_what_the_window_will_show() {
+    let tmp = tempfile::tempdir().unwrap();
+    let staged = staging(tmp.path());
+    let items = preview_import(&staged, None).unwrap().items;
+    // The backup's eight rows, as the collection, the wishlist and Trash divide them.
+    assert_eq!((items.collection, items.wishlist, items.trash), (6, 1, 1));
+    let conn = scanner_storage::open(&staged).unwrap();
+    assert_eq!(
+        scanner_storage::media_items::summaries(&conn)
+            .unwrap()
+            .len() as u64,
+        items.collection
+    );
+    assert_eq!(
+        scanner_storage::media_items::trash(&conn).unwrap().len() as u64,
+        items.trash
+    );
+}

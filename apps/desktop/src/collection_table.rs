@@ -1,4 +1,8 @@
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
@@ -15,7 +19,8 @@ use scanner_domain::catalogue::{
     self, CollectionQuery, Facets, MediaSummary, MediaType, SortField, TextMatch,
 };
 use scanner_storage::{
-    DataDir, Database, ItemDetails, ItemMetadata, MediaItemRow, Recovery, StorageError, media_items,
+    DataDir, Database, ItemDetails, ItemMetadata, MediaItemRow, Recovery, SharedClose,
+    StorageError, media_items,
 };
 
 /// Where the rows come from. Demo data and a library are never mixed (decision record 0005).
@@ -145,6 +150,10 @@ pub fn rating_label(rating: Option<f64>) -> String {
     })
 }
 
+/// How long a swap waits for the library to be let go of, and how many times: ten seconds in all.
+const CLOSE_WAIT: Duration = Duration::from_millis(20);
+const CLOSE_WAITS: usize = 500;
+
 pub struct CollectionRows {
     pub items: Arc<Vec<MediaSummary>>,
     pub rows: Vec<usize>,
@@ -187,6 +196,8 @@ pub struct CollectionRows {
     /// columns keeps the ones you dragged.
     widths: Vec<(CollectionColumn, Pixels)>,
     database: Option<Arc<Database>>,
+    /// Another library is being swapped in: nothing may open or read one until that is done.
+    replacing: bool,
     loaded: bool,
     generation: u64,
     /// The last query whose rows arrived, so the grid can notice new ones. A change doesn't count.
@@ -229,7 +240,7 @@ fn open_failure(e: &StorageError) -> Failure {
         ),
         StorageError::NotRustDatabase => (
             "This isn't a Rusty Media Scanner library",
-            "The library file in this folder looks like a MyMediaScanner database, which this app never opens directly. In MyMediaScanner, make a backup, then import that. Nothing was changed.".into(),
+            "The library file in this folder looks like a MyMediaScanner database, which this app never opens directly. Move it out of the folder and open this app again, then import a backup made in MyMediaScanner. Nothing was changed.".into(),
         ),
         StorageError::ForeignApplication(_) => (
             "This isn't a Rusty Media Scanner library",
@@ -358,6 +369,7 @@ impl CollectionRows {
             keep_place: false,
             loaded_items: Arc::new(Vec::new()),
             database: None,
+            replacing: false,
             loaded: false,
             generation: 0,
             finished: 0,
@@ -375,6 +387,10 @@ impl CollectionRows {
     /// (Re)loads every item from the source in the background, then runs the current query.
     /// The latest load wins, like the latest query.
     pub fn load(&mut self, cx: &mut Context<TableState<Self>>) {
+        if self.replacing {
+            // `replace_library` loads once it is done.
+            return;
+        }
         self.load_generation += 1;
         self.loaded = false;
         self.busy = true;
@@ -413,6 +429,7 @@ impl CollectionRows {
                         data.loaded_items = Arc::new(Vec::new());
                         data.trash = Vec::new();
                         data.failure = Some(message);
+                        data.notice = None;
                         // A library that couldn't be made says why, in place of the welcome.
                         data.first_run = false;
                     }
@@ -427,6 +444,88 @@ impl CollectionRows {
     pub fn start_empty(&mut self, cx: &mut Context<TableState<Self>>) {
         self.create = true;
         self.load(cx);
+    }
+
+    /// Swaps a staged database in for the library and opens it, keeping the old one in `previous`.
+    /// If that fails, the old library is opened again and the error says why. Detach the task.
+    pub fn replace_library(
+        &mut self,
+        staged: PathBuf,
+        notice: String,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Result<(), String>> {
+        let Source::Library(folder) = self.source.clone() else {
+            return Task::ready(Err("the demo has no library to replace".into()));
+        };
+        // Whatever is still reading keeps its own hold on the database until it is done, and what
+        // it brings is out of date.
+        self.replacing = true;
+        self.generation += 1;
+        self.load_generation += 1;
+        (self.task, self.load_task) = (None, None);
+        (self.loaded, self.busy) = (false, true);
+        (self.write_failure, self.notice, self.pending_select) = (None, None, None);
+        let mut database = self.database.take();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            let mut waits = 0;
+            // Asked again and again, not blocking, so that a change under way can finish.
+            let closed = loop {
+                let Some(open) = database.take() else {
+                    break Ok(());
+                };
+                let close = executor
+                    .spawn(async move { Database::close_shared(open, Duration::ZERO) })
+                    .await;
+                match close {
+                    SharedClose::Closed(closed) => {
+                        break closed.map_err(|e| (e.for_log(), e.to_string()));
+                    }
+                    SharedClose::InUse(open) => {
+                        database = Some(open);
+                        if waits == CLOSE_WAITS {
+                            let busy = "the library is still being used";
+                            break Err((busy.into(), format!("{busy}. Try again in a moment")));
+                        }
+                        waits += 1;
+                        executor.timer(CLOSE_WAIT).await;
+                    }
+                }
+            };
+            let swapped = match closed {
+                Ok(()) => {
+                    executor
+                        .spawn(async move {
+                            DataDir::new(&folder)
+                                .swap_in(&staged, None)
+                                .map_err(|e| (e.for_log(), e.to_string()))?;
+                            // A first run's log starts here, so that it has the import.
+                            crate::logging::attach(&folder);
+                            Ok(())
+                        })
+                        .await
+                }
+                Err(e) => Err(e),
+            };
+            if let Err((for_log, _)) = &swapped {
+                tracing::error!(error = %for_log, "the library couldn't be replaced");
+            }
+            let _ = this.update(cx, |table, cx| {
+                let data = table.delegate_mut();
+                data.replacing = false;
+                data.database = database;
+                data.keep_place = swapped.is_err();
+                if swapped.is_ok() {
+                    data.show_everything();
+                    data.notice = Some(notice);
+                    // The same item may be in both, but it is another library's.
+                    table.clear_selection(cx);
+                }
+                table.delegate_mut().load(cx);
+            });
+            swapped.map_err(|(_, message)| format!("{message}."))
+        })
     }
 
     /// Saves a change on the database's own thread, then reads the library again. Nothing on screen
@@ -505,6 +604,17 @@ impl CollectionRows {
         });
         cx.notify();
         saving
+    }
+
+    /// Holds the database as a task still using it would.
+    #[cfg(all(test, feature = "ui-tests"))]
+    pub fn hold(&self) -> Option<Arc<Database>> {
+        self.database.clone()
+    }
+
+    /// How many items the open library's collection holds, whatever is searched for.
+    pub fn library_items(&self) -> usize {
+        self.loaded_items.len()
     }
 
     /// The demo, or a library that opened.

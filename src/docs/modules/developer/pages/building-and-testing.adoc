@@ -11,7 +11,7 @@ The Rust toolchain is pinned to 1.100.1 in `rust-toolchain.toml`, with rustfmt a
 ----
 cargo check --workspace                                # fast compile check
 cargo run -- --demo                                    # run the desktop app with labelled demo data
-cargo run -- --data-dir DIR                            # show the library in DIR (add, edit, delete and restore)
+cargo run -- --data-dir DIR                            # show the library in DIR (import, add, edit, delete and restore)
 cargo run                                              # open the default library folder (your real library)
 cargo test -p scanner-domain                           # domain unit tests (no GPUI)
 cargo test -p scanner-storage                          # storage schema and migration tests (SQLite)
@@ -51,6 +51,13 @@ The library-mode tests cover these cases:
 * An interrupted import or restore is finished or undone, and a notice says which.
 * A search that cannot run says so, and the next query clears the message.
 * The demo is labelled as demo.
+* Importing a backup replaces the library, keeps the old one in `previous/`, clears the search and filters, and leaves only the report in `work/`.
+* A first run can import, and creates nothing if you cancel.
+* A file that cannot be imported says what to do, and the library carries on.
+* An import that cannot be swapped in, or a library still in use, leaves the old library open. A change under way is saved before the swap, which cannot be cancelled.
+* Cancelling an import at any point leaves nothing behind.
+* An import works from the keyboard in a small window at large text, with "Cancel" focused first.
+* The demo, and a library that did not open, offer no import.
 * A damaged library shows why it could not be opened, and no rows.
 * An empty data folder starts an empty library.
 * The library table has MyMediaScanner's columns, newest first, and a third click on a header returns to newest first.
@@ -138,6 +145,7 @@ The tests stop activation after each stage (journal written, active moved aside,
 They check that recovery leaves exactly one complete library, the old one or the new one, with the replaced one kept in `previous/`, and that a second recovery does nothing.
 Other tests cover these cases:
 
+* `discard` removes only a workspace in `work/`, and `clear_abandoned` removes what a crash left while keeping a finished import's report.
 * A backup is a complete validated copy and never overwrites an existing file.
 * Validation refuses MyMediaScanner, junk and newer-schema files without writing to them.
 * Importing and activating a MyMediaScanner backup keeps the previous library.
@@ -222,7 +230,7 @@ It builds the debug app with the desktop crate's `driver` feature, which forward
 It then runs the app with the environment variable `GPUI_KIT_DRIVER=stdin` and sends one line-protocol command per step: find, key, type, click, wait, screenshot and quit.
 It checks each JSON reply against the expected accessibility facts: role, label, value and focused state.
 
-The script has 194 steps (204 when it takes screenshots), which cover these behaviours:
+The script makes four runs, two at a time, because the steps wait for fixed times. They cover these behaviours:
 
 * Switching to the grid, moving in it with the arrow keys, scrolling it with the wheel, and switching back to the table with the selection kept.
 * ⌘F focuses the search input.
@@ -235,9 +243,12 @@ The script has 194 steps (204 when it takes screenshots), which cover these beha
 * On a real library, a temporary import of the schema 26 fixture, deleting with the keyboard and with the button, Enter on Cancel, Trash and restoring all work, and the window shows the right counts. The script then starts the app again on the same folder and checks that the deleted item is still in Trash and the restored one is back. Last, it reads the database and checks that `sync_log` holds two deletes and an update for the items changed, in that order. After both runs it also reads `logs/rusty-media-scanner.log` and checks its events (two starts, the two library openings with their counts, two deletes and a restore by item ID) and that no fixture title, data folder or home folder is in it.
 * On a real library, the form edits an item and adds one by hand, and the window shows the result. The script then rates the added item (Solaris, 4 stars), checks the stored rating, the `sync_log` update row and the "item rated" log line, and checks that the rating is still shown after a restart.
 * The demo runs with `--demo`. A plain launch runs twice with `HOME` pointed at a temporary folder: the welcome screen, "Start an empty library", the files and log it makes, and then a second launch straight into the library.
+* A first run imports a backup: cancelled once, then done, then done again over the library it made. The script checks that the backup is unchanged, that `previous/` holds one library, that `work/` holds only the two reports, and what the log says.
 * The system clipboard works in both directions.
 The script puts a marker on the macOS pasteboard, and pasting it with ⌘V shows it in the search field.
 It then copies text from the search field with ⌘C, and the macOS pasteboard holds that text.
+
+The driver cannot work the system's file panel, so the script names the "chosen" file in `RUSTY_MEDIA_OPEN_FILE`. The app reads it only in builds with the `driver` feature.
 
 An optional argument names a directory for screenshots:
 
@@ -250,7 +261,7 @@ The script needs a macOS desktop session.
 The driver works only in debug builds.
 It does not take focus or move the pointer.
 It runs the real window and renderer in the background, but dispatches input through GPUI itself, not through macOS events.
-Input goes through GPUI, so the script does not exercise macOS keyboard delivery, the OS input method or VoiceOver, and those remain manual checks.
+Input goes through GPUI, so the script does not exercise macOS keyboard delivery, the OS input method or VoiceOver, and those remain manual checks, as does the system file panel.
 The system clipboard is real, because the app reads and writes the macOS pasteboard even under the driver.
 The script saves your clipboard text before the run and restores it afterwards.
 Only plain text is restored, so an image or file on the clipboard is lost when the script runs.
@@ -384,7 +395,7 @@ Gradle is used only for the documentation; the application is built with Cargo a
 
 [source,sh]
 ----
-./gradlew antora
+gradle25w antora
 ----
 
 The site is written to `build/site`.

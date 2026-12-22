@@ -1,0 +1,385 @@
+//! Importing a MyMediaScanner backup from the window: reading it into a workspace while the library
+//! stays open, and the words for what it holds or why it can't be imported. The dialog is in `app`.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use scanner_storage::{
+    Attention, DataDir, ImportError, ImportOptions, ImportPreview, ImportReport, SnapshotError,
+    StorageError, preview_import,
+};
+
+use crate::collection_table::Failure;
+
+/// The names of import workspaces start with this.
+const WORKSPACE: &str = "import-";
+/// Names of unknown tables and columns shown before "and N more".
+const NAMED: usize = 5;
+
+/// An import from the file panel to the swap. Its `cancel` also tells it from an earlier one.
+pub struct Import {
+    pub step: Step,
+    pub cancel: Arc<AtomicBool>,
+}
+
+pub enum Step {
+    /// The file panel is open.
+    Choosing,
+    Reading,
+    Ready(Arc<Staged>),
+    /// The libraries are being swapped, which can't be cancelled.
+    Swapping,
+    Refused(Failure),
+}
+
+/// A backup read into a workspace, ready to be swapped in or discarded.
+pub struct Staged {
+    pub report: ImportReport,
+    pub preview: ImportPreview,
+    workspace: Workspace,
+}
+
+#[derive(Clone)]
+struct Workspace {
+    folder: PathBuf,
+    name: String,
+    /// The library's folder was made for this import.
+    made: bool,
+}
+
+impl Workspace {
+    fn discard(&self) {
+        if let Err(e) = DataDir::new(&self.folder).discard(&self.name) {
+            tracing::warn!(error = %e.for_log(), "an import's workspace couldn't be removed");
+        }
+        if self.made {
+            // Only an empty folder can be removed this way.
+            let _ = std::fs::remove_dir(&self.folder);
+        }
+    }
+}
+
+impl Staged {
+    pub fn discard(&self) {
+        self.workspace.discard();
+    }
+}
+
+/// Reads a backup into a workspace beside the open library, which it doesn't touch. Blocks. Anything
+/// but success leaves nothing behind.
+pub fn read(
+    folder: &Path,
+    backup: &Path,
+    stamp: i64,
+    cancel: &AtomicBool,
+) -> Result<Staged, ImportError> {
+    let dir = DataDir::new(folder);
+    if let Err(e) = dir.clear_abandoned(WORKSPACE) {
+        tracing::warn!(error = %e.for_log(), "an earlier import's workspace couldn't be removed");
+    }
+    let workspace = Workspace {
+        folder: folder.into(),
+        name: format!("{WORKSPACE}{stamp}"),
+        made: !folder.exists(),
+    };
+    let options = ImportOptions {
+        cancel: Some(cancel),
+        ..Default::default()
+    };
+    let staged = dir
+        .import_with(backup, &workspace.name, &options)
+        .and_then(|report| {
+            let preview = preview_import(&report.staging, None)?;
+            // Cancelled after the last table was copied.
+            if cancel.load(Ordering::SeqCst) {
+                return Err(ImportError::Cancelled);
+            }
+            Ok((report, preview))
+        });
+    match staged {
+        Ok((report, preview)) => Ok(Staged {
+            report,
+            preview,
+            workspace,
+        }),
+        Err(e) => {
+            workspace.discard();
+            Err(e)
+        }
+    }
+}
+
+/// Why a backup can't be imported, and what to do. Reading one changes nothing.
+pub fn failure(e: &ImportError) -> Failure {
+    const MAKE_ONE: &str =
+        "In MyMediaScanner, open Backup & restore and choose Create backup, then import that file.";
+    let (title, message) = match e {
+        ImportError::Snapshot(e) => match e {
+            SnapshotError::NotSqlite
+            | SnapshotError::NotFlutter(_)
+            | SnapshotError::ForeignApplication(_) => {
+                ("This isn't a MyMediaScanner backup", MAKE_ONE.to_string())
+            }
+            SnapshotError::RustDatabase => (
+                "This is a Rusty Media Scanner library",
+                "Only a backup made by MyMediaScanner can be imported here.".into(),
+            ),
+            SnapshotError::Incomplete(_) => (
+                "This backup is incomplete",
+                format!("Some of its changes are in another file beside it, so it is probably a copy of a library in use. {MAKE_ONE}"),
+            ),
+            SnapshotError::Corrupt(_) => (
+                "This backup is damaged",
+                format!("It didn't pass its checks. {MAKE_ONE}"),
+            ),
+            SnapshotError::NewerSchema { found } => (
+                "This backup is from a newer MyMediaScanner",
+                format!("It uses schema {found}, and this version reads up to 27. Update Rusty Media Scanner to import it."),
+            ),
+            SnapshotError::OlderSchema { found } => (
+                "This backup is from an older MyMediaScanner",
+                format!("It uses schema {found}, and this version reads 26 and 27. Update MyMediaScanner, open it once, and make a new backup."),
+            ),
+            SnapshotError::Io(_) | SnapshotError::Sqlite(_) => {
+                ("The backup couldn't be read", format!("{e}."))
+            }
+        },
+        ImportError::DiskFull => (
+            "There isn't enough disk space",
+            "An import needs room for two more copies of the backup. Free some space and try again.".into(),
+        ),
+        ImportError::SourceChanged => (
+            "The backup changed while it was being read",
+            "Wait until nothing is writing to it, and try again.".into(),
+        ),
+        ImportError::Storage(StorageError::ReadOnly(_)) => (
+            "The library's folder can't be written",
+            "Check the folder's permissions and try again.".into(),
+        ),
+        ImportError::StagingExists(_)
+        | ImportError::Mismatch { .. }
+        | ImportError::Cancelled
+        | ImportError::StagingCheck(_)
+        | ImportError::Storage(_)
+        | ImportError::Sqlite(_)
+        | ImportError::Io(_) => ("The backup couldn't be imported", format!("{e}.")),
+    };
+    Failure {
+        title,
+        message: format!("{message} Nothing was changed."),
+    }
+}
+
+/// "1 item", "2 items".
+pub fn count(n: u64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// "a", "a and b", "a, b and c".
+fn list(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// The items, divided as the window shows them.
+pub fn items(preview: &ImportPreview) -> String {
+    let items = &preview.items;
+    let mut parts = vec![format!(
+        "{} in the collection",
+        count(items.collection, "item", "items")
+    )];
+    if items.wishlist > 0 {
+        parts.push(format!("{} on the wishlist", items.wishlist));
+    }
+    if items.trash > 0 {
+        parts.push(format!("{} in Trash", items.trash));
+    }
+    format!("{}.", list(&parts))
+}
+
+/// What else the backup brings, and what to know before importing it: one line each.
+pub fn notes(report: &ImportReport, preview: &ImportPreview) -> Vec<String> {
+    let mut notes = Vec::new();
+    let live = |table: &str| {
+        report
+            .snapshot
+            .table(table)
+            .map_or(0, |t| t.rows.saturating_sub(t.deleted.unwrap_or(0)))
+    };
+    let others: Vec<String> = [
+        ("series", "series", "series"),
+        ("tags", "tag", "tags"),
+        ("locations", "location", "locations"),
+        ("shelves", "shelf", "shelves"),
+        ("borrowers", "borrower", "borrowers"),
+        ("loans", "loan", "loans"),
+        ("playlists", "playlist", "playlists"),
+        ("rip_albums", "ripped album", "ripped albums"),
+        ("batch_sessions", "batch session", "batch sessions"),
+    ]
+    .into_iter()
+    .map(|(table, one, many)| (live(table), one, many))
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| count(n, one, many))
+    .collect();
+    if !others.is_empty() {
+        notes.push(format!("It also brings {}.", list(&others)));
+    }
+
+    let mut again = Vec::new();
+    for attention in &preview.attention {
+        match attention {
+            Attention::SyncStaysPaused {
+                pending_changes,
+                conflicts,
+            } => {
+                let mut kept = Vec::new();
+                if *pending_changes > 0 {
+                    kept.push(count(
+                        *pending_changes,
+                        "unsynced change",
+                        "unsynced changes",
+                    ));
+                }
+                if *conflicts > 0 {
+                    kept.push(count(*conflicts, "sync conflict", "sync conflicts"));
+                }
+                notes.push(format!("Nothing is synced. {} will be kept.", list(&kept)));
+            }
+            Attention::SelectRipLibraryFolder { .. } => again.push("the rip library folder".into()),
+            Attention::SignInToTmdb { .. } => again.push("the TMDB sign-in".into()),
+            Attention::ReenterApiKeys => again.push("API keys".into()),
+            Attention::PreferencesStartFromDefaults => again.push("preferences".into()),
+        }
+    }
+    if !again.is_empty() {
+        notes.push(format!(
+            "Not in a backup, so not imported: {}.",
+            list(&again)
+        ));
+    }
+
+    let media = &preview.media;
+    let missing = media.not_on_this_computer.len() as u64;
+    if missing > 0 {
+        notes.push(format!(
+            "{} not on this computer.",
+            count(
+                missing,
+                "ripped file or folder is",
+                "ripped files or folders are"
+            )
+        ));
+    }
+    let unchecked = media.could_not_check.len() as u64 + media.needs_folder;
+    if unchecked > 0 {
+        notes.push(format!(
+            "{} be checked.",
+            count(
+                unchecked,
+                "ripped file or folder couldn't",
+                "ripped files or folders couldn't"
+            )
+        ));
+    }
+    let broken = report.relationship_warnings.len() as u64;
+    if broken > 0 {
+        notes.push(format!(
+            "Kept as found: {} to something missing from the backup.",
+            count(broken, "record that refers", "records that refer")
+        ));
+    }
+    let unknown = &report.snapshot.warnings;
+    if !unknown.is_empty() {
+        let more = unknown.len().saturating_sub(NAMED);
+        let mut named: Vec<String> = unknown.iter().take(NAMED).cloned().collect();
+        if more > 0 {
+            named.push(format!("{more} more"));
+        }
+        notes.push(format!("Unknown to this version: {}.", list(&named)));
+    }
+    notes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn staged(tmp: &Path) -> Staged {
+        let backup = tmp.join("backup.sqlite");
+        std::fs::copy(
+            "../../tests/fixtures/flutter-schema-27-populated/snapshot.sqlite",
+            &backup,
+        )
+        .unwrap();
+        read(&tmp.join("data"), &backup, 1, &AtomicBool::new(false)).unwrap()
+    }
+
+    #[test]
+    fn the_preview_says_what_a_backup_brings_in_plain_words() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut staged = staged(tmp.path());
+        assert_eq!(
+            items(&staged.preview),
+            "6 items in the collection, 1 on the wishlist and 1 in Trash."
+        );
+        assert_eq!(
+            notes(&staged.report, &staged.preview),
+            [
+                "It also brings 2 series, 2 tags, 2 locations, 1 shelf, 2 borrowers, 2 loans, 1 playlist, 2 ripped albums and 2 batch sessions.",
+                "Nothing is synced. 35 unsynced changes and 2 sync conflicts will be kept.",
+                "Not in a backup, so not imported: the rip library folder, the TMDB sign-in, preferences and API keys.",
+                "6 ripped files or folders are not on this computer.",
+            ]
+        );
+        // What a damaged or unusual backup adds.
+        staged.report.relationship_warnings = vec!["loans row 1 refers to a missing row".into()];
+        staged.report.snapshot.warnings = (0..7).map(|n| format!("unknown table t{n}")).collect();
+        staged.preview.media.needs_folder = 1;
+        let notes = notes(&staged.report, &staged.preview);
+        assert!(notes.contains(&"1 ripped file or folder couldn't be checked.".into()));
+        assert!(
+            notes
+                .last()
+                .unwrap()
+                .ends_with("unknown table t4 and 2 more.")
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.starts_with("Kept as found: 1 record that"))
+        );
+    }
+
+    #[test]
+    fn a_cancelled_or_refused_read_leaves_nothing_even_where_there_was_no_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        staged(tmp.path()).discard();
+        assert!(!data.exists());
+        let backup = tmp.path().join("backup.sqlite");
+        assert!(matches!(
+            read(&data, &backup, 2, &AtomicBool::new(true)),
+            Err(ImportError::Cancelled)
+        ));
+        assert!(!data.exists());
+        std::fs::write(&backup, "not a database").unwrap();
+        assert!(read(&data, &backup, 3, &AtomicBool::new(false)).is_err());
+        assert!(!data.exists());
+        // What quitting at an earlier preview left goes with the next import, even a refused one.
+        let abandoned = data.join("work/import-0");
+        std::fs::create_dir_all(&abandoned).unwrap();
+        std::fs::write(abandoned.join("staging.sqlite"), "a whole library").unwrap();
+        assert!(read(&data, &backup, 5, &AtomicBool::new(false)).is_err());
+        assert!(!data.join("work").exists());
+        std::fs::remove_dir(&data).unwrap();
+        // A folder that was already there stays.
+        std::fs::create_dir(&data).unwrap();
+        assert!(read(&data, &backup, 4, &AtomicBool::new(false)).is_err());
+        assert!(data.exists());
+    }
+}

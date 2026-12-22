@@ -412,3 +412,121 @@ fn a_shared_database_closes_once_the_others_let_go_and_otherwise_comes_back() {
     dir.activate(&staged, None).unwrap();
     assert_eq!(titles(&dir), ["New"]);
 }
+
+#[test]
+fn a_finished_import_keeps_its_report_but_not_a_second_copy_of_the_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(tmp.path().join("data"));
+    dir.import(&flutter_backup(tmp.path()), "import-1").unwrap();
+    let mut left: Vec<_> = std::fs::read_dir(dir.workspace("import-1"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["import-report.json", "staging.sqlite"]);
+}
+
+#[test]
+fn a_cancelled_import_and_a_discarded_one_leave_nothing_in_the_data_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(&tmp.path().join("data"), "Homogenic");
+    let backup = flutter_backup(tmp.path());
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    let options = scanner_storage::ImportOptions {
+        cancel: Some(&cancel),
+        ..Default::default()
+    };
+    let stopped = dir.import_with(&backup, "import-1", &options);
+    assert!(
+        matches!(stopped, Err(scanner_storage::ImportError::Cancelled)),
+        "{stopped:?}"
+    );
+    dir.discard("import-1").unwrap();
+    dir.import(&backup, "import-2").unwrap();
+    dir.discard("import-2").unwrap();
+    // One that never made its workspace is fine too.
+    dir.discard("import-3").unwrap();
+    let left: Vec<_> = std::fs::read_dir(tmp.path().join("data"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(left, ["library.sqlite"]);
+    assert_eq!(titles(&dir), ["Homogenic"]);
+}
+
+#[test]
+fn discarding_keeps_other_workspaces_and_whatever_a_recovery_still_needs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(&tmp.path().join("data"), "Homogenic");
+    let backup = flutter_backup(tmp.path());
+    dir.import(&backup, "import-1").unwrap();
+    let staged = dir.import(&backup, "import-2").unwrap().staging;
+    dir.discard("import-1").unwrap();
+    assert!(!dir.workspace("import-1").exists());
+    assert!(staged.exists());
+    // Stopped between the renames, only the staged file and the previous one are left.
+    dir.activate(&staged, Some(Failpoint::AfterMovedAside))
+        .unwrap_err();
+    assert!(dir.discard("import-2").is_err());
+    assert!(staged.exists());
+    assert_eq!(previous(&dir).len(), 1);
+    assert_eq!(dir.recover().unwrap(), Recovery::RolledForward);
+    // A name is a folder in `work`, never a path out of it.
+    for outside in ["..", "../previous", "", ".", "a/b"] {
+        assert!(dir.discard(outside).is_err(), "{outside:?}");
+    }
+    // Nothing outside `work` was touched, now that no journal stops it.
+    assert_eq!(previous(&dir).len(), 1);
+    assert!(dir.active().exists());
+}
+
+#[test]
+fn imports_left_by_a_crash_are_cleared_but_reports_are_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(&tmp.path().join("data"), "Homogenic");
+    let backup = flutter_backup(tmp.path());
+    // One was activated, one was quit at its preview, and one was stopped while it copied.
+    let done = dir.import(&backup, "import-1").unwrap();
+    dir.activate(&done.staging, None).unwrap();
+    dir.import(&backup, "import-2").unwrap();
+    std::fs::create_dir_all(dir.workspace("import-3")).unwrap();
+    std::fs::write(dir.workspace("import-3").join("source.sqlite"), "half").unwrap();
+    std::fs::create_dir_all(dir.workspace("restore-1")).unwrap();
+    dir.clear_abandoned("import-").unwrap();
+    assert!(
+        dir.workspace("import-1")
+            .join("import-report.json")
+            .exists()
+    );
+    assert!(!dir.workspace("import-2").exists());
+    assert!(!dir.workspace("import-3").exists());
+    assert!(dir.workspace("restore-1").exists(), "not an import");
+    // Nothing to clear, and nothing made.
+    let fresh = DataDir::new(tmp.path().join("fresh"));
+    fresh.clear_abandoned("import-").unwrap();
+    assert!(!tmp.path().join("fresh").exists());
+}
+
+#[test]
+fn a_swap_that_is_interrupted_ends_one_way_or_the_other_and_says_which() {
+    for (stop, swapped) in [
+        (None, true),
+        // Nothing had moved: the old library is still in place.
+        (Some(Failpoint::AfterJournal), false),
+        // The old one had been moved aside, so finishing is the way to a complete library.
+        (Some(Failpoint::AfterMovedAside), true),
+        (Some(Failpoint::AfterStagedIn), true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = library(&tmp.path().join("data"), "Homogenic");
+        let staged = dir
+            .import(&flutter_backup(tmp.path()), "import-1")
+            .unwrap()
+            .staging;
+        assert_eq!(dir.swap_in(&staged, stop).is_ok(), swapped, "{stop:?}");
+        // Settled either way: the next start has nothing to recover, and what isn't used can go.
+        assert_eq!(dir.recover().unwrap(), Recovery::NothingToDo, "{stop:?}");
+        assert_eq!(titles(&dir) == ["Homogenic"], !swapped, "{stop:?}");
+        dir.discard("import-1").unwrap();
+    }
+}

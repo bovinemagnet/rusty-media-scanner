@@ -99,7 +99,8 @@ pub struct ImportOptions<'a> {
 ///    soft-deleted rows, which Flutter never does).
 /// 4. Compare every value and its storage class in both directions, then run SQLite's integrity,
 ///    FTS5 and foreign-key checks.
-/// 5. Rename the partial file to `staging.sqlite`, so an interrupted import never looks complete.
+/// 5. Rename the partial file to `staging.sqlite`, so an interrupted import never looks complete,
+///    and remove the copy of the backup.
 ///
 /// Nothing is written to `sync_log` and no network work starts: pending sync state comes across as is.
 pub fn import_snapshot(source: &Path, workspace: &Path) -> Result<ImportReport, ImportError> {
@@ -145,6 +146,8 @@ pub fn import_snapshot_with(
         };
         write_report(&workspace.join(REPORT), &report)?;
         std::fs::rename(&partial, &staging)?;
+        // As large as the backup, which you still have, and the report has its checksum.
+        let _ = std::fs::remove_file(&copy);
         Ok(report)
     };
     attempt().map_err(|e| {

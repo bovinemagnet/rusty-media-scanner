@@ -12,6 +12,7 @@ use crate::snapshot::immutable_uri;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportPreview {
+    pub items: ItemCounts,
     /// `sync_log` rows not yet pushed. They stay pending; sync is paused until the server is verified.
     pub pending_changes: u64,
     pub sync_conflicts: u64,
@@ -20,6 +21,14 @@ pub struct ImportPreview {
     pub tmdb_unpushed: u64,
     pub media: MediaCheck,
     pub attention: Vec<Attention>,
+}
+
+/// The items as the collection view divides them: deleted ones are in Trash, whatever their status.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ItemCounts {
+    pub collection: u64,
+    pub wishlist: u64,
+    pub trash: u64,
 }
 
 /// The rip library's files: album folders, CUE sheets and audio files of live albums.
@@ -71,6 +80,15 @@ pub fn preview_import(
     let count = |sql: &str| {
         conn.query_row(sql, [], |r| r.get::<_, i64>(0))
             .map(|n| n as u64)
+    };
+    let items = ItemCounts {
+        collection: count(
+            "SELECT count(*) FROM media_items WHERE deleted = 0 AND ownership_status IS NOT 'wishlist'",
+        )?,
+        wishlist: count(
+            "SELECT count(*) FROM media_items WHERE deleted = 0 AND ownership_status = 'wishlist'",
+        )?,
+        trash: count("SELECT count(*) FROM media_items WHERE deleted <> 0")?,
     };
     let pending_changes = count("SELECT count(*) FROM sync_log WHERE synced = 0")?;
     let sync_conflicts = count("SELECT count(*) FROM sync_conflicts")?;
@@ -135,6 +153,7 @@ pub fn preview_import(
         Attention::ReenterApiKeys,
     ]);
     Ok(ImportPreview {
+        items,
         pending_changes,
         sync_conflicts,
         tmdb_items,
