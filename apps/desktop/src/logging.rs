@@ -44,9 +44,19 @@ pub fn init() {
 static FILE: Mutex<Option<LogFile>> = Mutex::new(None);
 
 /// Starts writing the log into the library's `logs` folder too: at start-up, or when a first run
-/// has just made the library.
+/// has just made the library. Does nothing if it is written there already, as after an import.
 pub fn attach(library: &Path) {
-    let file = match LogFile::open(&library.join("logs"), MAX_BYTES) {
+    let folder = library.join("logs");
+    let already = |file: &LogFile| file.path.parent() == Some(&folder);
+    if FILE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(already)
+    {
+        return;
+    }
+    let file = match LogFile::open(&folder, MAX_BYTES) {
         Ok(file) => Some(file),
         Err(e) => {
             let _ = writeln!(io::stderr(), "no log file: {}", e.kind());

@@ -1,11 +1,13 @@
 use crate::{
     collection_grid::{self, CollectionGrid},
     collection_table::{Change, CollectionRows, Failure, Source, trashed_label},
+    import::{self, Import, Step},
     item_form::{self, ItemForm},
 };
 use gpui_kit::base::{TestSupportExt, actions as keys};
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Selectable, Sizable, Size, Theme, ThemeMode, WindowExt as _,
+    ActiveTheme, Disableable as _, Icon, IconName, Selectable, Sizable, Size, Theme, ThemeMode,
+    WindowExt as _,
     button::{Button, ButtonVariants},
     h_flex, h_resizable,
     input::{Input, InputEvent, InputState},
@@ -19,8 +21,8 @@ use gpui_kit::component::{
 use gpui_kit::{
     Action, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
     InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, NoAction,
-    ParentElement, Rems, Render, Role, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, actions, assets, div, img, prelude::FluentBuilder as _, px,
+    ParentElement, PathPromptOptions, Rems, Render, Role, SharedString, StatefulInteractiveElement,
+    Styled, Subscription, Task, Window, actions, assets, div, img, prelude::FluentBuilder as _, px,
     uniform_list,
 };
 use scanner_domain::{
@@ -28,7 +30,11 @@ use scanner_domain::{
     catalogue::{self, Facets, MediaSummary, MediaType, SortField},
 };
 use scanner_storage::{ItemDetails, ItemMetadata};
-use std::{rc::Rc, sync::Arc};
+use std::{
+    path::PathBuf,
+    rc::Rc,
+    sync::{Arc, atomic::Ordering},
+};
 
 actions!(
     catalogue,
@@ -107,6 +113,8 @@ pub struct CatalogueApp {
     form: Option<Entity<ItemForm>>,
     /// Reading an item for the edit form.
     opening: Option<Task<()>>,
+    /// Importing a MyMediaScanner backup, from the file panel to the swap.
+    import: Option<Import>,
     /// The in-app text scale, as Flutter's `text_scale_factor` (1.0–1.6). Session only for now.
     text_scale: f32,
     base_font_size: gpui_kit::Pixels,
@@ -187,6 +195,7 @@ impl CatalogueApp {
             details_task: None,
             panel_focus: cx.focus_handle(),
             opening: None,
+            import: None,
             text_scale: 1.0,
             base_font_size: cx.theme().font_size,
             _subscriptions: vec![search_events, from_events, to_events, table_updates],
@@ -203,6 +212,7 @@ impl CatalogueApp {
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.table.read(cx).delegate().query.media_type;
         let source = self.table.read(cx).delegate().source.clone();
+        let can_import = self.table.read(cx).delegate().can_add();
         let stress = matches!(source, Source::Demo { count } if count == STRESS_ROWS);
         // The filters scroll and the footer stays pinned, so the text-size controls stay reachable
         // in a short window at large text sizes.
@@ -316,6 +326,19 @@ impl CatalogueApp {
                                 cx.listener(|this, _, window, cx| this.open_trash(window, cx)),
                             ),
                     )
+                    .when(can_import, |footer| {
+                        footer.child(
+                            Button::new("open-import")
+                                .ghost()
+                                .small()
+                                .w_full()
+                                .label("Import…")
+                                .accessibility_label("Import from MyMediaScanner…")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.choose_import(window, cx)
+                                })),
+                        )
+                    })
             });
         v_flex()
             .w(px(200.))
@@ -967,8 +990,17 @@ impl CatalogueApp {
                         )
                         .child(
                             h_flex().justify_center().child(
-                                Button::new("start-empty")
+                                Button::new("welcome-import")
                                     .primary()
+                                    .label("Import from MyMediaScanner…")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.choose_import(window, cx)
+                                    })),
+                            ),
+                        )
+                        .child(
+                            h_flex().justify_center().child(
+                                Button::new("start-empty")
                                     .label("Start an empty library")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.table.update(cx, |table, cx| {
@@ -980,6 +1012,266 @@ impl CatalogueApp {
                         ),
                 ),
         )
+    }
+
+    /// Asks for a MyMediaScanner backup, then reads it. The library stays open until the import is
+    /// confirmed, and closing the file panel changes nothing.
+    fn choose_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.import.is_some() {
+            return;
+        }
+        self.import = Some(Import {
+            step: Step::Choosing,
+            cancel: Arc::default(),
+        });
+        let chosen = choose_file(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = chosen.await;
+            let _ = this.update_in(cx, |app, window, cx| match chosen {
+                Ok(Some(backup)) => app.read_import(backup, window, cx),
+                Ok(None) => app.import = None,
+                Err(message) => {
+                    app.set_import_step(
+                        Step::Refused(Failure {
+                            title: "The file panel couldn't be opened",
+                            message,
+                        }),
+                        window,
+                    );
+                    app.open_import_dialog(window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn set_import_step(&mut self, step: Step, window: &mut Window) {
+        if let Some(import) = &mut self.import {
+            import.step = step;
+        }
+        // The dialog is drawn with the window, not with this view.
+        window.refresh();
+    }
+
+    fn read_import(&mut self, backup: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let source = self.table.read(cx).delegate().source.clone();
+        let (Some(import), Source::Library(folder)) = (&mut self.import, source) else {
+            return;
+        };
+        import.step = Step::Reading;
+        let cancel = import.cancel.clone();
+        let stamp = jiff::Timestamp::now().as_millisecond();
+        let stop = cancel.clone();
+        let read = cx
+            .background_executor()
+            .spawn(async move { import::read(&folder, &backup, stamp, &stop) });
+        self.open_import_dialog(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                // Cancelled: the reading stops by itself, unless it had just finished.
+                let current = app.import.as_ref().map(|import| &import.cancel);
+                if !current.is_some_and(|current| Arc::ptr_eq(current, &cancel)) {
+                    if let Ok(staged) = read {
+                        discard(Arc::new(staged), cx);
+                    }
+                    return;
+                }
+                let step = match read {
+                    Ok(staged) => Step::Ready(Arc::new(staged)),
+                    Err(e) => {
+                        tracing::warn!(error = %e.for_log(), "a backup couldn't be imported");
+                        Step::Refused(import::failure(&e))
+                    }
+                };
+                app.set_import_step(step, window);
+            });
+        })
+        .detach();
+    }
+
+    /// Stops the import, and removes what it had read. Returns false during the swap, which can't be
+    /// stopped.
+    fn cancel_import(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(import) = self.import.take() else {
+            return true;
+        };
+        if matches!(import.step, Step::Swapping) {
+            self.import = Some(import);
+            return false;
+        }
+        import.cancel.store(true, Ordering::SeqCst);
+        if let Step::Ready(staged) = import.step {
+            discard(staged, cx);
+        }
+        true
+    }
+
+    fn confirm_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Step::Ready(staged)) = self.import.as_ref().map(|import| &import.step) else {
+            return;
+        };
+        let staged = staged.clone();
+        let data = self.table.read(cx).delegate();
+        let kept = if data.first_run {
+            ""
+        } else {
+            " The library it replaced is kept in the previous folder."
+        };
+        let items = staged.preview.items.collection;
+        let notice = format!(
+            "Imported {} from MyMediaScanner.{kept}",
+            import::count(items, "item", "items")
+        );
+        self.set_import_step(Step::Swapping, window);
+        let swap = self.table.update(cx, |table, cx| {
+            table
+                .delegate_mut()
+                .replace_library(staged.report.staging.clone(), notice, cx)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let swapped = swap.await;
+            let _ = this.update_in(cx, |app, window, cx| match swapped {
+                Ok(()) => {
+                    tracing::info!(
+                        schema = staged.report.snapshot.flutter_schema,
+                        items,
+                        pending = staged.preview.pending_changes,
+                        "a MyMediaScanner backup was imported"
+                    );
+                    app.import = None;
+                    app.search
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    app.empty_year_boxes(window, cx);
+                    window.close_dialog(cx);
+                    window.focus(&app.results_focus(cx), cx);
+                }
+                Err(message) => {
+                    discard(staged, cx);
+                    app.set_import_step(
+                        Step::Refused(Failure {
+                            title: "The import couldn't be finished",
+                            message,
+                        }),
+                        window,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The import, from reading the backup to the swap: what it brings, what it replaces, and why it
+    /// can't be done.
+    fn open_import_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let app = view.read(cx);
+            let step = app.import.as_ref().map(|import| &import.step);
+            let (cancel, escape, confirm) = (view.clone(), view.clone(), view.clone());
+            let data = app.table.read(cx).delegate();
+            let replaces = !data.first_run;
+            let muted = cx.theme().muted_foreground;
+            let body = v_flex().gap_3();
+            let body = match step {
+                Some(Step::Ready(staged)) => {
+                    let what = if replaces {
+                        let now = import::count(data.library_items() as u64, "item", "items");
+                        format!(
+                            "This replaces the library that is open, with {now} in its collection. It is kept in the previous folder, beside the new one."
+                        )
+                    } else {
+                        "This becomes your library.".into()
+                    };
+                    body.child(Label::new(import::items(&staged.preview)).id("import-items"))
+                        .child(
+                            Label::new(format!("{what} MyMediaScanner's own library isn't changed."))
+                                .id("import-replaces")
+                                .text_sm(),
+                        )
+                        .children(
+                            import::notes(&staged.report, &staged.preview)
+                                .into_iter()
+                                .enumerate()
+                                .map(|(ix, note)| {
+                                    Label::new(note)
+                                        .id(("import-note", ix))
+                                        .text_sm()
+                                        .text_color(muted)
+                                }),
+                        )
+                }
+                Some(Step::Refused(failure)) => body.child(
+                    v_flex()
+                        .id("import-error")
+                        .role(Role::Alert)
+                        .test_support()
+                        .aria_label(failure.spoken())
+                        .gap_2()
+                        .child(Label::new(failure.title).text_color(cx.theme().danger))
+                        .child(Label::new(failure.message.clone()).text_sm()),
+                ),
+                step => {
+                    let doing = if matches!(step, Some(Step::Swapping)) {
+                        "Opening the imported library…"
+                    } else {
+                        "Reading and checking the backup…"
+                    };
+                    body.child(
+                        div()
+                            .id("import-status")
+                            .role(Role::Status)
+                            .test_support()
+                            .aria_label(doing)
+                            .child(Label::new(doing).text_sm()),
+                    )
+                }
+            };
+            let ready = matches!(step, Some(Step::Ready(_)));
+            let refused = matches!(step, Some(Step::Refused(_)));
+            let swapping = matches!(step, Some(Step::Swapping));
+            dialog
+                // A click beside it would throw away what was read.
+                .overlay_closable(false)
+                .w(window.rem_size() * 30.)
+                .title(Label::new("Import from MyMediaScanner").id("import-title"))
+                .child(
+                    div()
+                        .id("import-body")
+                        .max_h(window.viewport_size().height * 0.45)
+                        .overflow_y_scroll()
+                        .child(body),
+                )
+                .footer(
+                    h_flex()
+                        .key_context(DIALOG_BUTTONS)
+                        .gap_2()
+                        .justify_end()
+                        .child(
+                            Button::new("import-cancel")
+                                .label(if refused { "Close" } else { "Cancel" })
+                                .disabled(swapping)
+                                .on_click(move |_, window, cx| {
+                                    if cancel.update(cx, |app, cx| app.cancel_import(cx)) {
+                                        window.close_dialog(cx);
+                                    }
+                                }),
+                        )
+                        .when(ready, |buttons| {
+                            buttons.child(
+                                Button::new("import-confirm")
+                                    .primary()
+                                    .label(if replaces { "Replace library" } else { "Import" })
+                                    .on_click(move |_, window, cx| {
+                                        confirm.update(cx, |app, cx| app.confirm_import(window, cx))
+                                    }),
+                            )
+                        }),
+                )
+                // Only the button imports: Enter anywhere else would replace a library by accident.
+                .on_ok(|_, _, _| false)
+                .on_cancel(move |_, _, cx| escape.update(cx, |app, cx| app.cancel_import(cx)))
+        });
     }
 
     /// The selected item's ID, in a library.
@@ -1442,6 +1734,34 @@ impl Focusable for CatalogueApp {
     fn focus_handle(&self, _: &gpui_kit::App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// The system's file panel, for one file: `None` if it was closed.
+fn choose_file(cx: &mut Context<CatalogueApp>) -> Task<Result<Option<PathBuf>, String>> {
+    // The real-window checks can't work the system's panel, so they name the file instead.
+    #[cfg(feature = "driver")]
+    if let Some(file) = std::env::var_os("RUSTY_MEDIA_OPEN_FILE") {
+        return Task::ready(Ok(Some(file.into())));
+    }
+    let panel = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: None,
+    });
+    cx.spawn(async move |_, _| match panel.await {
+        Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
+        Ok(Err(e)) => Err(e.to_string()),
+        // The window that asked has gone.
+        Err(_) => Ok(None),
+    })
+}
+
+/// Removes what an import had read, off the window's thread.
+fn discard(staged: Arc<import::Staged>, cx: &mut Context<CatalogueApp>) {
+    cx.background_executor()
+        .spawn(async move { staged.discard() })
+        .detach();
 }
 
 /// A library that couldn't be opened or made, in place of the list: a heading and what to do. It
@@ -5105,7 +5425,7 @@ mod tests {
             (
                 mymediascanner.path(),
                 "This isn't a Rusty Media Scanner library",
-                "make a backup, then import that",
+                "import a backup made in MyMediaScanner",
             ),
             (
                 damaged.path(),
@@ -5256,5 +5576,494 @@ mod tests {
             assert!(window.try_find("welcome-title").is_none());
         });
         assert!(data.join("library.sqlite").exists());
+    }
+    const FLUTTER_27: &str = "../../tests/fixtures/flutter-schema-27-populated/snapshot.sqlite";
+
+    /// A library with one item of its own, and a MyMediaScanner backup beside it.
+    fn own_library() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, backup) = (tmp.path().join("data"), tmp.path().join("backup.db"));
+        let database = scanner_storage::DataDir::new(&data).open().unwrap();
+        database
+            .call(|conn| {
+                let item = scanner_storage::NewMediaItem {
+                    media_type: "music".into(),
+                    title: "Only in this library".into(),
+                    barcode_type: "unknown".into(),
+                    ..Default::default()
+                };
+                scanner_storage::media_items::add(conn, &item, 1)
+            })
+            .unwrap();
+        database.close().unwrap();
+        std::fs::copy(FLUTTER_27, &backup).unwrap();
+        (tmp, data, backup)
+    }
+
+    fn names(folder: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    /// The titles in the one library kept in `previous`.
+    fn kept_titles(data: &std::path::Path) -> Vec<String> {
+        let previous = data.join("previous");
+        let kept = names(&previous);
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        let copy = tempfile::tempdir().unwrap();
+        let file = copy.path().join("kept.sqlite");
+        std::fs::copy(previous.join(&kept[0]), &file).unwrap();
+        let conn = scanner_storage::open(&file).unwrap();
+        let rows = scanner_storage::media_items::list(&conn).unwrap();
+        rows.into_iter().map(|row| row.title).collect()
+    }
+
+    /// Clicks `button` and answers the file panel.
+    fn choose(
+        cx: &mut TestAppContext,
+        handle: WindowHandle<base::Root>,
+        button: &'static str,
+        file: Option<&std::path::Path>,
+    ) {
+        turn(cx, handle, |window, cx| window.click(button, cx));
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.files && !options.directories && !options.multiple);
+            file.map(|file| vec![file.to_path_buf()])
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn importing_a_backup_replaces_the_library_and_keeps_the_old_one(cx: &mut TestAppContext) {
+        let (tmp, data, backup) = own_library();
+        let original = bytes(&backup);
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        // A search and a filter that would hide everything the import brings.
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.input("Only in", cx);
+        });
+        turn(cx, handle, |window, cx| window.click("filter-Music", cx));
+        turn(cx, handle, |window, cx| window.click("more-filters", cx));
+        turn(cx, handle, |window, cx| {
+            window.click("from-year", cx);
+            window.input("1900", cx);
+        });
+        turn(cx, handle, |window, cx| window.click("filters-done", cx));
+        choose(cx, handle, "open-import", Some(&backup));
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                value(window, "import-items"),
+                "6 items in the collection, 1 on the wishlist and 1 in Trash."
+            );
+            let replaces = value(window, "import-replaces");
+            assert!(
+                replaces.starts_with(
+                    "This replaces the library that is open, with 1 item in its collection."
+                ),
+                "{replaces}"
+            );
+            assert!(replaces.ends_with("MyMediaScanner's own library isn't changed."));
+            assert!(value(window, ("import-note", 0usize)).starts_with("It also brings 2 series"));
+            assert_eq!(
+                window.find("import-confirm").label(),
+                Some("Replace library")
+            );
+        });
+        assert!(!data.join("previous").exists(), "nothing yet");
+        turn(cx, handle, |window, cx| window.click("import-confirm", cx));
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("import-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            assert_eq!(window.find("search").value(), Some(""));
+            assert!(window.try_find("facet-summary").is_none());
+            assert_eq!(app.read(cx).from_year.read(cx).value(), "");
+            assert_eq!(
+                window.find("library-notice").label(),
+                Some(
+                    "Imported 6 items from MyMediaScanner. The library it replaced is kept in the previous folder."
+                )
+            );
+            assert!(window.try_find("write-error").is_none());
+        });
+        assert_eq!(kept_titles(&data), ["Only in this library"]);
+        assert_eq!(bytes(&backup), original, "the backup is only read");
+        let left = names(&data.join("work"));
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(
+            names(&data.join("work").join(&left[0])),
+            ["import-report.json"]
+        );
+        // The new library takes changes.
+        turn(cx, handle, |window, cx| {
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+        });
+        turn(cx, handle, |window, cx| window.click(("rate", 4usize), cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("write-error").is_none());
+        });
+        let lines = log.own_lines();
+        assert!(
+            lines.contains(&"INFO rusty_media_scanner::app: a MyMediaScanner backup was imported schema=27 items=6 pending=35".into()),
+            "{lines:?}"
+        );
+        assert!(lines.last().unwrap().contains("item rated"), "{lines:?}");
+        assert!(!log.text().contains(&*tmp.path().to_string_lossy()));
+    }
+
+    #[gpui_kit::test]
+    fn a_first_run_can_import_and_creates_nothing_if_you_change_your_mind(cx: &mut TestAppContext) {
+        let (tmp, _, backup) = own_library();
+        let data = tmp.path().join("fresh");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        choose(cx, handle, "welcome-import", None);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-title").is_none());
+        });
+        assert!(!data.exists(), "the file panel was closed");
+        choose(cx, handle, "welcome-import", Some(&backup));
+        turn(cx, handle, |window, _| {
+            assert!(value(window, "import-replaces").starts_with("This becomes your library."));
+            assert_eq!(window.find("import-confirm").label(), Some("Import"));
+        });
+        assert!(data.exists(), "it is read into the library's folder");
+        turn(cx, handle, |window, cx| window.click("import-cancel", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-title").is_none());
+            assert!(window.try_find("welcome-title").is_some());
+        });
+        assert!(!data.exists(), "cancelled, so nothing is left");
+        choose(cx, handle, "welcome-import", Some(&backup));
+        turn(cx, handle, |window, cx| window.click("import-confirm", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("welcome-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            assert_eq!(
+                window.find("library-notice").label(),
+                Some("Imported 6 items from MyMediaScanner.")
+            );
+        });
+        assert!(data.join("library.sqlite").exists());
+        assert!(names(&data.join("previous")).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_file_that_cannot_be_imported_says_what_to_do_and_the_library_carries_on(
+        cx: &mut TestAppContext,
+    ) {
+        let (tmp, data, backup) = own_library();
+        let with_version = |name: &str, version: &str| {
+            let path = tmp.path().join(name);
+            std::fs::copy(&backup, &path).unwrap();
+            set_user_version(&path, version);
+            path
+        };
+        let newer = with_version("newer.db", "28");
+        let older = with_version("older.db", "25");
+        let text = tmp.path().join("notes.txt");
+        std::fs::write(&text, "not a database").unwrap();
+        let live = tmp.path().join("live.db");
+        std::fs::copy(&backup, &live).unwrap();
+        std::fs::write(tmp.path().join("live.db-wal"), "changes").unwrap();
+        let own = tmp.path().join("own.sqlite");
+        std::fs::copy(data.join("library.sqlite"), &own).unwrap();
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        for (file, title, advice) in [
+            (
+                &newer,
+                "This backup is from a newer MyMediaScanner",
+                "Update Rusty Media Scanner",
+            ),
+            (
+                &older,
+                "This backup is from an older MyMediaScanner",
+                "Update MyMediaScanner",
+            ),
+            (
+                &text,
+                "This isn't a MyMediaScanner backup",
+                "choose Create backup",
+            ),
+            (&live, "This backup is incomplete", "choose Create backup"),
+            (
+                &own,
+                "This is a Rusty Media Scanner library",
+                "Only a backup made by MyMediaScanner",
+            ),
+            (
+                &tmp.path().join("gone.db"),
+                "The backup couldn't be read",
+                "cannot read the file",
+            ),
+        ] {
+            choose(cx, handle, "open-import", Some(file));
+            turn(cx, handle, |window, cx| {
+                let error = window.find("import-error");
+                let said = error.label().unwrap().to_string();
+                assert_eq!(error.role(), Some(gpui_kit::Role::Alert));
+                assert!(said.starts_with(title), "{said}");
+                assert!(said.contains(advice), "{said}");
+                assert!(said.ends_with("Nothing was changed."), "{said}");
+                assert!(window.try_find("import-confirm").is_none());
+                assert_eq!(window.find("import-cancel").label(), Some("Close"));
+                window.click("import-cancel", cx);
+            });
+            assert!(!data.join("work").exists(), "{title}");
+        }
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("import-title").is_none());
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+        });
+        turn(cx, handle, |window, cx| window.click(("rate", 2usize), cx));
+        let lines = log.own_lines();
+        assert!(lines.last().unwrap().contains("item rated"), "{lines:?}");
+        assert!(!log.text().contains(&*tmp.path().to_string_lossy()));
+        assert!(!data.join("previous").exists());
+    }
+
+    /// Gives a copied backup another MyMediaScanner schema version.
+    fn set_user_version(path: &std::path::Path, version: &str) {
+        // SQLite keeps `user_version` as a big-endian number at byte 60 of the file.
+        let mut file = bytes(path);
+        file[60..64].copy_from_slice(&version.parse::<u32>().unwrap().to_be_bytes());
+        std::fs::write(path, file).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_import_that_cannot_be_swapped_in_opens_the_old_library_again(cx: &mut TestAppContext) {
+        let (_tmp, data, backup) = own_library();
+        // A file where the old library would go stops the swap before anything moves.
+        std::fs::write(data.join("previous"), "in the way").unwrap();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        choose(cx, handle, "open-import", Some(&backup));
+        turn(cx, handle, |window, cx| window.click("import-confirm", cx));
+        turn(cx, handle, |window, cx| {
+            let said = window.find("import-error").label().unwrap().to_string();
+            assert!(
+                said.starts_with("The import couldn't be finished."),
+                "{said}"
+            );
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert!(window.try_find("library-notice").is_none());
+            window.click("import-cancel", cx);
+        });
+        assert!(!data.join("work").exists());
+        turn(cx, handle, |window, cx| {
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+        });
+        turn(cx, handle, |window, cx| window.click(("rate", 2usize), cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("write-error").is_none());
+            assert_eq!(
+                window.find("detail-title").value(),
+                Some("Only in this library")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_change_under_way_is_saved_before_the_swap(cx: &mut TestAppContext) {
+        let (_tmp, data, backup) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        choose(cx, handle, "open-import", Some(&backup));
+        // Both start in the same turn, so the change still has the database when the swap wants it.
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| {
+                let id = app.table.read(cx).delegate().items[0].id.clone();
+                app.change(Change::Delete(id), cx);
+                app.confirm_import(window, cx);
+                assert!(!app.cancel_import(cx), "a swap can't be stopped");
+            });
+        })
+        .unwrap();
+        for _ in 0..5 {
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+        }
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            assert!(window.try_find("write-error").is_none());
+        });
+        assert!(
+            kept_titles(&data).is_empty(),
+            "the delete is in the library that was kept"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_library_still_in_use_is_not_swapped(cx: &mut TestAppContext) {
+        let (_tmp, data, backup) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        let held = cx.update(|cx| app.read(cx).table.read(cx).delegate().hold());
+        assert!(held.is_some());
+        choose(cx, handle, "open-import", Some(&backup));
+        turn(cx, handle, |window, cx| window.click("import-confirm", cx));
+        turn(cx, handle, |window, cx| {
+            assert!(
+                window
+                    .find("import-status")
+                    .label()
+                    .unwrap()
+                    .starts_with("Opening")
+            );
+            // Neither the button nor Escape stops a swap.
+            window.click("import-cancel", cx);
+            window.press("escape", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-title").is_some());
+        });
+        for _ in 0..600 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        turn(cx, handle, |window, cx| {
+            let said = window.find("import-error").label().unwrap().to_string();
+            assert!(said.contains("still being used"), "{said}");
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert!(window.try_find("add-item").is_some(), "it is open again");
+            window.click("import-cancel", cx);
+        });
+        assert!(!data.join("work").exists());
+        assert!(!data.join("previous").exists());
+    }
+
+    #[gpui_kit::test]
+    fn cancelling_an_import_at_any_point_leaves_nothing(cx: &mut TestAppContext) {
+        let (_tmp, data, backup) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        // While it is being read: the file is chosen and cancelled in one turn.
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.import = Some(super::Import {
+                    step: super::Step::Choosing,
+                    cancel: Default::default(),
+                });
+                app.read_import(backup.clone(), window, cx);
+            });
+            window.render_frame(cx);
+            assert!(
+                window
+                    .find("import-status")
+                    .label()
+                    .unwrap()
+                    .starts_with("Reading")
+            );
+            assert!(window.try_find("import-confirm").is_none());
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-title").is_none());
+        });
+        assert!(!data.join("work").exists());
+        // At the preview.
+        choose(cx, handle, "open-import", Some(&backup));
+        assert!(data.join("work").exists());
+        turn(cx, handle, |window, cx| window.press("escape", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+        });
+        assert!(!data.join("work").exists());
+        // And another can follow.
+        choose(cx, handle, "open-import", Some(&backup));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-confirm").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_import_works_from_the_keyboard_in_a_small_window_at_large_text(cx: &mut TestAppContext) {
+        let (_tmp, data, backup) = own_library();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "open-import", cx);
+            assert_eq!(
+                window.find("open-import").label(),
+                Some("Import from MyMediaScanner…")
+            );
+            window.press("enter", cx);
+        });
+        cx.simulate_path_prompt_response(|_| Some(vec![backup.clone()]));
+        cx.run_until_parked();
+        // Cancel has the focus at first, so an Enter too many never replaces the library.
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("import-cancel").focused(), Some(true));
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+        });
+        choose(cx, handle, "open-import", Some(&backup));
+        turn(cx, handle, |window, cx| {
+            for id in ["import-items", "import-confirm", "import-cancel"] {
+                let bounds = window.find(id).bounds();
+                assert!(
+                    window.find(id).visible()
+                        && bounds.top() >= px(0.)
+                        && bounds.bottom() <= px(500.)
+                        && bounds.right() <= px(800.),
+                    "{id} {bounds:?}"
+                );
+            }
+            tab_to(window, "import-confirm", cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            // The focus is on the results, so the arrows work at once.
+            window.press("down", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("detail-title").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_and_a_library_that_did_not_open_offer_no_import(cx: &mut TestAppContext) {
+        let damaged = tempfile::tempdir().unwrap();
+        std::fs::write(damaged.path().join("library.sqlite"), vec![0xAB; 8192]).unwrap();
+        for source in [
+            Source::Demo { count: 8 },
+            Source::Library(damaged.path().into()),
+        ] {
+            let (handle, _) = mount_source(cx, source);
+            cx.run_until_parked();
+            turn(cx, handle, |window, _| {
+                assert!(window.try_find("open-import").is_none());
+                assert!(window.try_find("welcome-import").is_none());
+            });
+        }
     }
 }
