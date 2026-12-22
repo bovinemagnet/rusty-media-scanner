@@ -506,3 +506,27 @@ fn imports_left_by_a_crash_are_cleared_but_reports_are_kept() {
     fresh.clear_abandoned("import-").unwrap();
     assert!(!tmp.path().join("fresh").exists());
 }
+
+#[test]
+fn a_swap_that_is_interrupted_ends_one_way_or_the_other_and_says_which() {
+    for (stop, swapped) in [
+        (None, true),
+        // Nothing had moved: the old library is still in place.
+        (Some(Failpoint::AfterJournal), false),
+        // The old one had been moved aside, so finishing is the way to a complete library.
+        (Some(Failpoint::AfterMovedAside), true),
+        (Some(Failpoint::AfterStagedIn), true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = library(&tmp.path().join("data"), "Homogenic");
+        let staged = dir
+            .import(&flutter_backup(tmp.path()), "import-1")
+            .unwrap()
+            .staging;
+        assert_eq!(dir.swap_in(&staged, stop).is_ok(), swapped, "{stop:?}");
+        // Settled either way: the next start has nothing to recover, and what isn't used can go.
+        assert_eq!(dir.recover().unwrap(), Recovery::NothingToDo, "{stop:?}");
+        assert_eq!(titles(&dir) == ["Homogenic"], !swapped, "{stop:?}");
+        dir.discard("import-1").unwrap();
+    }
+}

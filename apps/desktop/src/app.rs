@@ -1020,6 +1020,8 @@ impl CatalogueApp {
         if self.import.is_some() {
             return;
         }
+        // An edit still being read would open over this, and outlive the library it is from.
+        self.opening = None;
         self.import = Some(Import {
             step: Step::Choosing,
             cancel: Arc::default(),
@@ -6096,5 +6098,109 @@ mod tests {
                 assert!(window.try_find("welcome-import").is_none());
             });
         }
+    }
+    #[gpui_kit::test]
+    fn the_close_icon_cancels_an_import_but_not_a_swap(cx: &mut TestAppContext) {
+        let (_tmp, data, backup) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        choose(cx, handle, "open-import", Some(&backup));
+        turn(cx, handle, |window, cx| window.click("close", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-title").is_none());
+        });
+        assert!(!data.join("work").exists());
+        // Another can start, and this time the icon is too late.
+        choose(cx, handle, "open-import", Some(&backup));
+        let held = cx.update(|cx| app.read(cx).table.read(cx).delegate().hold());
+        turn(cx, handle, |window, cx| window.click("import-confirm", cx));
+        turn(cx, handle, |window, cx| window.click("close", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-status").is_some());
+        });
+        drop(held);
+        for _ in 0..5 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn enter_away_from_the_buttons_never_replaces_a_library(cx: &mut TestAppContext) {
+        let (_tmp, data, backup) = own_library();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        choose(cx, handle, "open-import", Some(&backup));
+        // The close icon isn't one of the footer's buttons, so Kit takes Enter there for its own
+        // "OK", whatever that does.
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "close", cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+        });
+        assert!(!data.join("previous").exists());
+    }
+
+    #[gpui_kit::test]
+    fn a_read_under_way_at_the_swap_does_not_bring_the_old_library_back(cx: &mut TestAppContext) {
+        let (_tmp, data, backup) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        choose(cx, handle, "open-import", Some(&backup));
+        // A reload and a search, each holding the database, as after a change just saved.
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.table.clone().update(cx, |table, cx| {
+                    table.delegate_mut().query.text = "Only".into();
+                    table.delegate_mut().request(cx);
+                    table.delegate_mut().load(cx);
+                });
+                app.confirm_import(window, cx);
+            });
+        })
+        .unwrap();
+        for _ in 0..5 {
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+        }
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+        });
+        assert_eq!(kept_titles(&data), ["Only in this library"]);
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_being_read_does_not_open_over_an_import(cx: &mut TestAppContext) {
+        let (_tmp, data, backup) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.table.clone().update(cx, |table, cx| {
+                    table.set_selected_row(0, cx);
+                });
+                app.edit_item(window, cx);
+                assert!(app.opening.is_some());
+                app.choose_import(window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.simulate_path_prompt_response(|_| Some(vec![backup.clone()]));
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-dialog-title").is_none());
+            assert!(window.try_find("import-confirm").is_some());
+        });
     }
 }

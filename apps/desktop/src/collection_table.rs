@@ -498,7 +498,7 @@ impl CollectionRows {
                     executor
                         .spawn(async move {
                             DataDir::new(&folder)
-                                .activate(&staged, None)
+                                .swap_in(&staged, None)
                                 .map_err(|e| (e.for_log(), e.to_string()))?;
                             // A first run's log starts here, so that it has the import.
                             crate::logging::attach(&folder);

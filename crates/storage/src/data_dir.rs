@@ -435,6 +435,15 @@ impl DataDir {
         Ok(sync_dir(&active)?)
     }
 
+    /// `activate`, settled at once if it is interrupted: recovery finishes or undoes it, as it would
+    /// at the next start, so an error always means that the old database is the one in place.
+    pub fn swap_in(&self, staged: &Path, failpoint: Option<Failpoint>) -> Result<(), StorageError> {
+        match self.activate(staged, failpoint) {
+            Err(e) if self.recover()? != Recovery::RolledForward => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     fn unused_previous_name(&self) -> PathBuf {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
