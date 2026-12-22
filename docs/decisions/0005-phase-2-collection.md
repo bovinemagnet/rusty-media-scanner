@@ -166,6 +166,11 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **Wrong files** say what to do, in both directions: a MyMediaScanner backup given to Restore points to Import, and one of this app's own given to Import points to Restore.
    - **The log** has counts only: "backup saved" with every row, deleted ones too, and "a backup was restored" with the collection's items. The path is only on screen.
    - **Limits:** no progress figures, and a backup under way can't be cancelled; the whole backup is read into memory to check it, as in Phase 1; settings, logs and media files aren't in a backup; a network drive as the destination hasn't been tried; if copying a backup fails part-way, `stage_restore` leaves the part copied in its workspace, which the window removes and `rms-storage restore` doesn't; `previous/` is never pruned, and the window can't yet show or restore what is in it, except by choosing the file in the panel.
+19. **Performance is measured in the real window, in a release build (P2.5, N02–N05).** Kit's driver works only in debug builds, so `check.py` can't do it. The `measure` feature adds GPUI's frame profiler and `app/measure.rs`, which drives the window from code; `tests/performance/measure.py` makes the libraries, runs it and works out the figures. A build without the feature has none of it.
+   - **The rules were written before any figure was seen** (2026-12-23):
+     - **Debounce:** add MyMediaScanner's 300 ms wait only if, with 10,000 items, the p95 from a change of the text to the frame showing its result is over 100 ms (about one keystroke), or if the last result of a word typed at 80 ms a key comes more than 150 ms after its last key.
+     - **Paging:** add it only if, with 10,000 items, the first view takes more than 2 s (median), the memory in use is over 400 MiB, or scrolling misses N04 because of the number of rows.
+     - The 100,000-item figures are recorded separately, as N03 says, and decide neither.
 
 ## Consequences and tests
 

@@ -9,6 +9,8 @@ publish.workspace = true
 ui-tests = ["gpui-kit/test-support"]
 # Kit's scripted driver (GPUI_KIT_DRIVER=stdin, debug builds only) for real-window checks.
 driver = ["gpui-kit/driver"]
+# Times the real window in a release build, for tests/performance/measure.py.
+measure = ["gpui-kit/profiler"]
 
 [dependencies]
 gpui-kit.workspace = true

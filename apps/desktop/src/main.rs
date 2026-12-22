@@ -60,9 +60,21 @@ fn main() {
     };
     // The log file starts in the library's folder once a library opens (`logging::attach`).
     logging::init();
+    #[cfg(feature = "measure")]
+    let job = app::measure::Job::from_env();
+    #[cfg(feature = "measure")]
+    match job {
+        Some(app::measure::Job::Make(count)) => return app::measure::make(count, &source),
+        Some(_) => app::measure::begin(),
+        None => {}
+    }
     application().with_assets(icons::AppAssets).run(move |cx| {
         init(cx);
         app::bind_keys(cx);
+        #[cfg(feature = "measure")]
+        if let Some(job) = job {
+            return app::measure::start(job, source, cx);
+        }
         open_window(WindowOptions::default(), cx, move |window, cx| {
             cx.new(|cx| app::CatalogueApp::new(source, window, cx))
         })
