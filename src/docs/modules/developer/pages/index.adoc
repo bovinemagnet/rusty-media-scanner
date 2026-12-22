@@ -10,7 +10,7 @@ Rusty Media Scanner is a Cargo workspace (Rust edition 2024) that ports the Flut
 Phase 1 (Rust foundation and data safety) is closed, and Phase 2 (the offline collection vertical slice) is starting.
 Phase 0, the GPUI feasibility prototype, was signed off by the owner on 2026-12-19.
 The `scanner-storage` crate from Phase 1 provides SQLite storage, importing MyMediaScanner backups, an import preview, backup and restore, and the `rms-storage` command-line harness.
-The desktop window shows synthetic demo data with `--demo`. With `--data-dir`, or with no argument for the default library folder, it shows a library from the storage crate. It can add and edit its items, delete them and restore them from Trash.
+The desktop window shows synthetic demo data with `--demo`. With `--data-dir`, or with no argument for the default library folder, it shows a library from the storage crate. It can import a MyMediaScanner backup, add and edit items, delete them and restore them from Trash. Backup and restore from the window are not built yet.
 
 == Contents
 

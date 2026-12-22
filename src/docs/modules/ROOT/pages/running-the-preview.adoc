@@ -65,19 +65,20 @@ The window opens with 10,000 synthetic items.
 == Viewing an imported library
 
 The window can also show a real library.
-From the window you can add an item by hand, edit an item, rate an item, delete an item and restore it from Trash. Nothing else can be changed from it yet.
+From the window you can <<import,import a MyMediaScanner backup>>, add an item by hand, edit an item, rate an item, delete an item and restore it from Trash. Nothing else can be changed from it yet.
 
-. Import a MyMediaScanner backup into a data folder with the developer harness:
-+
-[source,sh]
-----
-cargo run -p scanner-storage --bin rms-storage -- --data-dir DIR import BACKUP
-----
-. Start the app with the same data folder:
-+
+Start the app with a data folder:
+
 [source,sh]
 ----
 cargo run -- --data-dir DIR
+----
+
+To put a backup into a data folder without the window, use the developer harness:
+
+[source,sh]
+----
+cargo run -p scanner-storage --bin rms-storage -- --data-dir DIR import BACKUP
 ----
 
 A plain `cargo run`, with no argument, opens the default library folder instead:
@@ -96,10 +97,10 @@ IMPORTANT: In development, use `--demo` or `--data-dir`. A plain run opens your 
 A folder that holds no library shows a welcome screen.
 It says "Welcome to Rusty Media Scanner" and shows the folder, with your home folder written as `~`.
 It also says "Nothing is created until you choose how to begin."
-Press "Start an empty library" to create the library.
-The window then says "This library has no items yet."
-Importing and restoring a backup will join this screen in later slices.
-The status bar says "No library yet" until then.
+Press "Import from MyMediaScanner…" to <<import,import a backup>>, or "Start an empty library" to create an empty one.
+An empty library then says "This library has no items yet."
+Restoring a backup will join this screen in a later slice.
+The status bar says "No library yet" until a library is created or imported.
 An empty `--data-dir` folder behaves the same way.
 
 If the library cannot be created there, the reason replaces the welcome screen.
@@ -107,12 +108,52 @@ Both screens wrap their text and scroll at large text sizes, and Tab reaches "St
 
 NOTE: The search, sort and sidebar categories still show on the welcome and refusal screens, though there is nothing to search.
 
+[#import]
+=== Importing from MyMediaScanner
+
+The window imports a backup made with "Create backup" on MyMediaScanner's Backup & restore screen, at schema 26 or 27.
+MyMediaScanner's own library isn't changed.
+
+* On the welcome screen, press "Import from MyMediaScanner…".
+* In an open library, press "Import…" at the bottom of the sidebar.
+
+The demo, and a library that couldn't be opened, offer no import.
+
+. Choose the backup in the file panel.
+. The dialog says "Reading and checking the backup…". The open library stays open.
+. Read the preview. It gives:
+** the items in the collection, on the wishlist and in Trash;
+** the other records, such as tags, loans and playlists;
+** the unsynced changes and sync conflicts, which are kept. Nothing is synced;
+** what a backup doesn't hold, such as API keys and preferences;
+** ripped files that are not on this computer or couldn't be checked;
+** records that refer to something missing, and anything unknown to this version.
+. Press "Import", or "Replace library" if a library is open.
+
+Until you confirm, "Cancel", kbd:[Esc] or the close button leaves nothing behind.
+On a first run, not even the folder is left, if the import made it.
+"Cancel" has the focus at first.
+Once you confirm, the swap can't be cancelled.
+
+The new library opens at once, with the search and filters cleared.
+A notice says how many items are now in the collection.
+A replaced library is moved to the `previous` folder, beside the new one, and is never deleted automatically.
+If the swap fails, the dialog says why and the library is opened again.
+
+A file that can't be imported gets a heading and what to do, and nothing changes.
+This covers a file that isn't a MyMediaScanner backup, a Rusty Media Scanner library, and a backup that is incomplete (some changes are in a file beside it), damaged, from a newer or older MyMediaScanner, or unreadable.
+It also covers a full disk.
+
+Each import keeps a report, `work/import-<number>/import-report.json`, with counts, the backup's checksum and warnings.
+The working copy of the backup is removed.
+If the app crashes, or you quit at the preview, the next import clears what was left.
+
 === A library that cannot be opened
 
 The window shows a heading and what to do in place of the list, and changes nothing in the folder. Demo rows are never shown in its place.
 
 * "This library is from a newer version": update Rusty Media Scanner.
-* "This isn't a Rusty Media Scanner library": the folder holds a MyMediaScanner database, so make a backup in MyMediaScanner and import that, or it holds another application's file.
+* "This isn't a Rusty Media Scanner library": the folder holds a MyMediaScanner database, so move it out of the folder, open the app again, then import a backup made in MyMediaScanner. It can also mean the folder holds another application's file.
 * "The library can't be written": check the folder's permissions.
 * "An interrupted import or restore couldn't be finished".
 * "The library couldn't be opened", followed by the error.
@@ -126,7 +167,7 @@ A notice above the list says which, and has a "Dismiss" button:
 * "... has been undone. Your library is as it was."
 
 In this mode the window shows the items you own, as MyMediaScanner's collection does. Wishlist items and deleted items are not shown. These are absent: the demo label, the stress-test button, and the demo artwork. The "Add item" button is there, but it opens the library's own form (see below).
-The sidebar footer says "Your library" and has a "Trash" button. The demo has no delete and no Trash.
+The sidebar footer says "Your library" and has "Trash" and "Import…" buttons. The demo has no delete, no Trash and no import.
 
 * The library is loaded once, in the background.
 * Search works as MyMediaScanner's collection search does. The search box hint is "Search collection…".
@@ -177,6 +218,7 @@ Demo rows are never shown in its place.
 The app writes a log to standard error, which is the terminal you ran `cargo run` from.
 Once a library opens, it also writes `logs/rusty-media-scanner.log` in the library folder, starting with a "log file started" line that gives the version.
 Before that, for example on the welcome screen, and for a library that cannot be opened, the log goes to standard error only, so nothing is written to that folder.
+On a first-run import, the file starts when the new library is moved into place.
 A new library logs "library created", and recovery logs "an interrupted activation was finished" or "undone".
 The demo writes no file.
 Times are UTC.
@@ -186,7 +228,8 @@ The log records:
 * the start: the version, operating system, architecture and whether a library was given;
 * a library opening, with the number of items and of Trash items;
 * each item added or edited, each delete and each restore, by item ID;
-* failures to open, read, search, add, edit, delete or restore;
+* each import, with the backup's schema and counts only;
+* failures to open, read, search, add, edit, delete, restore or import;
 * where a panic happened (file and line);
 * warnings and errors from GPUI and GPUI Kit.
 
@@ -232,6 +275,9 @@ Addresses are not yet scrubbed of tokens or credentials; that comes with the HTT
 |kbd:[Enter] (in the delete or Trash dialog)
 |Press the focused button. In the delete question, Cancel has the focus first.
 
+|kbd:[Enter] (in the import dialog)
+|Press the focused button. "Cancel" has the focus first, and only "Import" or "Replace library" imports.
+
 |kbd:[Tab] (in the add-item dialog)
 |Move between the fields and buttons. In a library's description box, it leaves the box.
 
@@ -239,8 +285,9 @@ Addresses are not yet scrubbed of tokens or credentials; that comes with the HTT
 |Add the item, or show what needs correcting. In a library's form it saves from a one-line box and presses a focused button; in the description it starts a new line.
 
 |kbd:[Esc]
-|Close the help dialog or the add-item or edit form.
+|Close the help dialog, the add-item or edit form, or the import dialog.
 In the add-item or edit form, nothing is saved.
+In the import dialog, nothing is imported; it can't be closed during the swap.
 |===
 
 The help dialog also lists Ctrl+F for search.
@@ -254,4 +301,4 @@ This includes items added through the add-item dialog.
 Such an item shows "Added in this session (demo)" as its creator, and it is gone when you close the app.
 The text size is also a session setting.
 It is not saved.
-The prototype never reads a MyMediaScanner database.
+The demo never reads a MyMediaScanner database.
