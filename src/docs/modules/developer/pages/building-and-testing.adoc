@@ -395,7 +395,7 @@ Gradle is used only for the documentation; the application is built with Cargo a
 
 [source,sh]
 ----
-./gradlew antora
+gradle25w antora
 ----
 
 The site is written to `build/site`.

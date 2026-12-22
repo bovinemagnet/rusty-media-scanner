@@ -1,9 +1,9 @@
 = Running the preview
 Paul Snow
 :revnumber: 0.0.0
-:description: How to build and run the Phase 0 desktop prototype and what it shows.
+:description: How to build and run the desktop preview and what it shows.
 
-This page explains how to run the Phase 0 prototype.
+This page explains how to run the desktop preview.
 The demo mode shows synthetic data only.
 See xref:index.adoc[the overview] for the current status.
 

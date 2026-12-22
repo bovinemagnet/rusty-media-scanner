@@ -436,7 +436,8 @@ impl DataDir {
     }
 
     /// `activate`, settled at once if it is interrupted: recovery finishes or undoes it, as it would
-    /// at the next start, so an error always means that the old database is the one in place.
+    /// at the next start, so an error means that the old database is the one in place. Only if
+    /// recovery fails too is that left open, with the journal kept for the next start.
     pub fn swap_in(&self, staged: &Path, failpoint: Option<Failpoint>) -> Result<(), StorageError> {
         match self.activate(staged, failpoint) {
             Err(e) if self.recover()? != Recovery::RolledForward => Err(e),

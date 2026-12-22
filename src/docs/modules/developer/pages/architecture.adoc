@@ -232,6 +232,8 @@ On Unix this is an fsync of the directory.
 On Windows the directory is opened with `FILE_FLAG_BACKUP_SEMANTICS` and flushed with `sync_all` (`FlushFileBuffers`), in safe Rust.
 Microsoft does not document this as making a rename durable. It is the common pattern, and NTFS journals the rename anyway.
 
+`DataDir::swap_in(staged)` is `activate` followed, on an error, by `recover`. If recovery finishes the swap, it counts as a success. If recovery undoes it, it returns the error, and the old database is the one in place.
+
 `DataDir::recover()` finishes or undoes an unfinished activation.
 It decides only from the journal and from which files exist:
 
@@ -277,7 +279,7 @@ The GPUI composition root and user interface.
 `collection_table.rs` holds `CollectionRows`, the table delegate, and `Source`, which says where the rows come from: `Demo { count }` or `Library(path)`.
 `import.rs` imports a MyMediaScanner backup from the window. `import::read` clears abandoned workspaces, then runs `DataDir::import_with` and `preview_import` in `work/import-<milliseconds>/`, on the background executor, while the library stays open. A failure or cancellation discards the workspace, and the data folder too if the import made it. `import::failure`, `items` and `notes` word the refusals and the preview.
 `CatalogueApp` drives it with `choose_import` (the file panel), `read_import`, `open_import_dialog`, `cancel_import` and `confirm_import`. Cancelling works until the swap starts. Enter never imports unless "Import" or "Replace library" has the focus.
-`CollectionRows::replace_library` does the swap. It takes the database back, so that no more work is given it, and holds off `load`. It retries `Database::close_shared` without blocking for up to 10 seconds, so that a change under way can finish. Then it runs `DataDir::activate` and loads. If closing or activation fails, the load opens the library again, recovering first if needed. It is meant to be shared with restore, which is not built yet.
+`CollectionRows::replace_library` does the swap. It takes the database back, so that no more work is given it, and holds off `load`. It retries `Database::close_shared` without blocking for up to 10 seconds, so that a change under way can finish. Then it runs `DataDir::swap_in` and loads. If closing or the swap fails, the old library is opened again. It is meant to be shared with restore, which is not built yet.
 The genre list for the filters dialog is worked out with the rows on the background executor, never in `render`.
 `media_items::summaries` reads `genres` as the strings of a JSON array; anything else, including invalid JSON, reads as none.
 `CollectionRows::sort_by` sorts from the sort menu and `set_text_scale` rescales the columns.
@@ -370,7 +372,7 @@ It is kept separate from real application data and must stay visibly labelled as
 
 `docs/ARCHITECTURE.md` section 2 plans these further crates:
 
-* `crates/storage` -- SQLite worker, repositories, migrations, backup and import. The crate now exists with the schema and migrations; the rest is still to come.
+* `crates/storage` -- SQLite worker, repositories, migrations, backup and import. The crate now exists with all of these; its only repository so far is `media_items`.
 * `crates/integrations` -- metadata providers, PostgreSQL and TMDB adapters.
 * `crates/media` -- filesystem scanning, tags, CUE, audio and verification.
 * `crates/platform` -- keychain, dialogs and grants, notifications, camera and OCR.
