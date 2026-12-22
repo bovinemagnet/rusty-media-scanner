@@ -67,12 +67,21 @@ impl StorageError {
     }
 
     /// SQLite's SQLITE_FULL or the operating system's "no space left on device".
-    pub(crate) fn is_disk_full(&self) -> bool {
+    pub fn is_disk_full(&self) -> bool {
         match self {
+            StorageError::DiskFull => true,
             StorageError::Sqlite(s) => s.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull),
             StorageError::Io(io) => io.kind() == std::io::ErrorKind::StorageFull,
             _ => false,
         }
+    }
+
+    /// SQLite found the file itself damaged, so only another copy of the library helps.
+    pub fn is_damaged(&self) -> bool {
+        matches!(self, StorageError::Sqlite(e) if matches!(
+            e.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+        ))
     }
 }
 
@@ -199,6 +208,21 @@ fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::StorageError;
+
+    #[test]
+    fn only_a_file_sqlite_calls_damaged_is_damaged() {
+        let sqlite = |code| {
+            StorageError::Sqlite(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(code),
+                None,
+            ))
+        };
+        assert!(sqlite(rusqlite::ffi::SQLITE_CORRUPT).is_damaged());
+        assert!(sqlite(rusqlite::ffi::SQLITE_NOTADB).is_damaged());
+        // Another program has it open, or a newer version made it: replacing it isn't the answer.
+        assert!(!sqlite(rusqlite::ffi::SQLITE_BUSY).is_damaged());
+        assert!(!StorageError::NotRustDatabase.is_damaged());
+    }
 
     #[test]
     fn sqlite_and_operating_system_disk_full_errors_are_both_disk_full() {

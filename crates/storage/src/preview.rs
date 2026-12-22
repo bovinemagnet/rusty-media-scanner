@@ -67,6 +67,31 @@ pub enum Attention {
     ReenterApiKeys,
 }
 
+fn count_items(conn: &Connection) -> Result<ItemCounts, rusqlite::Error> {
+    let count = |condition: &str| {
+        conn.query_row(
+            &format!("SELECT count(*) FROM media_items WHERE {condition}"),
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n as u64)
+    };
+    Ok(ItemCounts {
+        collection: count("deleted = 0 AND ownership_status IS NOT 'wishlist'")?,
+        wishlist: count("deleted = 0 AND ownership_status = 'wishlist'")?,
+        trash: count("deleted <> 0")?,
+    })
+}
+
+/// Opens a staged restore as the library would be opened, which brings an older one up to date,
+/// and says what it holds. A backup that can't be opened is found out here, before the swap.
+pub fn preview_restore(staged: &Path) -> Result<ItemCounts, StorageError> {
+    let conn = crate::open(staged)?;
+    let items = count_items(&conn)?;
+    conn.close().map_err(|(_, e)| e)?;
+    Ok(items)
+}
+
 /// Previews the staged database at `staging`. `rip_library_root`, when given, resolves the paths
 /// MyMediaScanner stored relative to its rip library folder.
 pub fn preview_import(
@@ -81,15 +106,7 @@ pub fn preview_import(
         conn.query_row(sql, [], |r| r.get::<_, i64>(0))
             .map(|n| n as u64)
     };
-    let items = ItemCounts {
-        collection: count(
-            "SELECT count(*) FROM media_items WHERE deleted = 0 AND ownership_status IS NOT 'wishlist'",
-        )?,
-        wishlist: count(
-            "SELECT count(*) FROM media_items WHERE deleted = 0 AND ownership_status = 'wishlist'",
-        )?,
-        trash: count("SELECT count(*) FROM media_items WHERE deleted <> 0")?,
-    };
+    let items = count_items(&conn)?;
     let pending_changes = count("SELECT count(*) FROM sync_log WHERE synced = 0")?;
     let sync_conflicts = count("SELECT count(*) FROM sync_conflicts")?;
     let tmdb_items = count("SELECT count(*) FROM tmdb_account_sync_items")?;
