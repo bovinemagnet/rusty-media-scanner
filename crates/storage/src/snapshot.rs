@@ -65,6 +65,25 @@ pub enum SnapshotError {
     Sqlite(#[from] rusqlite::Error),
 }
 
+impl SnapshotError {
+    /// The error for the log file, without paths or anything read from the file. There is no
+    /// catch-all, so a new variant has to decide.
+    pub fn for_log(&self) -> String {
+        match self {
+            SnapshotError::Io(e) => format!("cannot read the file: {}", e.kind()),
+            SnapshotError::Corrupt(_) => "the database is damaged".into(),
+            SnapshotError::NotFlutter(_) => "not a MyMediaScanner database".into(),
+            SnapshotError::Sqlite(e) => crate::schema::sqlite_for_log(e),
+            SnapshotError::NotSqlite
+            | SnapshotError::Incomplete(_)
+            | SnapshotError::RustDatabase
+            | SnapshotError::ForeignApplication(_)
+            | SnapshotError::NewerSchema { .. }
+            | SnapshotError::OlderSchema { .. } => self.to_string(),
+        }
+    }
+}
+
 /// Inspects a snapshot without writing to it: no journal, WAL or lock file is created.
 ///
 /// Checks, in order: the SQLite header, that no non-empty `-wal` or `-journal` sits beside it

@@ -230,9 +230,20 @@ impl DataDir {
     /// Without the recovery step, an activation stopped between its two renames would leave no
     /// active file, and opening would create an empty library in its place.
     pub fn open(&self) -> Result<Database, StorageError> {
+        Ok(self.open_reporting()?.0)
+    }
+
+    /// `open`, and what recovery did first, so that the window can say so.
+    pub fn open_reporting(&self) -> Result<(Database, Recovery), StorageError> {
         std::fs::create_dir_all(&self.root)?;
-        self.recover()?;
-        Database::open(&self.active())
+        let recovery = self.recover()?;
+        Ok((Database::open(&self.active())?, recovery))
+    }
+
+    /// Whether there is a library here, or an interrupted activation that will become one. Creates
+    /// nothing, so a first start can ask before it makes a library.
+    pub fn has_library(&self) -> bool {
+        self.active().exists() || self.journal().exists()
     }
 
     /// Finishes or undoes an unfinished activation, deciding only from the journal and which files exist.

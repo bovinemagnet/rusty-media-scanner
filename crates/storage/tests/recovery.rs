@@ -329,3 +329,86 @@ fn a_journal_cut_short_by_a_crash_is_discarded_because_nothing_had_moved() {
         assert_eq!(titles(&dir), ["Homogenic"], "the app can start: {text:?}");
     }
 }
+
+#[test]
+fn a_data_dir_says_whether_it_holds_a_library_and_creates_nothing_to_find_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = DataDir::new(tmp.path().join("missing"));
+    assert!(!missing.has_library());
+    assert!(!tmp.path().join("missing").exists(), "nothing was created");
+
+    let root = tmp.path().join("settings-only");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("settings.json"), "{}").unwrap();
+    assert!(
+        !DataDir::new(&root).has_library(),
+        "settings aren't a library"
+    );
+
+    let dir = library(&tmp.path().join("data"), "Old");
+    assert!(dir.has_library());
+
+    // Stopped mid-swap, there is no active file, but there is a library to recover.
+    let report = dir.import(&flutter_backup(tmp.path()), "f").unwrap();
+    assert!(
+        dir.activate(&report.staging, Some(Failpoint::AfterMovedAside))
+            .is_err()
+    );
+    assert!(!dir.active().exists());
+    assert!(dir.has_library());
+}
+
+#[test]
+fn opening_says_what_recovery_did() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(&tmp.path().join("data"), "Old");
+    let report = dir.import(&flutter_backup(tmp.path()), "f").unwrap();
+    assert!(
+        dir.activate(&report.staging, Some(Failpoint::AfterMovedAside))
+            .is_err()
+    );
+    let (db, recovery) = dir.open_reporting().unwrap();
+    assert_eq!(recovery, Recovery::RolledForward);
+    db.close().unwrap();
+    let (db, recovery) = dir.open_reporting().unwrap();
+    assert_eq!(recovery, Recovery::NothingToDo);
+    db.close().unwrap();
+}
+
+#[test]
+fn a_shared_database_closes_once_the_others_let_go_and_otherwise_comes_back() {
+    use scanner_storage::{Database, SharedClose};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(&tmp.path().join("data"), "Old");
+
+    // Held elsewhere for longer than the wait: it comes back, still open.
+    let db = Arc::new(dir.open().unwrap());
+    let other = db.clone();
+    let db = match Database::close_shared(db, Duration::from_millis(50)) {
+        SharedClose::InUse(db) => db,
+        SharedClose::Closed(result) => panic!("closed while in use: {result:?}"),
+    };
+    assert_eq!(db.call(|c| media_items::list(c).unwrap().len()), 1);
+    drop(other);
+
+    // Held by a call that finishes during the wait: it closes, and the file can move.
+    let busy = db.clone();
+    let worker = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        busy.call(|c| media_items::list(c).unwrap().len())
+    });
+    match Database::close_shared(db, Duration::from_secs(10)) {
+        SharedClose::Closed(result) => result.unwrap(),
+        SharedClose::InUse(_) => panic!("still in use"),
+    }
+    assert_eq!(worker.join().unwrap(), 1);
+    let new = library(&tmp.path().join("other"), "New").active();
+    let staged = dir.workspace("w").join("staged.sqlite");
+    std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+    std::fs::rename(&new, &staged).unwrap();
+    dir.activate(&staged, None).unwrap();
+    assert_eq!(titles(&dir), ["New"]);
+}

@@ -140,6 +140,7 @@ Flutter mobile continues using its own local database. Interoperability is throu
 | Audio strategy | Match Flutter's behaviour and results as closely as possible (codecs, CUE, ReplayGain, AccurateRip, defect detection), and record every unavoidable difference. The backend choice compares Rust and native-library options against that goal | Goal **decided** 2026-12-17; backend by 8B |
 | Documentation | Design, planning and decision documents stay Markdown in `docs/`. User and developer documentation is Antora AsciiDoc in `src/docs` | **Decided** 2026-12-17 |
 | Reference hardware | Apple M4 Pro, macOS 27.2.1 (the development Mac) for the N02–N06 measurements | Confirmed 2026-12-18 |
+| Launch and data screens (P2.4) | A plain launch opens the default library; a first run offers import from MyMediaScanner, restore a backup or start empty, and creates nothing until one is chosen. The demo moves behind `--demo`. A restore or an import is swapped in at once (journalled; the old library kept in `previous/`), not at the next start as in MyMediaScanner. Settings in P2.4 are messages and a Backup & restore dialog only; a settings screen comes with the settings that need one | **Decided** 2026-12-22 |
 | Release timing | Estimate after feasibility and fixture audit; no unsupported calendar commitment | Phase 0 |
 
 Open items keep their defaults until they are decided. Scope changes should update this PRD, the parity inventory, and the affected phase gates together.

@@ -5,8 +5,9 @@
 //! finish, then closes the connection and joins the thread.
 
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 
@@ -75,6 +76,32 @@ impl Database {
                 Ok(closed) => closed.map_err(StorageError::from),
                 Err(_) => Err(StorageError::Worker("the worker panicked".into())),
             },
+        }
+    }
+}
+
+/// What became of a shared database that was asked to close.
+pub enum SharedClose {
+    /// Every other holder let go, and `Database::close` ran.
+    Closed(Result<(), StorageError>),
+    /// Still held elsewhere when the wait ran out: here it is back, still open.
+    InUse(Arc<Database>),
+}
+
+impl Database {
+    /// Closes a database that other tasks share, once they have let go of it, waiting up to `wait`.
+    /// Blocks, so run it off the window's thread. Stop handing out new clones first.
+    pub fn close_shared(mut database: Arc<Database>, wait: Duration) -> SharedClose {
+        let deadline = Instant::now() + wait;
+        loop {
+            match Arc::try_unwrap(database) {
+                Ok(database) => return SharedClose::Closed(database.close()),
+                Err(shared) if Instant::now() >= deadline => return SharedClose::InUse(shared),
+                Err(shared) => {
+                    database = shared;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
         }
     }
 }

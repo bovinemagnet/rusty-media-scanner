@@ -49,15 +49,7 @@ impl StorageError {
     /// kept here. There is no catch-all, so a new variant has to decide.
     pub fn for_log(&self) -> String {
         match self {
-            StorageError::Sqlite(
-                rusqlite::Error::SqliteFailure(e, _)
-                | rusqlite::Error::SqlInputError { error: e, .. },
-            ) => format!(
-                "SQLite error {} ({})",
-                e.extended_code,
-                rusqlite::ffi::code_to_str(e.extended_code)
-            ),
-            StorageError::Sqlite(_) => "SQLite: a value or statement wasn't accepted".into(),
+            StorageError::Sqlite(e) => sqlite_for_log(e),
             StorageError::Worker(_) => "the database worker failed".into(),
             StorageError::InvalidBackup(_) => "not a usable backup".into(),
             StorageError::Exists(_) => "the file already exists".into(),
@@ -81,6 +73,21 @@ impl StorageError {
             StorageError::Io(io) => io.kind() == std::io::ErrorKind::StorageFull,
             _ => false,
         }
+    }
+}
+
+/// An SQLite error for the log: its code only, because the message can quote values, search text
+/// and whole statements.
+pub(crate) fn sqlite_for_log(e: &rusqlite::Error) -> String {
+    match e {
+        rusqlite::Error::SqliteFailure(e, _) | rusqlite::Error::SqlInputError { error: e, .. } => {
+            format!(
+                "SQLite error {} ({})",
+                e.extended_code,
+                rusqlite::ffi::code_to_str(e.extended_code)
+            )
+        }
+        _ => "SQLite: a value or statement wasn't accepted".into(),
     }
 }
 
