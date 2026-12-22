@@ -56,15 +56,8 @@ fn main() {
             std::process::exit(2);
         }
     };
-    // The log file lives in the library's folder, so a first run starts it once there is a library.
-    logging::init(match &source {
-        collection_table::Source::Library(dir)
-            if scanner_storage::DataDir::new(dir).has_library() =>
-        {
-            Some(dir)
-        }
-        _ => None,
-    });
+    // The log file starts in the library's folder once a library opens (`logging::attach`).
+    logging::init();
     application().with_assets(icons::AppAssets).run(move |cx| {
         init(cx);
         app::bind_keys(cx);

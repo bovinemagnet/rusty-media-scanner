@@ -272,7 +272,7 @@ def check_log(data, added):
     events = [line.split("::collection_table: ")[-1].split("rusty_media_scanner::logging: ")[-1].split(" version=")[0]
               for line in text.splitlines() if " rusty_media_scanner::" in line]
     expected = [
-        "started",
+        "log file started",
         "library opened items=6 trash=1",
         "item deleted item=med-dvd-legacy",
         "item deleted item=med-game-1",
@@ -280,7 +280,7 @@ def check_log(data, added):
         "item edited item=med-dvd-legacy",
         f"item added item={added}",
         f"item rated item={added}",
-        "started",
+        "log file started",
         "library opened items=6 trash=2",
     ]
     failures = [] if events == expected else [f"log: expected {expected}, got {events}"]
@@ -335,7 +335,8 @@ def check_first_run():
         text = log.read_text() if log.exists() else ""
         events = [line.split("::collection_table: ")[-1].split("rusty_media_scanner::logging: ")[-1].split(" version=")[0]
                   for line in text.splitlines() if " rusty_media_scanner::" in line]
-        expected = ["library created", "library opened items=0 trash=0", "started", "library opened items=0 trash=0"]
+        expected = ["log file started", "library created", "library opened items=0 trash=0",
+                    "log file started", "library opened items=0 trash=0"]
         if events != expected:
             reopened.append(f"first-run log: expected {expected}, got {events}")
         if home in text:

@@ -5,12 +5,10 @@ use gpui_kit::component::{
     ActiveTheme,
     label::Label,
     table::{Column, ColumnSort, TableDelegate, TableState},
-    v_flex,
 };
 use gpui_kit::{
     App, Context, InteractiveElement as _, IntoElement, ParentElement, Pixels, Role, SharedString,
     StatefulInteractiveElement as _, Styled, Task, Window, div, prelude::FluentBuilder as _, px,
-    rems,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use scanner_domain::catalogue::{
@@ -289,8 +287,10 @@ fn load(
                         tracing::error!(error = %e.for_log(), "the library couldn't be opened");
                         open_failure(&e)
                     })?;
+                    // The log file starts only in a library that opened, so a refused folder is
+                    // left as it was.
+                    crate::logging::attach(&dir);
                     if created {
-                        crate::logging::attach(&dir);
                         tracing::info!("library created");
                     }
                     match recovery {
@@ -413,6 +413,8 @@ impl CollectionRows {
                         data.loaded_items = Arc::new(Vec::new());
                         data.trash = Vec::new();
                         data.failure = Some(message);
+                        // A library that couldn't be made says why, in place of the welcome.
+                        data.first_run = false;
                     }
                 }
                 data.run_query(cx);
@@ -725,62 +727,35 @@ impl CollectionRows {
             .items_center()
             .justify_center()
             .text_color(cx.theme().muted_foreground)
-            .when_some(self.failure.clone(), |empty, failure| {
+            .when_some(self.search_failure.clone(), |empty, message| {
                 empty.child(
-                    v_flex()
+                    div()
                         .id("library-error")
                         .role(Role::Alert)
                         .test_support()
-                        .aria_label(failure.spoken())
-                        .max_w(rems(36.))
-                        .px_5()
-                        .gap_2()
-                        .child(
-                            Label::new(failure.title)
-                                .id("library-error-title")
-                                .text_lg()
-                                .text_color(cx.theme().danger),
-                        )
-                        .child(Label::new(failure.message)),
+                        .aria_label(message.clone())
+                        .text_color(cx.theme().danger)
+                        .child(Label::new(message)),
                 )
             })
-            .when_some(
-                self.search_failure
-                    .clone()
-                    .filter(|_| self.failure.is_none()),
-                |empty, message| {
-                    empty.child(
-                        div()
-                            .id("library-error")
-                            .role(Role::Alert)
-                            .test_support()
-                            .aria_label(message.clone())
-                            .text_color(cx.theme().danger)
-                            .child(Label::new(message)),
-                    )
-                },
-            )
-            .when(
-                self.failure.is_none() && self.search_failure.is_none(),
-                |empty| {
-                    let message = if self.busy && self.source.is_demo() {
-                        "Preparing the demo collection…"
-                    } else if self.busy {
-                        "Opening your library…"
-                    } else if self.items.is_empty() && !self.source.is_demo() {
-                        "This library has no items yet."
-                    } else {
-                        "No matching items. Try another search or category."
-                    };
-                    empty.child(
-                        div()
-                            .id("collection-empty")
-                            .test_support()
-                            .aria_label(message)
-                            .child(Label::new(message)),
-                    )
-                },
-            )
+            .when(self.search_failure.is_none(), |empty| {
+                let message = if self.busy && self.source.is_demo() {
+                    "Preparing the demo collection…"
+                } else if self.busy {
+                    "Opening your library…"
+                } else if self.items.is_empty() && !self.source.is_demo() {
+                    "This library has no items yet."
+                } else {
+                    "No matching items. Try another search or category."
+                };
+                empty.child(
+                    div()
+                        .id("collection-empty")
+                        .test_support()
+                        .aria_label(message)
+                        .child(Label::new(message)),
+                )
+            })
     }
 }
 

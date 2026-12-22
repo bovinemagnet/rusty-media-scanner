@@ -18,10 +18,7 @@ use tracing_subscriber::prelude::*;
 const MAX_BYTES: u64 = 1024 * 1024;
 
 /// Starts the log for the whole app. A log that can't be written never stops the app.
-pub fn init(library: Option<&PathBuf>) {
-    if let Some(dir) = library {
-        attach(dir);
-    }
+pub fn init() {
     let sink = Sink {
         out: Tee(io::stderr(), &FILE),
         home: home(),
@@ -39,7 +36,6 @@ pub fn init(library: Option<&PathBuf>) {
         version = env!("CARGO_PKG_VERSION"),
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
-        library = library.is_some(),
         "started"
     );
 }
@@ -57,7 +53,17 @@ pub fn attach(library: &Path) {
             None
         }
     };
+    let attached = file.is_some();
     *FILE.lock().unwrap_or_else(|e| e.into_inner()) = file;
+    if attached {
+        // The file starts after "started", so it says which build wrote it.
+        tracing::info!(
+            version = env!("CARGO_PKG_VERSION"),
+            os = std::env::consts::OS,
+            arch = std::env::consts::ARCH,
+            "log file started"
+        );
+    }
 }
 
 fn log_panic(location: Option<&std::panic::Location>) {

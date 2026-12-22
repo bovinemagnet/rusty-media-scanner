@@ -102,11 +102,14 @@ Importing and restoring a backup will join this screen in later slices.
 The status bar says "No library yet" until then.
 An empty `--data-dir` folder behaves the same way.
 
-NOTE: The search, sort and sidebar categories still show on the welcome screen, though there is nothing to search.
+If the library cannot be created there, the reason replaces the welcome screen.
+Both screens wrap their text and scroll at large text sizes, and Tab reaches "Start an empty library".
+
+NOTE: The search, sort and sidebar categories still show on the welcome and refusal screens, though there is nothing to search.
 
 === A library that cannot be opened
 
-The window shows a heading and what to do, and changes nothing in the folder. Demo rows are never shown in its place.
+The window shows a heading and what to do in place of the list, and changes nothing in the folder. Demo rows are never shown in its place.
 
 * "This library is from a newer version": update Rusty Media Scanner.
 * "This isn't a Rusty Media Scanner library": the folder holds a MyMediaScanner database, so make a backup in MyMediaScanner and import that, or it holds another application's file.
@@ -172,8 +175,8 @@ Demo rows are never shown in its place.
 == The log
 
 The app writes a log to standard error, which is the terminal you ran `cargo run` from.
-Once there is a library, it also writes `logs/rusty-media-scanner.log` in the library folder.
-Before that, for example on the welcome screen, the log goes to standard error only.
+Once a library opens, it also writes `logs/rusty-media-scanner.log` in the library folder, starting with a "log file started" line that gives the version.
+Before that, for example on the welcome screen, and for a library that cannot be opened, the log goes to standard error only, so nothing is written to that folder.
 A new library logs "library created", and recovery logs "an interrupted activation was finished" or "undone".
 The demo writes no file.
 Times are UTC.
