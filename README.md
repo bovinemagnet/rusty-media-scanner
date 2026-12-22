@@ -11,7 +11,7 @@
 
 Planned Rust port of **MyMediaScanner**, using **GPUI** for the desktop interface.
 
-Status: **Phase 2 (offline collection) in progress**; the feasibility and storage phases are closed. The window shows synthetic demo data by default. With `--data-dir` it opens a library imported from a copy of a MyMediaScanner database. It never opens MyMediaScanner's own database for writing, and importing from the window isn't there yet. See [STATUS.md](STATUS.md) for current progress.
+Status: **Phase 2 (offline collection) in progress**; the feasibility and storage phases are closed. The window opens your library, or synthetic demo data with `--demo`. It imports a backup made with MyMediaScanner's Backup & restore screen, and never opens MyMediaScanner's own database for writing. Backing up and restoring from the window isn't there yet. See [STATUS.md](STATUS.md) for current progress.
 
 ## Running the prototype
 

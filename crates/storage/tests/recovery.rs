@@ -469,12 +469,15 @@ fn discarding_keeps_other_workspaces_and_whatever_a_recovery_still_needs() {
         .unwrap_err();
     assert!(dir.discard("import-2").is_err());
     assert!(staged.exists());
+    assert_eq!(previous(&dir).len(), 1);
+    assert_eq!(dir.recover().unwrap(), Recovery::RolledForward);
     // A name is a folder in `work`, never a path out of it.
     for outside in ["..", "../previous", "", ".", "a/b"] {
         assert!(dir.discard(outside).is_err(), "{outside:?}");
     }
+    // Nothing outside `work` was touched, now that no journal stops it.
     assert_eq!(previous(&dir).len(), 1);
-    assert_eq!(dir.recover().unwrap(), Recovery::RolledForward);
+    assert!(dir.active().exists());
 }
 
 #[test]

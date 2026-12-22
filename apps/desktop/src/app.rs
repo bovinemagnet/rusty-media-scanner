@@ -5930,6 +5930,15 @@ mod tests {
             // Neither the button nor Escape stops a swap.
             window.click("import-cancel", cx);
             window.press("escape", cx);
+            // A change that finishes now asks for a reload, which must not open the library again
+            // while its file is about to move.
+            app.read(cx).table.clone().update(cx, |table, cx| {
+                table.delegate_mut().load(cx);
+            });
+        });
+        cx.update(|cx| {
+            let table = app.read(cx).table.read(cx).delegate();
+            assert!(table.hold().is_none(), "opened during the swap");
         });
         turn(cx, handle, |window, _| {
             assert!(window.try_find("import-title").is_some());
@@ -5944,6 +5953,11 @@ mod tests {
             assert!(said.contains("still being used"), "{said}");
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
             assert!(window.try_find("add-item").is_some(), "it is open again");
+            let now = app.read(cx).table.read(cx).delegate().hold();
+            assert!(
+                std::sync::Arc::ptr_eq(&now.unwrap(), held.as_ref().unwrap()),
+                "the same connection, not a second one"
+            );
             window.click("import-cancel", cx);
         });
         assert!(!data.join("work").exists());
@@ -5973,13 +5987,30 @@ mod tests {
                     .starts_with("Reading")
             );
             assert!(window.try_find("import-confirm").is_none());
+            let stop = app.read(cx).import.as_ref().unwrap().cancel.clone();
             window.press("escape", cx);
+            assert!(stop.load(std::sync::atomic::Ordering::SeqCst));
         })
         .unwrap();
         cx.run_until_parked();
         turn(cx, handle, |window, _| {
             assert!(window.try_find("import-title").is_none());
         });
+        assert!(!data.join("work").exists());
+        // Just as the reading finishes, too late for it to notice.
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.import = Some(super::Import {
+                    step: super::Step::Choosing,
+                    cancel: Default::default(),
+                });
+                app.read_import(backup.clone(), window, cx);
+                app.import = None;
+            });
+            gpui_kit::component::WindowExt::close_dialog(window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
         assert!(!data.join("work").exists());
         // At the preview.
         choose(cx, handle, "open-import", Some(&backup));
