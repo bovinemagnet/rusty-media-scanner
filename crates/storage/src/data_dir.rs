@@ -6,6 +6,7 @@ use std::io::Write;
 
 use rusqlite::{Connection, MAIN_DB, OpenFlags};
 
+use crate::import::{REPORT, STAGING};
 use crate::snapshot::{immutable_uri, sha256_hex};
 use crate::{APPLICATION_ID, SCHEMA_VERSION};
 
@@ -294,7 +295,61 @@ impl DataDir {
 
     /// Imports a MyMediaScanner backup into a workspace, ready to activate.
     pub fn import(&self, backup: &Path, name: &str) -> Result<ImportReport, crate::ImportError> {
-        crate::import_snapshot(backup, &self.workspace(name))
+        self.import_with(backup, name, &crate::ImportOptions::default())
+    }
+
+    /// `import` with progress reports and cancellation.
+    pub fn import_with(
+        &self,
+        backup: &Path,
+        name: &str,
+        options: &crate::ImportOptions,
+    ) -> Result<ImportReport, crate::ImportError> {
+        crate::import_snapshot_with(backup, &self.workspace(name), options)
+    }
+
+    /// Removes a workspace that won't be activated, and `work/` if that was the last one. Refused
+    /// during an unfinished activation, which may still need the staged file.
+    pub fn discard(&self, name: &str) -> Result<(), StorageError> {
+        let mut parts = Path::new(name).components();
+        if !matches!(parts.next(), Some(std::path::Component::Normal(_))) || parts.next().is_some()
+        {
+            return Err(StorageError::Activation(
+                "a workspace is one folder inside the data directory's work folder".into(),
+            ));
+        }
+        if self.journal().exists() {
+            return Err(StorageError::Activation(
+                "an earlier activation is unfinished; recover first".into(),
+            ));
+        }
+        match std::fs::remove_dir_all(self.workspace(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        // Only an empty folder can be removed this way.
+        let _ = std::fs::remove_dir(self.root.join("work"));
+        Ok(())
+    }
+
+    /// Discards the workspaces named `prefix…` that a crash, or quitting at the preview, left behind:
+    /// each may hold a whole library. A finished import's report stays.
+    pub fn clear_abandoned(&self, prefix: &str) -> Result<(), StorageError> {
+        let entries = match std::fs::read_dir(self.root.join("work")) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let has = |file: &str| entry.path().join(file).exists();
+            let finished = has(REPORT) && !has(STAGING) && !has(&format!("{STAGING}.partial"));
+            if name.starts_with(prefix) && !finished {
+                self.discard(&name)?;
+            }
+        }
+        Ok(())
     }
 
     /// Validates a Rusty Media Scanner backup and stages a copy of it, ready to activate.
@@ -378,6 +433,16 @@ impl DataDir {
 
         std::fs::remove_file(self.journal())?;
         Ok(sync_dir(&active)?)
+    }
+
+    /// `activate`, settled at once if it is interrupted: recovery finishes or undoes it, as it would
+    /// at the next start, so an error means that the old database is the one in place. Only if
+    /// recovery fails too is that left open, with the journal kept for the next start.
+    pub fn swap_in(&self, staged: &Path, failpoint: Option<Failpoint>) -> Result<(), StorageError> {
+        match self.activate(staged, failpoint) {
+            Err(e) if self.recover()? != Recovery::RolledForward => Err(e),
+            _ => Ok(()),
+        }
     }
 
     fn unused_previous_name(&self) -> PathBuf {

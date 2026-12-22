@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -219,11 +220,68 @@ REOPENED_STEPS = [
 ]
 
 
-def drive(steps, *args):
-    """Runs the app through the steps and returns how many there were and what went wrong."""
+FIRST_RUN_STEPS = [
+    ("wait 800", None),
+    ("find id:welcome-title", {"value": "Welcome to Rusty Media Scanner"}),
+    ("find id:welcome-folder", {"value": "~/Library/Application Support/com.paulsnow.rustymediascanner"}),
+    ("find id:start-empty", {"role": "button", "label": "Start an empty library"}),
+    ("find id:collection-status", {"label": "No library yet"}),
+    ("screenshot {shots}/welcome.png", None),
+    ("click id:start-empty", None),
+    ("wait 800", None),
+    ("find id:collection-empty", {"label": "This library has no items yet."}),
+    ("find id:collection-status", {"label": "0 items"}),
+    ("find id:add-item", {"role": "button"}),
+    ("quit", None),
+]
+
+FIRST_RUN_REOPENED_STEPS = [
+    ("wait 800", None),
+    ("find id:collection-status", {"label": "0 items"}),
+    ("find id:welcome-title", {"visible": None}),
+    ("quit", None),
+]
+
+
+# A first run that imports: cancelled once, then done, then done again over the library it made.
+IMPORT_STEPS = [
+    ("wait 800", None),
+    ("click id:welcome-import", None),
+    ("wait 1500", None),
+    ("find id:import-items", {"value": "6 items in the collection, 1 on the wishlist and 1 in Trash."}),
+    ("find id:import-confirm", {"role": "button", "label": "Import"}),
+    ("screenshot {shots}/import-first.png", None),
+    ("click id:import-cancel", None),
+    ("wait 600", None),
+    ("find id:import-title", {"visible": None}),
+    ("find id:welcome-title", {"visible": True}),
+    ("click id:welcome-import", None),
+    ("wait 1500", None),
+    ("click id:import-confirm", None),
+    ("wait 1500", None),
+    ("find id:import-title", {"visible": None}),
+    ("find id:collection-status", {"label": "6 items"}),
+    ("find id:library-notice", {"role": "status", "label": "Imported 6 items from MyMediaScanner."}),
+    ("click id:dismiss-notice", None),
+    ("wait 300", None),
+    ("click id:open-import", None),
+    ("wait 1500", None),
+    ("find id:import-confirm", {"role": "button", "label": "Replace library"}),
+    ("screenshot {shots}/import-replace.png", None),
+    ("click id:import-confirm", None),
+    ("wait 1500", None),
+    ("find id:collection-status", {"label": "6 items"}),
+    ("find id:library-notice", {"label": "Imported 6 items from MyMediaScanner. The library it replaced is kept in the previous folder."}),
+    ("quit", None),
+]
+
+
+def drive(steps, *args, home=None, choose=None):
+    """Runs the app through the steps and returns how many there were and what went wrong. `choose` is
+    the file the app takes as chosen, because the driver can't work the system's file panel."""
     steps = [(c, e) for c, e in steps if SHOTS or not c.startswith("screenshot")]
     script = "".join(command.format(shots=SHOTS) + "\n" for command, _ in steps)
-    env = dict(os.environ, GPUI_KIT_DRIVER="stdin")
+    env = dict(os.environ, GPUI_KIT_DRIVER="stdin", **({"HOME": str(home)} if home else {}), **({"RUSTY_MEDIA_OPEN_FILE": str(choose)} if choose else {}))
     run = subprocess.run([str(ROOT / "target/debug/rusty-media-scanner"), *args], input=script, capture_output=True, text=True, env=env, timeout=180)
     replies = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
     failures = []
@@ -249,7 +307,7 @@ def check_log(data, added):
     events = [line.split("::collection_table: ")[-1].split("rusty_media_scanner::logging: ")[-1].split(" version=")[0]
               for line in text.splitlines() if " rusty_media_scanner::" in line]
     expected = [
-        "started",
+        "log file started",
         "library opened items=6 trash=1",
         "item deleted item=med-dvd-legacy",
         "item deleted item=med-game-1",
@@ -257,7 +315,7 @@ def check_log(data, added):
         "item edited item=med-dvd-legacy",
         f"item added item={added}",
         f"item rated item={added}",
-        "started",
+        "log file started",
         "library opened items=6 trash=2",
     ]
     failures = [] if events == expected else [f"log: expected {expected}, got {events}"]
@@ -300,25 +358,79 @@ def check_library():
         return first + second, failures + reopened
 
 
-def main():
-    subprocess.run(["cargo", "build", "--locked", "-p", "rusty-media-scanner", "--features", "driver"], cwd=ROOT, check=True)
-    if SHOTS:
-        SHOTS.mkdir(parents=True, exist_ok=True)
+def check_first_run():
+    """A plain launch with HOME in a temporary folder: the default library is made only when asked."""
+    with tempfile.TemporaryDirectory() as home:
+        data = Path(home) / "Library/Application Support/com.paulsnow.rustymediascanner"
+        first, failures = drive(FIRST_RUN_STEPS, home=home)
+        if not (data / "library.sqlite").exists():
+            failures.append(f"no library at {data} after Start an empty library")
+        second, reopened = drive(FIRST_RUN_REOPENED_STEPS, home=home)
+        log = data / "logs" / "rusty-media-scanner.log"
+        text = log.read_text() if log.exists() else ""
+        events = [line.split("::collection_table: ")[-1].split("rusty_media_scanner::logging: ")[-1].split(" version=")[0]
+                  for line in text.splitlines() if " rusty_media_scanner::" in line]
+        expected = ["log file started", "library created", "library opened items=0 trash=0",
+                    "log file started", "library opened items=0 trash=0"]
+        if events != expected:
+            reopened.append(f"first-run log: expected {expected}, got {events}")
+        if home in text:
+            reopened.append("the first-run log holds the home folder")
+        return first + second, failures + reopened
+
+
+def check_import():
+    """Imports a MyMediaScanner backup from the window, on a first run and over a library."""
+    with tempfile.TemporaryDirectory() as home:
+        backup = Path(home) / "backup.db"
+        shutil.copy(ROOT / "tests/fixtures/flutter-schema-27-populated/snapshot.sqlite", backup)
+        original = backup.read_bytes()
+        data = Path(home) / "Library/Application Support/com.paulsnow.rustymediascanner"
+        count, failures = drive(IMPORT_STEPS, home=home, choose=backup)
+        if backup.read_bytes() != original or sorted(p.name for p in Path(home).glob("backup*")) != ["backup.db"]:
+            failures.append("the backup, or the folder it is in, was changed")
+        kept = [p.name for p in (data / "previous").glob("*")]
+        if len(kept) != 1:
+            failures.append(f"previous should hold the one library replaced, got {kept}")
+        left = sorted(p.name for p in (data / "work").rglob("*") if p.is_file())
+        if left != ["import-report.json"] * 2:
+            failures.append(f"work should hold only the two reports, got {left}")
+        log = data / "logs" / "rusty-media-scanner.log"
+        text = log.read_text() if log.exists() else ""
+        imported = "a MyMediaScanner backup was imported schema=27 items=6 pending=35"
+        if text.count(imported) != 2 or text.count("log file started") != 1:
+            failures.append(f"the import log: {text}")
+        failures += [f"the import log holds {private!r}" for private in ("Fixture", home) if private in text]
+        return count, failures
+
+
+def check_demo():
+    """The demo, and the system clipboard, which is put back afterwards."""
     saved = subprocess.run(["pbpaste"], capture_output=True).stdout
     try:
         subprocess.run(["pbcopy"], input="pasted-from-macos-é".encode(), check=True)
-        count, failures = drive(STEPS)
+        count, failures = drive(STEPS, "--demo")
         copied = subprocess.run(["pbpaste"], capture_output=True).stdout.decode()
     finally:
         subprocess.run(["pbcopy"], input=saved)  # restores plain text only; images or files on the clipboard are lost
     if copied != "copied-from-app-ö":
         failures.append(f"system clipboard after secondary-c: expected 'copied-from-app-ö', got {copied!r}")
-    library_count, library_failures = check_library()
-    failures += library_failures
+    return count, failures
+
+
+def main():
+    subprocess.run(["cargo", "build", "--locked", "-p", "rusty-media-scanner", "--features", "driver"], cwd=ROOT, check=True)
+    if SHOTS:
+        SHOTS.mkdir(parents=True, exist_ok=True)
+    # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
+    # computer would make them unreliable.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import]))
+    failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))
         sys.exit(1)
-    print(f"OK: {count + library_count} real-window steps passed")
+    print(f"OK: {sum(count for count, _ in runs)} real-window steps passed")
 
 
 if __name__ == "__main__":

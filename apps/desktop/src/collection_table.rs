@@ -1,4 +1,8 @@
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
@@ -15,7 +19,8 @@ use scanner_domain::catalogue::{
     self, CollectionQuery, Facets, MediaSummary, MediaType, SortField, TextMatch,
 };
 use scanner_storage::{
-    DataDir, Database, ItemDetails, ItemMetadata, MediaItemRow, StorageError, media_items,
+    DataDir, Database, ItemDetails, ItemMetadata, MediaItemRow, Recovery, SharedClose,
+    StorageError, media_items,
 };
 
 /// Where the rows come from. Demo data and a library are never mixed (decision record 0005).
@@ -145,6 +150,10 @@ pub fn rating_label(rating: Option<f64>) -> String {
     })
 }
 
+/// How long a swap waits for the library to be let go of, and how many times: ten seconds in all.
+const CLOSE_WAIT: Duration = Duration::from_millis(20);
+const CLOSE_WAITS: usize = 500;
+
 pub struct CollectionRows {
     pub items: Arc<Vec<MediaSummary>>,
     pub rows: Vec<usize>,
@@ -157,7 +166,13 @@ pub struct CollectionRows {
     /// Selected by ID when the next query result arrives.
     pub pending_select: Option<String>,
     /// Why the library couldn't be read. No rows are shown then, and never demo rows.
-    pub failure: Option<String>,
+    pub failure: Option<Failure>,
+    /// No library in the folder yet: the window asks before one is made.
+    pub first_run: bool,
+    /// Set once asked to make a library where there is none.
+    create: bool,
+    /// What recovery did when the library opened, until it is dismissed.
+    pub notice: Option<String>,
     /// Why the last search couldn't run; cleared by the next query.
     pub search_failure: Option<String>,
     /// Why the last change couldn't be saved; cleared by the next one or by you.
@@ -181,6 +196,8 @@ pub struct CollectionRows {
     /// columns keeps the ones you dragged.
     widths: Vec<(CollectionColumn, Pixels)>,
     database: Option<Arc<Database>>,
+    /// Another library is being swapped in: nothing may open or read one until that is done.
+    replacing: bool,
     loaded: bool,
     generation: u64,
     /// The last query whose rows arrived, so the grid can notice new ones. A change doesn't count.
@@ -194,6 +211,52 @@ struct Library {
     items: Vec<MediaSummary>,
     trash: Vec<MediaItemRow>,
     database: Option<Arc<Database>>,
+    first_run: bool,
+    recovery: Recovery,
+}
+
+/// Why there is no library to show: a heading and what to do.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failure {
+    pub title: &'static str,
+    pub message: String,
+}
+
+impl Failure {
+    /// The heading and message, as one sentence for a screen reader.
+    pub fn spoken(&self) -> String {
+        format!("{}. {}", self.title, self.message)
+    }
+}
+
+/// What the window says when a library can't be opened. Each refusal changed nothing.
+fn open_failure(e: &StorageError) -> Failure {
+    let (title, message) = match e {
+        StorageError::NewerSchema { found, supported } => (
+            "This library is from a newer version",
+            format!(
+                "A newer version of Rusty Media Scanner made it (schema {found}; this one reads up to {supported}). Update Rusty Media Scanner to open it. Nothing was changed."
+            ),
+        ),
+        StorageError::NotRustDatabase => (
+            "This isn't a Rusty Media Scanner library",
+            "The library file in this folder looks like a MyMediaScanner database, which this app never opens directly. Move it out of the folder and open this app again, then import a backup made in MyMediaScanner. Nothing was changed.".into(),
+        ),
+        StorageError::ForeignApplication(_) => (
+            "This isn't a Rusty Media Scanner library",
+            "The library file in this folder belongs to another application. Nothing was changed.".into(),
+        ),
+        StorageError::ReadOnly(_) => (
+            "The library can't be written",
+            "Check the permissions of the library's folder, then open it again. Nothing was changed.".into(),
+        ),
+        StorageError::Activation(_) => (
+            "An interrupted import or restore couldn't be finished",
+            format!("{e}."),
+        ),
+        _ => ("The library couldn't be opened", e.to_string()),
+    };
+    Failure { title, message }
 }
 
 /// Runs on the background executor: `DataDir::open` and `Database::call` block.
@@ -201,7 +264,8 @@ fn load(
     source: Source,
     extra: Vec<MediaSummary>,
     database: Option<Arc<Database>>,
-) -> Result<Library, String> {
+    create: bool,
+) -> Result<Library, Failure> {
     match source {
         Source::Demo { count } => {
             let mut all = crate::demo::catalogue(count);
@@ -210,22 +274,56 @@ fn load(
                 items: all,
                 trash: Vec::new(),
                 database: None,
+                first_run: false,
+                recovery: Recovery::NothingToDo,
             })
         }
         Source::Library(dir) => {
             let opening = database.is_none();
-            let database = match database {
-                Some(database) => database,
-                None => Arc::new(DataDir::new(dir).open().map_err(|e| {
-                    tracing::error!(error = %e.for_log(), "the library couldn't be opened");
-                    format!("The library couldn't be opened: {e}")
-                })?),
+            let folder = DataDir::new(&dir);
+            if opening && !create && !folder.has_library() {
+                return Ok(Library {
+                    items: Vec::new(),
+                    trash: Vec::new(),
+                    database: None,
+                    first_run: true,
+                    recovery: Recovery::NothingToDo,
+                });
+            }
+            let (database, recovery) = match database {
+                Some(database) => (database, Recovery::NothingToDo),
+                None => {
+                    let created = !folder.has_library();
+                    let (database, recovery) = folder.open_reporting().map_err(|e| {
+                        tracing::error!(error = %e.for_log(), "the library couldn't be opened");
+                        open_failure(&e)
+                    })?;
+                    // The log file starts only in a library that opened, so a refused folder is
+                    // left as it was.
+                    crate::logging::attach(&dir);
+                    if created {
+                        tracing::info!("library created");
+                    }
+                    match recovery {
+                        Recovery::RolledForward => {
+                            tracing::info!("an interrupted activation was finished")
+                        }
+                        Recovery::RolledBack => {
+                            tracing::info!("an interrupted activation was undone")
+                        }
+                        Recovery::NothingToDo => {}
+                    }
+                    (Arc::new(database), recovery)
+                }
             };
             let (items, trash) = database
                 .call(|conn| Ok((media_items::summaries(conn)?, media_items::trash(conn)?)))
                 .map_err(|e: StorageError| {
                     tracing::error!(error = %e.for_log(), "the library couldn't be read");
-                    format!("The library couldn't be read: {e}")
+                    Failure {
+                        title: "The library couldn't be read",
+                        message: e.to_string(),
+                    }
                 })?;
             if opening {
                 tracing::info!(items = items.len(), trash = trash.len(), "library opened");
@@ -234,6 +332,8 @@ fn load(
                 items,
                 trash,
                 database: Some(database),
+                first_run: false,
+                recovery,
             })
         }
     }
@@ -260,12 +360,16 @@ impl CollectionRows {
             session_items: Vec::new(),
             pending_select: None,
             failure: None,
+            first_run: false,
+            create: false,
+            notice: None,
             search_failure: None,
             write_failure: None,
             trash: Vec::new(),
             keep_place: false,
             loaded_items: Arc::new(Vec::new()),
             database: None,
+            replacing: false,
             loaded: false,
             generation: 0,
             finished: 0,
@@ -283,18 +387,23 @@ impl CollectionRows {
     /// (Re)loads every item from the source in the background, then runs the current query.
     /// The latest load wins, like the latest query.
     pub fn load(&mut self, cx: &mut Context<TableState<Self>>) {
+        if self.replacing {
+            // `replace_library` loads once it is done.
+            return;
+        }
         self.load_generation += 1;
         self.loaded = false;
         self.busy = true;
         let generation = self.load_generation;
-        let (source, extra, database) = (
+        let (source, extra, database, create) = (
             self.source.clone(),
             self.session_items.clone(),
             self.database.clone(),
+            self.create,
         );
         let work = cx
             .background_executor()
-            .spawn(async move { load(source, extra, database) });
+            .spawn(async move { load(source, extra, database, create) });
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let loaded = work.await;
             let _ = this.update(cx, |table, cx| {
@@ -309,17 +418,114 @@ impl CollectionRows {
                         data.trash = library.trash;
                         data.database = library.database.or(data.database.take());
                         data.failure = None;
+                        data.first_run = library.first_run;
+                        match library.recovery {
+                            Recovery::RolledForward => data.notice = Some("An import or restore was interrupted, and has now been finished. The library it replaced is kept in the previous folder.".into()),
+                            Recovery::RolledBack => data.notice = Some("An import or restore was interrupted, and has been undone. Your library is as it was.".into()),
+                            Recovery::NothingToDo => {}
+                        }
                     }
                     Err(message) => {
                         data.loaded_items = Arc::new(Vec::new());
                         data.trash = Vec::new();
                         data.failure = Some(message);
+                        data.notice = None;
+                        // A library that couldn't be made says why, in place of the welcome.
+                        data.first_run = false;
                     }
                 }
                 data.run_query(cx);
             });
         }));
         cx.notify();
+    }
+
+    /// Makes a library in the folder, where a first run found none, and opens it.
+    pub fn start_empty(&mut self, cx: &mut Context<TableState<Self>>) {
+        self.create = true;
+        self.load(cx);
+    }
+
+    /// Swaps a staged database in for the library and opens it, keeping the old one in `previous`.
+    /// If that fails, the old library is opened again and the error says why. Detach the task.
+    pub fn replace_library(
+        &mut self,
+        staged: PathBuf,
+        notice: String,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Result<(), String>> {
+        let Source::Library(folder) = self.source.clone() else {
+            return Task::ready(Err("the demo has no library to replace".into()));
+        };
+        // Whatever is still reading keeps its own hold on the database until it is done, and what
+        // it brings is out of date.
+        self.replacing = true;
+        self.generation += 1;
+        self.load_generation += 1;
+        (self.task, self.load_task) = (None, None);
+        (self.loaded, self.busy) = (false, true);
+        (self.write_failure, self.notice, self.pending_select) = (None, None, None);
+        let mut database = self.database.take();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            let mut waits = 0;
+            // Asked again and again, not blocking, so that a change under way can finish.
+            let closed = loop {
+                let Some(open) = database.take() else {
+                    break Ok(());
+                };
+                let close = executor
+                    .spawn(async move { Database::close_shared(open, Duration::ZERO) })
+                    .await;
+                match close {
+                    SharedClose::Closed(closed) => {
+                        break closed.map_err(|e| (e.for_log(), e.to_string()));
+                    }
+                    SharedClose::InUse(open) => {
+                        database = Some(open);
+                        if waits == CLOSE_WAITS {
+                            let busy = "the library is still being used";
+                            break Err((busy.into(), format!("{busy}. Try again in a moment")));
+                        }
+                        waits += 1;
+                        executor.timer(CLOSE_WAIT).await;
+                    }
+                }
+            };
+            let swapped = match closed {
+                Ok(()) => {
+                    executor
+                        .spawn(async move {
+                            DataDir::new(&folder)
+                                .swap_in(&staged, None)
+                                .map_err(|e| (e.for_log(), e.to_string()))?;
+                            // A first run's log starts here, so that it has the import.
+                            crate::logging::attach(&folder);
+                            Ok(())
+                        })
+                        .await
+                }
+                Err(e) => Err(e),
+            };
+            if let Err((for_log, _)) = &swapped {
+                tracing::error!(error = %for_log, "the library couldn't be replaced");
+            }
+            let _ = this.update(cx, |table, cx| {
+                let data = table.delegate_mut();
+                data.replacing = false;
+                data.database = database;
+                data.keep_place = swapped.is_err();
+                if swapped.is_ok() {
+                    data.show_everything();
+                    data.notice = Some(notice);
+                    // The same item may be in both, but it is another library's.
+                    table.clear_selection(cx);
+                }
+                table.delegate_mut().load(cx);
+            });
+            swapped.map_err(|(_, message)| format!("{message}."))
+        })
     }
 
     /// Saves a change on the database's own thread, then reads the library again. Nothing on screen
@@ -398,6 +604,17 @@ impl CollectionRows {
         });
         cx.notify();
         saving
+    }
+
+    /// Holds the database as a task still using it would.
+    #[cfg(all(test, feature = "ui-tests"))]
+    pub fn hold(&self) -> Option<Arc<Database>> {
+        self.database.clone()
+    }
+
+    /// How many items the open library's collection holds, whatever is searched for.
+    pub fn library_items(&self) -> usize {
+        self.loaded_items.len()
     }
 
     /// The demo, or a library that opened.
@@ -620,41 +837,35 @@ impl CollectionRows {
             .items_center()
             .justify_center()
             .text_color(cx.theme().muted_foreground)
-            .when_some(
-                self.failure.clone().or(self.search_failure.clone()),
-                |empty, message| {
-                    empty.child(
-                        div()
-                            .id("library-error")
-                            .role(Role::Alert)
-                            .test_support()
-                            .aria_label(message.clone())
-                            .text_color(cx.theme().danger)
-                            .child(Label::new(message)),
-                    )
-                },
-            )
-            .when(
-                self.failure.is_none() && self.search_failure.is_none(),
-                |empty| {
-                    let message = if self.busy && self.source.is_demo() {
-                        "Preparing the demo collection…"
-                    } else if self.busy {
-                        "Opening your library…"
-                    } else if self.items.is_empty() && !self.source.is_demo() {
-                        "This library has no items yet."
-                    } else {
-                        "No matching items. Try another search or category."
-                    };
-                    empty.child(
-                        div()
-                            .id("collection-empty")
-                            .test_support()
-                            .aria_label(message)
-                            .child(Label::new(message)),
-                    )
-                },
-            )
+            .when_some(self.search_failure.clone(), |empty, message| {
+                empty.child(
+                    div()
+                        .id("library-error")
+                        .role(Role::Alert)
+                        .test_support()
+                        .aria_label(message.clone())
+                        .text_color(cx.theme().danger)
+                        .child(Label::new(message)),
+                )
+            })
+            .when(self.search_failure.is_none(), |empty| {
+                let message = if self.busy && self.source.is_demo() {
+                    "Preparing the demo collection…"
+                } else if self.busy {
+                    "Opening your library…"
+                } else if self.items.is_empty() && !self.source.is_demo() {
+                    "This library has no items yet."
+                } else {
+                    "No matching items. Try another search or category."
+                };
+                empty.child(
+                    div()
+                        .id("collection-empty")
+                        .test_support()
+                        .aria_label(message)
+                        .child(Label::new(message)),
+                )
+            })
     }
 }
 

@@ -17,19 +17,22 @@ The target order is:
 
 == Current status
 
-Phase 1 (the Rust foundation and data safety) is closed, and Phase 2 (the offline collection vertical slice, with the app working on a real imported library) is starting.
+Phase 1 (the Rust foundation and data safety) is closed, and Phase 2 (the offline collection vertical slice, with the app working on a real imported library) is in progress.
 Phase 0, the GPUI feasibility prototype, was signed off by the owner on 2026-12-19.
 
 Phase 1 built the `scanner-storage` crate: SQLite storage, importing MyMediaScanner backups, an import preview, backup and restore, and a command-line harness, `rms-storage`.
 The desktop window can show an imported library and, for now, change it in these ways: you can add an item by hand, edit an item, rate an item, delete an item and restore it from Trash.
+It can also import a MyMediaScanner backup.
 
 [IMPORTANT]
 ====
-By default the window shows synthetic demo data, labelled as such.
-Started with `--data-dir`, it shows a library that was imported into a separate Rusty Media Scanner data folder.
+Started with `--demo`, the window shows synthetic demo data, labelled as such.
+Started with `--data-dir`, it shows the library in that folder, for example one that was imported into a separate Rusty Media Scanner data folder.
+A plain launch opens the default library folder, and a first run shows a welcome screen.
 It never opens or changes MyMediaScanner's own data.
-The window can add an item by hand, edit an item, rate an item, write a review in the form, delete an item (a soft delete, so it can be restored from Trash) and restore it. Nothing else can be changed from the window yet: there is no online lookup and no covers.
-A MyMediaScanner backup is imported with the developer harness, `rms-storage`; importing from the window arrives later in Phase 2.
+The window can add an item by hand, edit an item, rate an item, write a review in the form, delete an item (a soft delete, so it can be restored from Trash) and restore it, and import a MyMediaScanner backup. Nothing else can be changed from the window yet: there is no online lookup and no covers.
+xref:running-the-preview.adoc#import[An import] makes the backup the library.
+Backing up and restoring from the window are not built yet; the developer harness, `rms-storage`, does them.
 ====
 
 The prototype is not a replacement for MyMediaScanner, and it does not yet offer scanning, metadata lookup, lending, sync or playback.
