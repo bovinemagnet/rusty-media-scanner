@@ -1,24 +1,81 @@
-//! Importing a MyMediaScanner backup from the window: reading it into a workspace while the library
-//! stays open, and the words for what it holds or why it can't be imported. The dialog is in `app`.
+//! Bringing a library in from the window, by importing a MyMediaScanner backup or restoring one of
+//! this app's own: reading it into a workspace while the library stays open, and the words for what
+//! it holds or why it can't be used. The dialog is in `app`, and the same for both.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use scanner_storage::{
-    Attention, DataDir, ImportError, ImportOptions, ImportPreview, ImportReport, SnapshotError,
-    StorageError, preview_import,
+    Attention, DataDir, ImportError, ImportOptions, ImportPreview, ImportReport, ItemCounts,
+    SnapshotError, StorageError, preview_import, preview_restore,
 };
 
 use crate::collection_table::Failure;
 
-/// The names of import workspaces start with this.
-const WORKSPACE: &str = "import-";
 /// Names of unknown tables and columns shown before "and N more".
 const NAMED: usize = 5;
 
-/// An import from the file panel to the swap. Its `cancel` also tells it from an earlier one.
+/// What kind of file the library comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    /// A MyMediaScanner backup.
+    Import,
+    /// A Rusty Media Scanner backup.
+    Restore,
+}
+
+impl Kind {
+    /// The names of its workspaces start with this.
+    fn workspace(self) -> &'static str {
+        match self {
+            Kind::Import => "import-",
+            Kind::Restore => "restore-",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Kind::Import => "Import from MyMediaScanner",
+            Kind::Restore => "Restore a backup",
+        }
+    }
+
+    /// The button that confirms it on a first run.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Kind::Import => "Import",
+            Kind::Restore => "Restore",
+        }
+    }
+
+    pub fn swapping(self) -> &'static str {
+        match self {
+            Kind::Import => "Opening the imported library…",
+            Kind::Restore => "Opening the restored library…",
+        }
+    }
+
+    pub fn unfinished(self) -> &'static str {
+        match self {
+            Kind::Import => "The import couldn't be finished",
+            Kind::Restore => "The restore couldn't be finished",
+        }
+    }
+
+    pub fn done(self, items: u64) -> String {
+        let items = count(items, "item", "items");
+        match self {
+            Kind::Import => format!("Imported {items} from MyMediaScanner."),
+            Kind::Restore => format!("Restored {items} from a backup."),
+        }
+    }
+}
+
+/// An import or a restore, from the file panel to the swap. Its `cancel` also tells it from an
+/// earlier one.
 pub struct Import {
+    pub kind: Kind,
     pub step: Step,
     pub cancel: Arc<AtomicBool>,
 }
@@ -35,8 +92,13 @@ pub enum Step {
 
 /// A backup read into a workspace, ready to be swapped in or discarded.
 pub struct Staged {
-    pub report: ImportReport,
-    pub preview: ImportPreview,
+    /// The database to swap in.
+    pub file: PathBuf,
+    pub items: ItemCounts,
+    /// What else it brings, and what to know first: one line each.
+    pub notes: Vec<String>,
+    /// MyMediaScanner's schema and the changes it hadn't synced, for the log.
+    pub flutter: Option<(u32, u64)>,
     workspace: Workspace,
 }
 
@@ -69,52 +131,137 @@ impl Staged {
 /// Reads a backup into a workspace beside the open library, which it doesn't touch. Blocks. Anything
 /// but success leaves nothing behind.
 pub fn read(
+    kind: Kind,
     folder: &Path,
     backup: &Path,
     stamp: i64,
     cancel: &AtomicBool,
 ) -> Result<Staged, ImportError> {
     let dir = DataDir::new(folder);
-    if let Err(e) = dir.clear_abandoned(WORKSPACE) {
-        tracing::warn!(error = %e.for_log(), "an earlier import's workspace couldn't be removed");
+    for kind in [Kind::Import, Kind::Restore] {
+        if let Err(e) = dir.clear_abandoned(kind.workspace()) {
+            tracing::warn!(error = %e.for_log(), "an earlier import's workspace couldn't be removed");
+        }
     }
     let workspace = Workspace {
         folder: folder.into(),
-        name: format!("{WORKSPACE}{stamp}"),
+        name: format!("{}{stamp}", kind.workspace()),
         made: !folder.exists(),
     };
+    let staged = match kind {
+        Kind::Import => read_import(&dir, backup, &workspace, cancel),
+        Kind::Restore => read_restore(&dir, backup, &workspace).map_err(ImportError::Storage),
+    };
+    // Cancelled too late for the reading to notice.
+    let staged = staged.and_then(|staged| match cancel.load(Ordering::SeqCst) {
+        true => Err(ImportError::Cancelled),
+        false => Ok(staged),
+    });
+    if staged.is_err() {
+        workspace.discard();
+    }
+    staged
+}
+
+fn read_import(
+    dir: &DataDir,
+    backup: &Path,
+    workspace: &Workspace,
+    cancel: &AtomicBool,
+) -> Result<Staged, ImportError> {
     let options = ImportOptions {
         cancel: Some(cancel),
         ..Default::default()
     };
-    let staged = dir
-        .import_with(backup, &workspace.name, &options)
-        .and_then(|report| {
-            let preview = preview_import(&report.staging, None)?;
-            // Cancelled after the last table was copied.
-            if cancel.load(Ordering::SeqCst) {
-                return Err(ImportError::Cancelled);
-            }
-            Ok((report, preview))
-        });
-    match staged {
-        Ok((report, preview)) => Ok(Staged {
-            report,
-            preview,
-            workspace,
-        }),
-        Err(e) => {
-            workspace.discard();
-            Err(e)
+    let report = dir.import_with(backup, &workspace.name, &options)?;
+    let preview = preview_import(&report.staging, None)?;
+    Ok(Staged {
+        items: preview.items,
+        notes: notes(&report, &preview),
+        flutter: Some((report.snapshot.flutter_schema, preview.pending_changes)),
+        file: report.staging,
+        workspace: workspace.clone(),
+    })
+}
+
+fn read_restore(
+    dir: &DataDir,
+    backup: &Path,
+    workspace: &Workspace,
+) -> Result<Staged, StorageError> {
+    let file = dir.stage_restore(backup, &workspace.name)?;
+    let name = backup.file_name().unwrap_or_default().to_string_lossy();
+    Ok(Staged {
+        items: preview_restore(&file)?,
+        notes: vec![format!("From {name}.")],
+        flutter: None,
+        file,
+        workspace: workspace.clone(),
+    })
+}
+
+const NO_SPACE: &str = "There isn't enough disk space";
+
+fn read_only() -> (&'static str, String) {
+    (
+        "The library's folder can't be written",
+        "Check the folder's permissions and try again.".into(),
+    )
+}
+
+/// Why a backup can't be restored, and what to do. Reading one changes nothing.
+fn restore_failure(e: &StorageError) -> (&'static str, String) {
+    const OWN: &str = "Choose a file made with Create backup in Rusty Media Scanner.";
+    match e {
+        StorageError::NotRustDatabase => (
+            "This isn't a Rusty Media Scanner backup",
+            "If MyMediaScanner made it, choose Import from MyMediaScanner instead.".into(),
+        ),
+        StorageError::ForeignApplication(_) => {
+            ("This isn't a Rusty Media Scanner backup", OWN.into())
         }
+        StorageError::InvalidBackup(why) => (
+            "This backup can't be used",
+            // SQLite can list a hundred faults.
+            format!(
+                "It didn't pass its checks: {}. {OWN}",
+                why.lines().next().unwrap_or_default()
+            ),
+        ),
+        StorageError::NewerSchema { found, supported } => (
+            "This backup is from a newer version",
+            format!(
+                "It uses schema {found}, and this version reads up to {supported}. Update Rusty Media Scanner to restore it."
+            ),
+        ),
+        StorageError::ReadOnly(_) => read_only(),
+        e if e.is_disk_full() => (
+            NO_SPACE,
+            "A restore needs room for another copy of the library. Free some space and try again."
+                .into(),
+        ),
+        StorageError::Io(_) => ("The backup couldn't be read", format!("{e}.")),
+        _ => ("The backup couldn't be restored", format!("{e}.")),
     }
 }
 
-/// Why a backup can't be imported, and what to do. Reading one changes nothing.
-pub fn failure(e: &ImportError) -> Failure {
+/// Why a backup can't be used, and what to do. Reading one changes nothing.
+pub fn failure(kind: Kind, e: &ImportError) -> Failure {
+    let (title, message) = match (kind, e) {
+        (Kind::Restore, ImportError::Storage(e)) => restore_failure(e),
+        _ => import_failure(e),
+    };
+    Failure {
+        title,
+        message: format!("{message} Nothing was changed."),
+        ..Default::default()
+    }
+}
+
+fn import_failure(e: &ImportError) -> (&'static str, String) {
     const MAKE_ONE: &str =
         "In MyMediaScanner, open Backup & restore and choose Create backup, then import that file.";
-    let (title, message) = match e {
+    match e {
         ImportError::Snapshot(e) => match e {
             SnapshotError::NotSqlite
             | SnapshotError::NotFlutter(_)
@@ -123,7 +270,7 @@ pub fn failure(e: &ImportError) -> Failure {
             }
             SnapshotError::RustDatabase => (
                 "This is a Rusty Media Scanner library",
-                "Only a backup made by MyMediaScanner can be imported here.".into(),
+                "Only a backup made by MyMediaScanner can be imported here. To bring this one back, choose Restore instead.".into(),
             ),
             SnapshotError::Incomplete(_) => (
                 "This backup is incomplete",
@@ -146,17 +293,14 @@ pub fn failure(e: &ImportError) -> Failure {
             }
         },
         ImportError::DiskFull => (
-            "There isn't enough disk space",
+            NO_SPACE,
             "An import needs room for two more copies of the backup. Free some space and try again.".into(),
         ),
         ImportError::SourceChanged => (
             "The backup changed while it was being read",
             "Wait until nothing is writing to it, and try again.".into(),
         ),
-        ImportError::Storage(StorageError::ReadOnly(_)) => (
-            "The library's folder can't be written",
-            "Check the folder's permissions and try again.".into(),
-        ),
+        ImportError::Storage(StorageError::ReadOnly(_)) => read_only(),
         ImportError::StagingExists(_)
         | ImportError::Mismatch { .. }
         | ImportError::Cancelled
@@ -164,10 +308,6 @@ pub fn failure(e: &ImportError) -> Failure {
         | ImportError::Storage(_)
         | ImportError::Sqlite(_)
         | ImportError::Io(_) => ("The backup couldn't be imported", format!("{e}.")),
-    };
-    Failure {
-        title,
-        message: format!("{message} Nothing was changed."),
     }
 }
 
@@ -186,8 +326,7 @@ fn list(parts: &[String]) -> String {
 }
 
 /// The items, divided as the window shows them.
-pub fn items(preview: &ImportPreview) -> String {
-    let items = &preview.items;
+pub fn items(items: &ItemCounts) -> String {
     let mut parts = vec![format!(
         "{} in the collection",
         count(items.collection, "item", "items")
@@ -202,7 +341,7 @@ pub fn items(preview: &ImportPreview) -> String {
 }
 
 /// What else the backup brings, and what to know before importing it: one line each.
-pub fn notes(report: &ImportReport, preview: &ImportPreview) -> Vec<String> {
+fn notes(report: &ImportReport, preview: &ImportPreview) -> Vec<String> {
     let mut notes = Vec::new();
     let live = |table: &str| {
         report
@@ -309,26 +448,29 @@ pub fn notes(report: &ImportReport, preview: &ImportPreview) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn staged(tmp: &Path) -> Staged {
+    fn backup(tmp: &Path) -> PathBuf {
         let backup = tmp.join("backup.sqlite");
         std::fs::copy(
             "../../tests/fixtures/flutter-schema-27-populated/snapshot.sqlite",
             &backup,
         )
         .unwrap();
-        read(&tmp.join("data"), &backup, 1, &AtomicBool::new(false)).unwrap()
+        backup
     }
 
     #[test]
     fn the_preview_says_what_a_backup_brings_in_plain_words() {
         let tmp = tempfile::tempdir().unwrap();
-        let mut staged = staged(tmp.path());
+        let mut report = DataDir::new(tmp.path().join("data"))
+            .import(&backup(tmp.path()), "import-1")
+            .unwrap();
+        let mut preview = preview_import(&report.staging, None).unwrap();
         assert_eq!(
-            items(&staged.preview),
+            items(&preview.items),
             "6 items in the collection, 1 on the wishlist and 1 in Trash."
         );
         assert_eq!(
-            notes(&staged.report, &staged.preview),
+            notes(&report, &preview),
             [
                 "It also brings 2 series, 2 tags, 2 locations, 1 shelf, 2 borrowers, 2 loans, 1 playlist, 2 ripped albums and 2 batch sessions.",
                 "Nothing is synced. 35 unsynced changes and 2 sync conflicts will be kept.",
@@ -337,10 +479,10 @@ mod tests {
             ]
         );
         // What a damaged or unusual backup adds.
-        staged.report.relationship_warnings = vec!["loans row 1 refers to a missing row".into()];
-        staged.report.snapshot.warnings = (0..7).map(|n| format!("unknown table t{n}")).collect();
-        staged.preview.media.needs_folder = 1;
-        let notes = notes(&staged.report, &staged.preview);
+        report.relationship_warnings = vec!["loans row 1 refers to a missing row".into()];
+        report.snapshot.warnings = (0..7).map(|n| format!("unknown table t{n}")).collect();
+        preview.media.needs_folder = 1;
+        let notes = notes(&report, &preview);
         assert!(notes.contains(&"1 ripped file or folder couldn't be checked.".into()));
         assert!(
             notes
@@ -359,27 +501,41 @@ mod tests {
     fn a_cancelled_or_refused_read_leaves_nothing_even_where_there_was_no_folder() {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
-        staged(tmp.path()).discard();
+        let backup = backup(tmp.path());
+        let read = |backup: &Path, stamp, cancel: &AtomicBool| {
+            read(Kind::Import, &data, backup, stamp, cancel)
+        };
+        read(&backup, 1, &AtomicBool::new(false)).unwrap().discard();
         assert!(!data.exists());
-        let backup = tmp.path().join("backup.sqlite");
         assert!(matches!(
-            read(&data, &backup, 2, &AtomicBool::new(true)),
+            read(&backup, 2, &AtomicBool::new(true)),
             Err(ImportError::Cancelled)
         ));
         assert!(!data.exists());
         std::fs::write(&backup, "not a database").unwrap();
-        assert!(read(&data, &backup, 3, &AtomicBool::new(false)).is_err());
+        assert!(read(&backup, 3, &AtomicBool::new(false)).is_err());
         assert!(!data.exists());
         // What quitting at an earlier preview left goes with the next import, even a refused one.
         let abandoned = data.join("work/import-0");
         std::fs::create_dir_all(&abandoned).unwrap();
         std::fs::write(abandoned.join("staging.sqlite"), "a whole library").unwrap();
-        assert!(read(&data, &backup, 5, &AtomicBool::new(false)).is_err());
+        assert!(read(&backup, 5, &AtomicBool::new(false)).is_err());
         assert!(!data.join("work").exists());
         std::fs::remove_dir(&data).unwrap();
         // A folder that was already there stays.
         std::fs::create_dir(&data).unwrap();
-        assert!(read(&data, &backup, 4, &AtomicBool::new(false)).is_err());
+        assert!(read(&backup, 4, &AtomicBool::new(false)).is_err());
         assert!(data.exists());
+    }
+    #[test]
+    fn a_full_disk_or_a_protected_folder_is_said_plainly_for_a_restore_too() {
+        let failure = |e| failure(Kind::Restore, &ImportError::Storage(e));
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        for e in [StorageError::DiskFull, StorageError::Io(full)] {
+            assert_eq!(failure(e).title, "There isn't enough disk space");
+        }
+        let protected = failure(StorageError::ReadOnly("/private".into()));
+        assert_eq!(protected.title, "The library's folder can't be written");
+        assert!(!protected.message.contains("/private"));
     }
 }

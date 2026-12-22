@@ -20,7 +20,7 @@ use scanner_domain::catalogue::{
 };
 use scanner_storage::{
     DataDir, Database, ItemDetails, ItemMetadata, MediaItemRow, Recovery, SharedClose,
-    StorageError, media_items,
+    StorageError, backup_to, media_items,
 };
 
 /// Where the rows come from. Demo data and a library are never mixed (decision record 0005).
@@ -133,7 +133,7 @@ pub fn trashed_label(item: &MediaItemRow, zone: &TimeZone) -> String {
     )
 }
 
-fn local_time(millis: i64, zone: &TimeZone, format: &str) -> String {
+pub fn local_time(millis: i64, zone: &TimeZone, format: &str) -> String {
     Timestamp::from_millisecond(millis)
         .map(|at| {
             at.to_zoned_datetime(zone.clone())
@@ -216,10 +216,12 @@ struct Library {
 }
 
 /// Why there is no library to show: a heading and what to do.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Failure {
     pub title: &'static str,
     pub message: String,
+    /// The library is damaged, so restoring a backup is the way on.
+    pub restore: bool,
 }
 
 impl Failure {
@@ -254,9 +256,29 @@ fn open_failure(e: &StorageError) -> Failure {
             "An interrupted import or restore couldn't be finished",
             format!("{e}."),
         ),
-        _ => ("The library couldn't be opened", e.to_string()),
+        _ => return unreadable("The library couldn't be opened", e),
     };
-    Failure { title, message }
+    Failure {
+        title,
+        message,
+        ..Default::default()
+    }
+}
+
+fn unreadable(title: &'static str, e: &StorageError) -> Failure {
+    let restore = e.is_damaged();
+    let message = if restore {
+        format!(
+            "Its file is damaged ({e}). Restore a backup to carry on; the damaged library is then kept in the previous folder. Nothing was changed."
+        )
+    } else {
+        e.to_string()
+    };
+    Failure {
+        title,
+        message,
+        restore,
+    }
 }
 
 /// Runs on the background executor: `DataDir::open` and `Database::call` block.
@@ -320,10 +342,7 @@ fn load(
                 .call(|conn| Ok((media_items::summaries(conn)?, media_items::trash(conn)?)))
                 .map_err(|e: StorageError| {
                     tracing::error!(error = %e.for_log(), "the library couldn't be read");
-                    Failure {
-                        title: "The library couldn't be read",
-                        message: e.to_string(),
-                    }
+                    unreadable("The library couldn't be read", &e)
                 })?;
             if opening {
                 tracing::info!(items = items.len(), trash = trash.len(), "library opened");
@@ -525,6 +544,29 @@ impl CollectionRows {
                 table.delegate_mut().load(cx);
             });
             swapped.map_err(|(_, message)| format!("{message}."))
+        })
+    }
+
+    /// Saves a copy of the open library as a new file. Changes made meanwhile wait for it.
+    pub fn back_up(
+        &self,
+        to: PathBuf,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Result<(), StorageError>> {
+        let Some(database) = self.database.clone() else {
+            return Task::ready(Err(StorageError::Worker("no library is open".into())));
+        };
+        cx.background_executor().spawn(async move {
+            match database.call(move |conn| backup_to(conn, &to)) {
+                Ok(info) => {
+                    tracing::info!(rows = info.media_items, "backup saved");
+                    Ok(())
+                }
+                Err(e) => {
+                    tracing::error!(error = %e.for_log(), "the backup couldn't be saved");
+                    Err(e)
+                }
+            }
         })
     }
 

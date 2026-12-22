@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{AppContext, TaskExt, WindowOptions, application, init, open_window};
 mod app;
+mod backup;
 mod collection_grid;
 mod collection_table;
 mod demo;

@@ -276,12 +276,79 @@ IMPORT_STEPS = [
 ]
 
 
-def drive(steps, *args, home=None, choose=None):
+# Back up, change the library, and restore over it.
+BACKUP_STEPS = [
+    ("wait 1500", None),
+    ("find id:collection-status", {"label": "6 items"}),
+    ("click id:open-backup", None),
+    ("wait 400", None),
+    ("find id:backup-title", {"value": "Backup & restore"}),
+    ("click id:backup-create", None),
+    ("wait 1200", None),
+    ("find id:backup-status", {"role": "status", "label": "Backup saved at ~/mine.sqlite"}),
+    ("screenshot {shots}/backup.png", None),
+    # Asked for again, the same name is refused.
+    ("click id:backup-create", None),
+    ("wait 800", None),
+    ("find id:backup-error", {"role": "alert", "label": "There is already a file with that name. A backup never replaces a file. Choose another name."}),
+    ("click id:backup-done", None),
+    ("wait 400", None),
+    ("click id:search", None),
+    ("key down", None),
+    ("key delete", None),
+    ("wait 400", None),
+    ("click id:delete-confirm", None),
+    ("wait 800", None),
+    ("find id:collection-status", {"label": "5 items"}),
+    ("click id:open-backup", None),
+    ("wait 400", None),
+    ("click id:backup-restore", None),
+    ("wait 1200", None),
+    ("find id:import-title", {"value": "Restore a backup"}),
+    ("find id:import-items", {"value": "6 items in the collection, 1 on the wishlist and 1 in Trash."}),
+    ("find id:import-confirm", {"role": "button", "label": "Replace library"}),
+    ("screenshot {shots}/restore.png", None),
+    ("click id:import-confirm", None),
+    ("wait 1500", None),
+    ("find id:import-title", {"visible": None}),
+    ("find id:collection-status", {"label": "6 items"}),
+    ("find id:library-notice", {"role": "status", "label": "Restored 6 items from a backup. The library it replaced is kept in the previous folder."}),
+    ("quit", None),
+]
+
+# The same backup, on a first run and over a damaged library.
+RESTORE_FIRST_STEPS = [
+    ("wait 800", None),
+    ("screenshot {shots}/welcome-restore.png", None),
+    ("click id:welcome-restore", None),
+    ("wait 1200", None),
+    ("find id:import-confirm", {"role": "button", "label": "Restore"}),
+    ("click id:import-confirm", None),
+    ("wait 1500", None),
+    ("find id:collection-status", {"label": "6 items"}),
+    ("find id:library-notice", {"label": "Restored 6 items from a backup."}),
+    ("quit", None),
+]
+RESTORE_DAMAGED_STEPS = [
+    ("wait 1000", None),
+    ("find id:collection-status", {"label": "Library unavailable"}),
+    ("screenshot {shots}/damaged.png", None),
+    ("click id:refused-restore", None),
+    ("wait 1200", None),
+    ("click id:import-confirm", None),
+    ("wait 1500", None),
+    ("find id:collection-status", {"label": "6 items"}),
+    ("quit", None),
+]
+
+
+def drive(steps, *args, home=None, choose=None, save=None):
     """Runs the app through the steps and returns how many there were and what went wrong. `choose` is
-    the file the app takes as chosen, because the driver can't work the system's file panel."""
+    the file the app takes as chosen, and `save` the new file it is given, because the driver can't
+    work the system's file panels."""
     steps = [(c, e) for c, e in steps if SHOTS or not c.startswith("screenshot")]
     script = "".join(command.format(shots=SHOTS) + "\n" for command, _ in steps)
-    env = dict(os.environ, GPUI_KIT_DRIVER="stdin", **({"HOME": str(home)} if home else {}), **({"RUSTY_MEDIA_OPEN_FILE": str(choose)} if choose else {}))
+    env = dict(os.environ, GPUI_KIT_DRIVER="stdin", **({"HOME": str(home)} if home else {}), **({"RUSTY_MEDIA_OPEN_FILE": str(choose)} if choose else {}), **({"RUSTY_MEDIA_SAVE_FILE": str(save)} if save else {}))
     run = subprocess.run([str(ROOT / "target/debug/rusty-media-scanner"), *args], input=script, capture_output=True, text=True, env=env, timeout=180)
     replies = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
     failures = []
@@ -404,6 +471,52 @@ def check_import():
         return count, failures
 
 
+def check_backup():
+    """Backs a library up from the window and restores it: over a changed library, on a first run and
+    over a damaged library."""
+    with tempfile.TemporaryDirectory() as home:
+        source, backup, data = Path(home) / "backup.db", Path(home) / "mine.sqlite", Path(home) / "data"
+        shutil.copy(ROOT / "tests/fixtures/flutter-schema-27-populated/snapshot.sqlite", source)
+        storage = ["cargo", "run", "--locked", "-q", "-p", "scanner-storage", "--bin", "rms-storage", "--"]
+        subprocess.run([*storage, "--data-dir", str(data), "import", str(source)], cwd=ROOT, check=True, capture_output=True)
+        work = sorted(p.name for p in (data / "work").iterdir())
+        count, failures = drive(BACKUP_STEPS, "--data-dir", str(data), home=home, choose=backup, save=backup)
+        if not backup.exists():
+            return count, failures + ["no backup was saved"]
+        original = backup.read_bytes()
+        if [p.name for p in Path(home).glob("mine*")] != ["mine.sqlite"]:
+            failures.append("something was left beside the backup")
+        [kept] = (data / "previous").glob("*") if (data / "previous").exists() else [None]
+        for library, trash in ((kept, 2), (data / "library.sqlite", 1)):
+            db = sqlite3.connect(library)
+            found = db.execute("SELECT count(*) FROM media_items WHERE deleted <> 0").fetchone()[0]
+            db.close()
+            if found != trash:
+                failures.append(f"{library} should have {trash} in Trash, got {found}")
+        if sorted(p.name for p in (data / "work").iterdir()) != work:
+            failures.append("the restore left its workspace")
+        text = (data / "logs" / "rusty-media-scanner.log").read_text()
+        for line in ("backup saved rows=8", "the backup couldn't be saved error=the file already exists", "a backup was restored items=6"):
+            if text.count(line) != 1:
+                failures.append(f"the log should have {line!r} once: {text}")
+        failures += [f"the backup log holds {private!r}" for private in ("Fixture", "mine.sqlite", home) if private in text]
+
+        fresh = Path(home) / "fresh"
+        first, failed = drive(RESTORE_FIRST_STEPS, "--data-dir", str(fresh), home=home, choose=backup)
+        failures += failed
+        if (fresh / "previous").exists() and list((fresh / "previous").iterdir()):
+            failures.append("a first run replaced something")
+
+        (fresh / "library.sqlite").write_bytes(b"\xab" * 8192)
+        second, failed = drive(RESTORE_DAMAGED_STEPS, "--data-dir", str(fresh), home=home, choose=backup)
+        failures += failed
+        if [p.read_bytes() for p in (fresh / "previous").glob("*")] != [b"\xab" * 8192]:
+            failures.append("the damaged library wasn't kept as it was")
+        if backup.read_bytes() != original:
+            failures.append("restoring changed the backup")
+        return count + first + second, failures
+
+
 def check_demo():
     """The demo, and the system clipboard, which is put back afterwards."""
     saved = subprocess.run(["pbpaste"], capture_output=True).stdout
@@ -425,7 +538,7 @@ def main():
     # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
     # computer would make them unreliable.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import]))
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import, check_backup]))
     failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))
