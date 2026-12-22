@@ -19,15 +19,11 @@ const MAX_BYTES: u64 = 1024 * 1024;
 
 /// Starts the log for the whole app. A log that can't be written never stops the app.
 pub fn init(library: Option<&PathBuf>) {
-    let file = library.and_then(|dir| match LogFile::open(&dir.join("logs"), MAX_BYTES) {
-        Ok(file) => Some(file),
-        Err(e) => {
-            let _ = writeln!(io::stderr(), "no log file: {}", e.kind());
-            None
-        }
-    });
+    if let Some(dir) = library {
+        attach(dir);
+    }
     let sink = Sink {
-        out: Tee(io::stderr(), file),
+        out: Tee(io::stderr(), &FILE),
         home: home(),
     };
     if subscriber(Mutex::new(sink)).try_init().is_err() {
@@ -46,6 +42,22 @@ pub fn init(library: Option<&PathBuf>) {
         library = library.is_some(),
         "started"
     );
+}
+
+/// The log file, once there is a library to keep it in.
+static FILE: Mutex<Option<LogFile>> = Mutex::new(None);
+
+/// Starts writing the log into the library's `logs` folder too: at start-up, or when a first run
+/// has just made the library.
+pub fn attach(library: &Path) {
+    let file = match LogFile::open(&library.join("logs"), MAX_BYTES) {
+        Ok(file) => Some(file),
+        Err(e) => {
+            let _ = writeln!(io::stderr(), "no log file: {}", e.kind());
+            None
+        }
+    };
+    *FILE.lock().unwrap_or_else(|e| e.into_inner()) = file;
 }
 
 fn log_panic(location: Option<&std::panic::Location>) {
@@ -72,6 +84,14 @@ where
                 .with_ansi(false)
                 .with_writer(writer),
         )
+}
+
+/// A path with the home folder shown as `~`, as the log writes it.
+pub fn shorten_home(path: &str) -> String {
+    match home() {
+        Some(home) => path.replace(home.as_str(), "~"),
+        None => path.to_string(),
+    }
 }
 
 fn home() -> Option<String> {
@@ -103,16 +123,17 @@ impl<W: Write> Write for Sink<W> {
     }
 }
 
-/// Standard error and the file. Neither failing stops the other or the app.
-struct Tee<W>(W, Option<LogFile>);
+/// Standard error and the file, if there is one yet. Neither failing stops the other or the app.
+struct Tee<W>(W, &'static Mutex<Option<LogFile>>);
 
 impl<W: Write> Write for Tee<W> {
     fn write(&mut self, line: &[u8]) -> io::Result<usize> {
         let _ = self.0.write_all(line);
-        if let Some(file) = &mut self.1
-            && file.write(line).is_err()
+        let mut file = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(log) = &mut *file
+            && log.write(line).is_err()
         {
-            self.1 = None;
+            *file = None;
         }
         Ok(line.len())
     }
@@ -330,10 +351,11 @@ pub mod tests {
         // Setting the full file aside fails, because something else has its name.
         fs::create_dir_all(folder.join("rusty-media-scanner.old/in-the-way")).unwrap();
         let shown = Captured::default();
-        let mut tee = Tee(shown.clone(), Some(log));
+        let file: &'static Mutex<_> = Box::leak(Box::new(Mutex::new(Some(log))));
+        let mut tee = Tee(shown.clone(), file);
         tee.write_all(b"two\n").unwrap();
         tee.write_all(b"three\n").unwrap();
-        assert!(tee.1.is_none());
+        assert!(file.lock().unwrap().is_none());
         assert_eq!(shown.text(), "two\nthree\n");
     }
 }

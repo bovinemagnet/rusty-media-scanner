@@ -18,7 +18,8 @@ Status: **Phase 2 (offline collection) in progress**; the feasibility and storag
 The Rust toolchain is pinned in `rust-toolchain.toml`.
 
 ```sh
-cargo run                                                # desktop prototype with 10,000 synthetic items
+cargo run -- --demo                                      # desktop prototype with 10,000 synthetic items
+cargo run -- --data-dir /tmp/x                           # a library in a folder of your choice (a plain run opens your default library)
 cargo test -p scanner-domain                             # domain unit tests
 cargo test -p rusty-media-scanner --features ui-tests    # GPUI interaction tests
 cargo clippy --workspace --all-targets

@@ -4,7 +4,7 @@ Paul Snow
 :description: How to build and run the Phase 0 desktop prototype and what it shows.
 
 This page explains how to run the Phase 0 prototype.
-All data in it is synthetic demo data.
+The demo mode shows synthetic data only.
 See xref:index.adoc[the overview] for the current status.
 
 == Prerequisites
@@ -18,10 +18,10 @@ From the repository root:
 
 [source,sh]
 ----
-cargo run
+cargo run -- --demo
 ----
 
-This builds and starts the desktop app, which is the default workspace member.
+This builds and starts the desktop app, which is the default workspace member, with the labelled demo data.
 The first build downloads and compiles the dependencies, so it takes a while.
 
 == What the window shows
@@ -80,8 +80,47 @@ cargo run -p scanner-storage --bin rms-storage -- --data-dir DIR import BACKUP
 cargo run -- --data-dir DIR
 ----
 
-There is no default data folder yet, so a plain `cargo run` never creates or opens a real library.
-A folder that holds no library gets a new, empty one, and the window shows "This library has no items yet."
+A plain `cargo run`, with no argument, opens the default library folder instead:
+
+* macOS: `~/Library/Application Support/com.paulsnow.rustymediascanner`
+* Windows: `%APPDATA%\Rusty Media Scanner`
+* Linux: `$XDG_DATA_HOME/rusty-media-scanner`, or `~/.local/share/rusty-media-scanner`
+
+Any other argument, or `--data-dir` without a folder, prints an error and exits.
+If there is no home folder, the error says to use `--data-dir`.
+
+IMPORTANT: In development, use `--demo` or `--data-dir`. A plain run opens your real library.
+
+=== First run
+
+A folder that holds no library shows a welcome screen.
+It says "Welcome to Rusty Media Scanner" and shows the folder, with your home folder written as `~`.
+It also says "Nothing is created until you choose how to begin."
+Press "Start an empty library" to create the library.
+The window then says "This library has no items yet."
+Importing and restoring a backup will join this screen in later slices.
+The status bar says "No library yet" until then.
+An empty `--data-dir` folder behaves the same way.
+
+NOTE: The search, sort and sidebar categories still show on the welcome screen, though there is nothing to search.
+
+=== A library that cannot be opened
+
+The window shows a heading and what to do, and changes nothing in the folder. Demo rows are never shown in its place.
+
+* "This library is from a newer version": update Rusty Media Scanner.
+* "This isn't a Rusty Media Scanner library": the folder holds a MyMediaScanner database, so make a backup in MyMediaScanner and import that, or it holds another application's file.
+* "The library can't be written": check the folder's permissions.
+* "An interrupted import or restore couldn't be finished".
+* "The library couldn't be opened", followed by the error.
+
+=== After an interrupted import or restore
+
+When the app starts, recovery finishes or undoes an interrupted import or restore.
+A notice above the list says which, and has a "Dismiss" button:
+
+* "... has now been finished. The library it replaced is kept in the previous folder."
+* "... has been undone. Your library is as it was."
 
 In this mode the window shows the items you own, as MyMediaScanner's collection does. Wishlist items and deleted items are not shown. These are absent: the demo label, the stress-test button, and the demo artwork. The "Add item" button is there, but it opens the library's own form (see below).
 The sidebar footer says "Your library" and has a "Trash" button. The demo has no delete and no Trash.
@@ -133,7 +172,9 @@ Demo rows are never shown in its place.
 == The log
 
 The app writes a log to standard error, which is the terminal you ran `cargo run` from.
-When you start it with `--data-dir DIR`, it also writes `DIR/logs/rusty-media-scanner.log`.
+Once there is a library, it also writes `logs/rusty-media-scanner.log` in the library folder.
+Before that, for example on the welcome screen, the log goes to standard error only.
+A new library logs "library created", and recovery logs "an interrupted activation was finished" or "undone".
 The demo writes no file.
 Times are UTC.
 

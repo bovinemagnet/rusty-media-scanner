@@ -1,5 +1,7 @@
 extern crate gpui_kit as gpui;
 
+use std::path::PathBuf;
+
 use gpui_kit::{AppContext, TaskExt, WindowOptions, application, init, open_window};
 mod app;
 mod collection_grid;
@@ -9,26 +11,59 @@ mod icons;
 mod item_form;
 mod logging;
 
-/// `--data-dir DIR` shows the library in that folder; without it the window shows the labelled demo.
-/// There is no default data folder yet, so a plain run never creates or opens a real library
-/// (decision record 0005).
-fn source(args: impl IntoIterator<Item = String>) -> collection_table::Source {
+/// What to show: `--demo` the labelled demo, `--data-dir DIR` the library in that folder, and
+/// otherwise the library in the default folder (`default`), which a first run creates only once
+/// asked to (owner, 2026-12-22, PRD §10).
+fn source(
+    args: impl IntoIterator<Item = String>,
+    default: Option<PathBuf>,
+) -> Result<collection_table::Source, String> {
     let mut args = args.into_iter();
+    let mut chosen = None;
     while let Some(arg) = args.next() {
-        if arg == "--data-dir"
-            && let Some(dir) = args.next()
-        {
-            return collection_table::Source::Library(dir.into());
-        }
+        chosen = Some(match arg.as_str() {
+            "--demo" => collection_table::Source::Demo { count: 10_000 },
+            "--data-dir" => match args.next() {
+                Some(dir) => collection_table::Source::Library(dir.into()),
+                None => return Err("--data-dir needs a folder".into()),
+            },
+            _ => {
+                return Err(format!(
+                    "unknown argument {arg}; use --demo or --data-dir DIR"
+                ));
+            }
+        });
     }
-    collection_table::Source::Demo { count: 10_000 }
+    match chosen {
+        Some(source) => Ok(source),
+        None => default
+            .map(collection_table::Source::Library)
+            .ok_or_else(|| {
+                "there is no folder for the library (HOME isn't set); start with --data-dir DIR"
+                    .into()
+            }),
+    }
 }
 
 fn main() {
-    let source = source(std::env::args().skip(1));
+    let source = match source(
+        std::env::args().skip(1),
+        scanner_storage::default_data_dir(),
+    ) {
+        Ok(source) => source,
+        Err(message) => {
+            eprintln!("rusty-media-scanner: {message}");
+            std::process::exit(2);
+        }
+    };
+    // The log file lives in the library's folder, so a first run starts it once there is a library.
     logging::init(match &source {
-        collection_table::Source::Library(dir) => Some(dir),
-        collection_table::Source::Demo { .. } => None,
+        collection_table::Source::Library(dir)
+            if scanner_storage::DataDir::new(dir).has_library() =>
+        {
+            Some(dir)
+        }
+        _ => None,
     });
     application().with_assets(icons::AppAssets).run(move |cx| {
         init(cx);
@@ -45,12 +80,29 @@ mod tests {
     use super::{collection_table::Source, source};
 
     #[test]
-    fn the_demo_runs_unless_a_data_folder_is_given() {
+    fn a_plain_launch_opens_the_default_library_and_the_demo_needs_asking_for() {
         let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-        assert!(matches!(source(args(&[])), Source::Demo { count: 10_000 }));
-        assert!(matches!(source(args(&["--data-dir"])), Source::Demo { .. }));
-        assert!(
-            matches!(source(args(&["--data-dir", "/tmp/lib"])), Source::Library(p) if p.ends_with("lib"))
-        );
+        let default = || Some(std::path::PathBuf::from("/home/default"));
+        assert!(matches!(
+            source(args(&[]), default()),
+            Ok(Source::Library(p)) if p.ends_with("default")
+        ));
+        assert!(matches!(
+            source(args(&["--demo"]), default()),
+            Ok(Source::Demo { count: 10_000 })
+        ));
+        assert!(matches!(
+            source(args(&["--data-dir", "/tmp/lib"]), default()),
+            Ok(Source::Library(p)) if p.ends_with("lib")
+        ));
+        // A folder that isn't given is an error, not the demo or the default library.
+        assert!(source(args(&["--data-dir"]), default()).is_err());
+        assert!(source(args(&["--bogus"]), default()).is_err());
+        let none = source(args(&[]), None).unwrap_err();
+        assert!(none.contains("--data-dir"), "{none}");
+        assert!(matches!(
+            source(args(&["--demo"]), None),
+            Ok(Source::Demo { .. })
+        ));
     }
 }

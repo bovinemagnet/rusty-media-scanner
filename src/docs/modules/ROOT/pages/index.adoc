@@ -25,8 +25,9 @@ The desktop window can show an imported library and, for now, change it in these
 
 [IMPORTANT]
 ====
-By default the window shows synthetic demo data, labelled as such.
-Started with `--data-dir`, it shows a library that was imported into a separate Rusty Media Scanner data folder.
+Started with `--demo`, the window shows synthetic demo data, labelled as such.
+Started with `--data-dir`, it shows the library in that folder, for example one that was imported into a separate Rusty Media Scanner data folder.
+A plain launch opens the default library folder, and a first run shows a welcome screen.
 It never opens or changes MyMediaScanner's own data.
 The window can add an item by hand, edit an item, rate an item, write a review in the form, delete an item (a soft delete, so it can be restored from Trash) and restore it. Nothing else can be changed from the window yet: there is no online lookup and no covers.
 A MyMediaScanner backup is imported with the developer harness, `rms-storage`; importing from the window arrives later in Phase 2.
