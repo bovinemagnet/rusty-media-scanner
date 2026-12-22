@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use scanner_storage::{
-    BackupOptions, DataDir, Failpoint, NewMediaItem, Recovery, StorageError, backup_to,
-    backup_to_with, media_items, validate_backup,
+    APPLICATION_ID, BackupOptions, DataDir, Failpoint, ItemCounts, NewMediaItem, Recovery,
+    StorageError, backup_to, backup_to_with, media_items, preview_restore, validate_backup,
 };
 
 const SNAPSHOT_26: &str = "../../tests/fixtures/flutter-schema-26-populated/snapshot.sqlite";
@@ -158,6 +158,83 @@ fn a_backup_restores_into_place() {
     assert!(backup.exists(), "the user's backup file is only copied");
     dir.activate(&staged, None).unwrap();
     assert_eq!(titles(&dir), ["Before"]);
+}
+
+#[test]
+fn a_write_protected_backup_restores_to_a_library_that_takes_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(tmp.path(), "Kind of Blue");
+    let backup = tmp.path().join("protected.sqlite");
+    let db = dir.open().unwrap();
+    let b = backup.clone();
+    db.call(move |c| backup_to(c, &b)).unwrap();
+    db.close().unwrap();
+    let original = std::fs::read(&backup).unwrap();
+    let writable = std::fs::metadata(&backup).unwrap().permissions();
+    let mut protected = writable.clone();
+    protected.set_readonly(true);
+    std::fs::set_permissions(&backup, protected).unwrap();
+
+    let staged = dir.stage_restore(&backup, "restore-1").unwrap();
+    dir.activate(&staged, None).unwrap();
+    let db = dir.open().expect("the restored library can be written");
+    db.call(|c| media_items::add(c, &item("Blue Train"), 2))
+        .unwrap();
+    db.close().unwrap();
+    assert_eq!(titles(&dir).len(), 2);
+    assert_eq!(std::fs::read(&backup).unwrap(), original);
+    assert!(
+        std::fs::metadata(&backup).unwrap().permissions().readonly(),
+        "the backup is left as it was"
+    );
+    std::fs::set_permissions(&backup, writable).unwrap();
+}
+
+#[test]
+fn a_staged_restore_is_opened_and_counted_before_anything_is_swapped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = library(tmp.path(), "Kind of Blue");
+    let backup = tmp.path().join("b.sqlite");
+    let db = dir.open().unwrap();
+    let b = backup.clone();
+    db.call(move |c| -> Result<(), StorageError> {
+        let wished = media_items::add(c, &item("Wished for"), 2)?;
+        c.execute(
+            "UPDATE media_items SET ownership_status = 'wishlist' WHERE id = ?1",
+            [wished],
+        )?;
+        let binned = media_items::add(c, &item("Thrown away"), 3)?;
+        media_items::soft_delete(c, &binned, 4)?;
+        backup_to(c, &b)?;
+        Ok(())
+    })
+    .unwrap();
+    db.close().unwrap();
+    let staged = dir.stage_restore(&backup, "restore-1").unwrap();
+    assert_eq!(
+        preview_restore(&staged).unwrap(),
+        ItemCounts {
+            collection: 1,
+            wishlist: 1,
+            trash: 1
+        }
+    );
+    dir.activate(&staged, None).expect("it was closed again");
+
+    // Passes every check of a backup, but can't be brought up to date: found out before the swap.
+    let unusable = tmp.path().join("unusable.sqlite");
+    let conn = rusqlite::Connection::open(&unusable).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);
+         INSERT INTO schema_migrations VALUES (1, 'one', 1);
+         CREATE TABLE media_items (id TEXT, deleted INTEGER, ownership_status TEXT);",
+    )
+    .unwrap();
+    conn.pragma_update(None, "application_id", APPLICATION_ID)
+        .unwrap();
+    conn.close().unwrap();
+    let staged = dir.stage_restore(&unusable, "restore-2").unwrap();
+    assert!(preview_restore(&staged).is_err());
 }
 
 #[test]

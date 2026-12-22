@@ -151,3 +151,21 @@ fn a_backup_onto_a_full_volume_stops_with_disk_full_and_the_library_is_unchanged
     db.call(move |c| backup_to(c, &dest)).unwrap();
     db.close().unwrap();
 }
+
+#[test]
+fn a_restore_onto_a_full_volume_stops_with_disk_full_and_the_library_is_unchanged() {
+    let outside = tempfile::tempdir().unwrap();
+    let backup = outside.path().join("library.backup");
+    let volume = Volume::new();
+    let dir = DataDir::new(volume.mount.join("data"));
+    let db = dir.open().unwrap();
+    let b = backup.clone();
+    db.call(move |c| backup_to(c, &b)).unwrap();
+    db.close().unwrap();
+    volume.leave_free(32 * 1024);
+    let result = dir.stage_restore(&backup, "restore");
+    assert!(matches!(result, Err(StorageError::DiskFull)), "{result:?}");
+    dir.discard("restore").unwrap();
+    volume.make_room();
+    dir.open().unwrap().close().unwrap();
+}

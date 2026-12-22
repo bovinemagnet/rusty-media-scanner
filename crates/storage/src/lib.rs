@@ -21,7 +21,9 @@ pub use import::{
 };
 pub use media_items::{ItemDetails, ItemMetadata, MediaItemRow, NewMediaItem};
 pub use paths::{BUNDLE_ID, default_data_dir};
-pub use preview::{Attention, ImportPreview, ItemCounts, MediaCheck, preview_import};
+pub use preview::{
+    Attention, ImportPreview, ItemCounts, MediaCheck, preview_import, preview_restore,
+};
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, StorageError, open};
 pub use settings::{PostgresSettings, Settings, load_settings, save_settings};
 pub use snapshot::{SnapshotError, SnapshotReport, TableSummary, inspect_snapshot};

@@ -1,7 +1,8 @@
 use crate::{
+    backup::{self, Backup},
     collection_grid::{self, CollectionGrid},
     collection_table::{Change, CollectionRows, Failure, Source, trashed_label},
-    import::{self, Import, Step},
+    import::{self, Import, Kind, Step},
     item_form::{self, ItemForm},
 };
 use gpui_kit::base::{TestSupportExt, actions as keys};
@@ -113,8 +114,10 @@ pub struct CatalogueApp {
     form: Option<Entity<ItemForm>>,
     /// Reading an item for the edit form.
     opening: Option<Task<()>>,
-    /// Importing a MyMediaScanner backup, from the file panel to the swap.
+    /// Importing or restoring a backup, from the file panel to the swap.
     import: Option<Import>,
+    /// Saving a backup, and how the last one went while its dialog is open.
+    backup: Option<Backup>,
     /// The in-app text scale, as Flutter's `text_scale_factor` (1.0–1.6). Session only for now.
     text_scale: f32,
     base_font_size: gpui_kit::Pixels,
@@ -196,6 +199,7 @@ impl CatalogueApp {
             panel_focus: cx.focus_handle(),
             opening: None,
             import: None,
+            backup: None,
             text_scale: 1.0,
             base_font_size: cx.theme().font_size,
             _subscriptions: vec![search_events, from_events, to_events, table_updates],
@@ -327,17 +331,29 @@ impl CatalogueApp {
                             ),
                     )
                     .when(can_import, |footer| {
-                        footer.child(
-                            Button::new("open-import")
-                                .ghost()
-                                .small()
-                                .w_full()
-                                .label("Import…")
-                                .accessibility_label("Import from MyMediaScanner…")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.choose_import(window, cx)
-                                })),
-                        )
+                        footer
+                            .child(
+                                Button::new("open-import")
+                                    .ghost()
+                                    .small()
+                                    .w_full()
+                                    .label("Import…")
+                                    .accessibility_label("Import from MyMediaScanner…")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.choose_import(Kind::Import, window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("open-backup")
+                                    .ghost()
+                                    .small()
+                                    .w_full()
+                                    .label("Backup…")
+                                    .accessibility_label("Backup & restore…")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_backup(window, cx)
+                                    })),
+                            )
                     })
             });
         v_flex()
@@ -994,7 +1010,16 @@ impl CatalogueApp {
                                     .primary()
                                     .label("Import from MyMediaScanner…")
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.choose_import(window, cx)
+                                        this.choose_import(Kind::Import, window, cx)
+                                    })),
+                            ),
+                        )
+                        .child(
+                            h_flex().justify_center().child(
+                                Button::new("welcome-restore")
+                                    .label("Restore a backup…")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.choose_import(Kind::Restore, window, cx)
                                     })),
                             ),
                         )
@@ -1014,15 +1039,151 @@ impl CatalogueApp {
         )
     }
 
-    /// Asks for a MyMediaScanner backup, then reads it. The library stays open until the import is
-    /// confirmed, and closing the file panel changes nothing.
-    fn choose_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Saving a backup, and the way to restore one. Restoring has its own dialog (`choose_import`).
+    fn open_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.import.is_some() {
+            return;
+        }
+        // An edit still being read would open over this.
+        self.opening = None;
+        self.backup = None;
+        let view = cx.entity();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let state = &view.read(cx).backup;
+            let busy = state.as_ref().is_some_and(Backup::busy);
+            let status = match state {
+                Some(Backup::Saving) => Some("Saving and checking the backup…".to_string()),
+                Some(Backup::Saved(path)) => Some(format!("Backup saved at {path}")),
+                _ => None,
+            };
+            let failure = match state {
+                Some(Backup::Failed(failure)) => Some(refusal("backup-error", failure, cx)),
+                _ => None,
+            };
+            let (create, restore, escape) = (view.clone(), view.clone(), view.clone());
+            dialog
+                .overlay_closable(false)
+                .w(window.rem_size() * 30.)
+                .title(Label::new("Backup & restore").id("backup-title"))
+                .child(
+                    v_flex()
+                        .id("backup-body")
+                        .key_context(DIALOG_BUTTONS)
+                        .max_h(window.viewport_size().height * 0.6)
+                        .overflow_y_scroll()
+                        .gap_3()
+                        .child(
+                            Label::new(
+                                "A backup is your whole library in one file. Restoring one replaces the library that is open, which is kept in the previous folder.",
+                            )
+                            .text_sm(),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    Button::new("backup-create")
+                                        .primary()
+                                        .label("Create backup…")
+                                        .disabled(busy)
+                                        .on_click(move |_, window, cx| {
+                                            create.update(cx, |app, cx| {
+                                                app.choose_backup(window, cx)
+                                            })
+                                        }),
+                                )
+                                .child(
+                                    Button::new("backup-restore")
+                                        .label("Restore from a backup file…")
+                                        .disabled(busy)
+                                        .on_click(move |_, window, cx| {
+                                            window.close_dialog(cx);
+                                            restore.update(cx, |app, cx| {
+                                                app.choose_import(Kind::Restore, window, cx)
+                                            })
+                                        }),
+                                ),
+                        )
+                        .children(status.map(|status| {
+                            div()
+                                .id("backup-status")
+                                .role(Role::Status)
+                                .test_support()
+                                .aria_label(status.clone())
+                                .child(Label::new(status).text_sm())
+                        }))
+                        .children(failure),
+                )
+                .footer(
+                    h_flex().key_context(DIALOG_BUTTONS).justify_end().child(
+                        Button::new("backup-done")
+                            .label("Done")
+                            .disabled(busy)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+                )
+                .on_ok(|_, _, _| false)
+                .on_cancel(move |_, _, cx| {
+                    !escape.read(cx).backup.as_ref().is_some_and(Backup::busy)
+                })
+        });
+    }
+
+    fn set_backup(&mut self, backup: Option<Backup>, window: &mut Window) {
+        self.backup = backup;
+        // The dialog is drawn with the window, not with this view.
+        window.refresh();
+    }
+
+    /// Asks where to save a backup, then saves it. Closing the panel changes nothing.
+    fn choose_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_backup(Some(Backup::Choosing), window);
+        let now = jiff::Timestamp::now().as_millisecond();
+        let name = backup::suggested_name(now, &self.table.read(cx).delegate().zone);
+        let chosen = choose_new_file(name, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = chosen.await;
+            let _ = this.update_in(cx, |app, window, cx| match chosen {
+                Ok(Some(to)) => app.save_backup(to, window, cx),
+                Ok(None) => app.set_backup(None, window),
+                Err(message) => {
+                    app.set_backup(Some(Backup::Failed(no_panel(message))), window);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn save_backup(&mut self, to: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_backup(Some(Backup::Saving), window);
+        let place = crate::logging::shorten_home(&to.display().to_string());
+        let saving = self
+            .table
+            .update(cx, |table, cx| table.delegate().back_up(to, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = saving.await;
+            let _ = this.update_in(cx, |app, window, _| {
+                let state = match saved {
+                    Ok(()) => Backup::Saved(place),
+                    Err(e) => Backup::Failed(backup::failure(&e)),
+                };
+                app.set_backup(Some(state), window);
+            });
+        })
+        .detach();
+    }
+
+    /// Asks for a backup of this kind, then reads it. The library stays open until the import or
+    /// restore is confirmed, and closing the file panel changes nothing.
+    fn choose_import(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         if self.import.is_some() {
             return;
         }
         // An edit still being read would open over this, and outlive the library it is from.
         self.opening = None;
         self.import = Some(Import {
+            kind,
             step: Step::Choosing,
             cancel: Arc::default(),
         });
@@ -1033,13 +1194,7 @@ impl CatalogueApp {
                 Ok(Some(backup)) => app.read_import(backup, window, cx),
                 Ok(None) => app.import = None,
                 Err(message) => {
-                    app.set_import_step(
-                        Step::Refused(Failure {
-                            title: "The file panel couldn't be opened",
-                            message,
-                        }),
-                        window,
-                    );
+                    app.set_import_step(Step::Refused(no_panel(message)), window);
                     app.open_import_dialog(window, cx);
                 }
             });
@@ -1061,12 +1216,13 @@ impl CatalogueApp {
             return;
         };
         import.step = Step::Reading;
+        let kind = import.kind;
         let cancel = import.cancel.clone();
         let stamp = jiff::Timestamp::now().as_millisecond();
         let stop = cancel.clone();
         let read = cx
             .background_executor()
-            .spawn(async move { import::read(&folder, &backup, stamp, &stop) });
+            .spawn(async move { import::read(kind, &folder, &backup, stamp, &stop) });
         self.open_import_dialog(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let read = read.await;
@@ -1082,8 +1238,15 @@ impl CatalogueApp {
                 let step = match read {
                     Ok(staged) => Step::Ready(Arc::new(staged)),
                     Err(e) => {
-                        tracing::warn!(error = %e.for_log(), "a backup couldn't be imported");
-                        Step::Refused(import::failure(&e))
+                        match kind {
+                            Kind::Import => {
+                                tracing::warn!(error = %e.for_log(), "a backup couldn't be imported")
+                            }
+                            Kind::Restore => {
+                                tracing::warn!(error = %e.for_log(), "a backup couldn't be restored")
+                            }
+                        }
+                        Step::Refused(import::failure(kind, &e))
                     }
                 };
                 app.set_import_step(step, window);
@@ -1110,37 +1273,46 @@ impl CatalogueApp {
     }
 
     fn confirm_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Step::Ready(staged)) = self.import.as_ref().map(|import| &import.step) else {
+        let Some(Import {
+            kind,
+            step: Step::Ready(staged),
+            ..
+        }) = &self.import
+        else {
             return;
         };
-        let staged = staged.clone();
+        let (kind, staged) = (*kind, staged.clone());
         let data = self.table.read(cx).delegate();
         let kept = if data.first_run {
             ""
         } else {
             " The library it replaced is kept in the previous folder."
         };
-        let items = staged.preview.items.collection;
-        let notice = format!(
-            "Imported {} from MyMediaScanner.{kept}",
-            import::count(items, "item", "items")
-        );
+        let items = staged.items.collection;
+        let notice = format!("{}{kept}", kind.done(items));
         self.set_import_step(Step::Swapping, window);
         let swap = self.table.update(cx, |table, cx| {
             table
                 .delegate_mut()
-                .replace_library(staged.report.staging.clone(), notice, cx)
+                .replace_library(staged.file.clone(), notice, cx)
         });
         cx.spawn_in(window, async move |this, cx| {
             let swapped = swap.await;
             let _ = this.update_in(cx, |app, window, cx| match swapped {
                 Ok(()) => {
-                    tracing::info!(
-                        schema = staged.report.snapshot.flutter_schema,
-                        items,
-                        pending = staged.preview.pending_changes,
-                        "a MyMediaScanner backup was imported"
-                    );
+                    match staged.flutter {
+                        Some((schema, pending)) => tracing::info!(
+                            schema,
+                            items,
+                            pending,
+                            "a MyMediaScanner backup was imported"
+                        ),
+                        None => {
+                            tracing::info!(items, "a backup was restored");
+                            // An import's workspace keeps its report; this one is empty now.
+                            discard(staged, cx);
+                        }
+                    }
                     app.import = None;
                     app.search
                         .update(cx, |input, cx| input.set_value("", window, cx));
@@ -1152,8 +1324,9 @@ impl CatalogueApp {
                     discard(staged, cx);
                     app.set_import_step(
                         Step::Refused(Failure {
-                            title: "The import couldn't be finished",
+                            title: kind.unfinished(),
                             message,
+                            ..Default::default()
                         }),
                         window,
                     );
@@ -1163,9 +1336,12 @@ impl CatalogueApp {
         .detach();
     }
 
-    /// The import, from reading the backup to the swap: what it brings, what it replaces, and why it
-    /// can't be done.
+    /// The import or restore, from reading the backup to the swap: what it brings, what it replaces,
+    /// and why it can't be done.
     fn open_import_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kind) = self.import.as_ref().map(|import| import.kind) else {
+            return;
+        };
         let view = cx.entity();
         window.open_dialog(cx, move |dialog, window, cx| {
             let app = view.read(cx);
@@ -1177,7 +1353,9 @@ impl CatalogueApp {
             let body = v_flex().gap_3();
             let body = match step {
                 Some(Step::Ready(staged)) => {
-                    let what = if replaces {
+                    let what = if data.failure.is_some() {
+                        "This replaces the library that couldn't be opened. It is kept in the previous folder, beside the new one.".into()
+                    } else if replaces {
                         let now = import::count(data.library_items() as u64, "item", "items");
                         format!(
                             "This replaces the library that is open, with {now} in its collection. The old one is kept in the previous folder, beside the new one."
@@ -1185,37 +1363,29 @@ impl CatalogueApp {
                     } else {
                         "This becomes your library.".into()
                     };
-                    body.child(Label::new(import::items(&staged.preview)).id("import-items"))
+                    let source = match kind {
+                        Kind::Import => " MyMediaScanner's own library isn't changed.",
+                        Kind::Restore => "",
+                    };
+                    body.child(Label::new(import::items(&staged.items)).id("import-items"))
                         .child(
-                            Label::new(format!("{what} MyMediaScanner's own library isn't changed."))
+                            Label::new(format!("{what}{source}"))
                                 .id("import-replaces")
                                 .text_sm(),
                         )
-                        .children(
-                            import::notes(&staged.report, &staged.preview)
-                                .into_iter()
-                                .enumerate()
-                                .map(|(ix, note)| {
-                                    Label::new(note)
-                                        .id(("import-note", ix))
-                                        .text_sm()
-                                        .text_color(muted)
-                                }),
-                        )
+                        .children(staged.notes.iter().enumerate().map(|(ix, note)| {
+                            Label::new(note.clone())
+                                .id(("import-note", ix))
+                                .text_sm()
+                                .text_color(muted)
+                        }))
                 }
-                Some(Step::Refused(failure)) => body.child(
-                    v_flex()
-                        .id("import-error")
-                        .role(Role::Alert)
-                        .test_support()
-                        .aria_label(failure.spoken())
-                        .gap_2()
-                        .child(Label::new(failure.title).text_color(cx.theme().danger))
-                        .child(Label::new(failure.message.clone()).text_sm()),
-                ),
+                Some(Step::Refused(failure)) => {
+                    body.child(refusal("import-error", failure, cx))
+                }
                 step => {
                     let doing = if matches!(step, Some(Step::Swapping)) {
-                        "Opening the imported library…"
+                        kind.swapping()
                     } else {
                         "Reading and checking the backup…"
                     };
@@ -1236,7 +1406,7 @@ impl CatalogueApp {
                 // A click beside it would throw away what was read.
                 .overlay_closable(false)
                 .w(window.rem_size() * 30.)
-                .title(Label::new("Import from MyMediaScanner").id("import-title"))
+                .title(Label::new(kind.title()).id("import-title"))
                 .child(
                     div()
                         .id("import-body")
@@ -1263,7 +1433,7 @@ impl CatalogueApp {
                             buttons.child(
                                 Button::new("import-confirm")
                                     .primary()
-                                    .label(if replaces { "Replace library" } else { "Import" })
+                                    .label(if replaces { "Replace library" } else { kind.verb() })
                                     .on_click(move |_, window, cx| {
                                         confirm.update(cx, |app, cx| app.confirm_import(window, cx))
                                     }),
@@ -1712,10 +1882,13 @@ impl CatalogueApp {
     }
 
     fn show_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let about = if self.table.read(cx).delegate().source.is_demo() {
+        let data = self.table.read(cx).delegate();
+        let about = if data.source.is_demo() {
             "This window uses synthetic demo data only. No user data is opened or changed."
+        } else if !data.can_add() {
+            "No library is open. The window says how to begin, or what went wrong."
         } else {
-            "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash."
+            "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash. Import and Backup are in the sidebar."
         };
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
@@ -1723,7 +1896,7 @@ impl CatalogueApp {
                 .child(
                     v_flex()
                         .gap_2()
-                        .child(Label::new(about).text_sm())
+                        .child(Label::new(about).id("help-about").text_sm())
                         .child(Label::new("⌘F / Ctrl+F: search the collection").text_sm())
                         .child(Label::new("F1: show this help").text_sm())
                         .child(Label::new("Esc: close this dialog").text_sm()),
@@ -1759,6 +1932,44 @@ fn choose_file(cx: &mut Context<CatalogueApp>) -> Task<Result<Option<PathBuf>, S
     })
 }
 
+/// The system's panel for a new file, starting in the home folder: `None` if it was closed.
+fn choose_new_file(
+    name: String,
+    cx: &mut Context<CatalogueApp>,
+) -> Task<Result<Option<PathBuf>, String>> {
+    #[cfg(feature = "driver")]
+    if let Some(file) = std::env::var_os("RUSTY_MEDIA_SAVE_FILE") {
+        return Task::ready(Ok(Some(file.into())));
+    }
+    let folder = std::env::home_dir().unwrap_or_else(|| "/".into());
+    let panel = cx.prompt_for_new_path(&folder, Some(&name));
+    cx.spawn(async move |_, _| match panel.await {
+        Ok(chosen) => chosen.map_err(|e| e.to_string()),
+        // The window that asked has gone.
+        Err(_) => Ok(None),
+    })
+}
+
+fn no_panel(message: String) -> Failure {
+    Failure {
+        title: "The file panel couldn't be opened",
+        message,
+        ..Default::default()
+    }
+}
+
+/// Why something in a dialog couldn't be done.
+fn refusal(id: &'static str, failure: &Failure, cx: &gpui_kit::App) -> impl IntoElement + use<> {
+    v_flex()
+        .id(id)
+        .role(Role::Alert)
+        .test_support()
+        .aria_label(failure.spoken())
+        .gap_2()
+        .child(Label::new(failure.title).text_color(cx.theme().danger))
+        .child(Label::new(failure.message.clone()).text_sm())
+}
+
 /// Removes what an import had read, off the window's thread.
 fn discard(staged: Arc<import::Staged>, cx: &mut Context<CatalogueApp>) {
     cx.background_executor()
@@ -1775,24 +1986,45 @@ fn refused(failure: Failure, cx: &mut Context<CatalogueApp>) -> impl IntoElement
             .size_full()
             .overflow_y_scrollbar()
             .child(
-                v_flex().min_h_full().p_5().justify_center().child(
-                    v_flex()
-                        .id("library-error")
-                        .role(Role::Alert)
-                        .test_support()
-                        .aria_label(failure.spoken())
-                        .w_full()
-                        .max_w(gpui_kit::rems(36.))
-                        .mx_auto()
-                        .gap_2()
-                        .child(
-                            Label::new(failure.title)
-                                .id("library-error-title")
-                                .text_lg()
-                                .text_color(cx.theme().danger),
+                v_flex()
+                    .min_h_full()
+                    .p_5()
+                    .justify_center()
+                    .gap_4()
+                    .child(
+                        v_flex()
+                            .id("library-error")
+                            .role(Role::Alert)
+                            .test_support()
+                            .aria_label(failure.spoken())
+                            .w_full()
+                            .max_w(gpui_kit::rems(36.))
+                            .mx_auto()
+                            .gap_2()
+                            .child(
+                                Label::new(failure.title)
+                                    .id("library-error-title")
+                                    .text_lg()
+                                    .text_color(cx.theme().danger),
+                            )
+                            .child(Label::new(failure.message)),
+                    )
+                    .when(failure.restore, |refused| {
+                        refused.child(
+                            h_flex()
+                                .w_full()
+                                .max_w(gpui_kit::rems(36.))
+                                .mx_auto()
+                                .child(
+                                    Button::new("refused-restore")
+                                        .primary()
+                                        .label("Restore a backup…")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.choose_import(Kind::Restore, window, cx)
+                                        })),
+                                ),
                         )
-                        .child(Label::new(failure.message)),
-                ),
+                    }),
             ),
     )
 }
@@ -5975,6 +6207,7 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.import = Some(super::Import {
+                    kind: super::Kind::Import,
                     step: super::Step::Choosing,
                     cancel: Default::default(),
                 });
@@ -6003,6 +6236,7 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.import = Some(super::Import {
+                    kind: super::Kind::Import,
                     step: super::Step::Choosing,
                     cancel: Default::default(),
                 });
@@ -6096,6 +6330,7 @@ mod tests {
             turn(cx, handle, |window, _| {
                 assert!(window.try_find("open-import").is_none());
                 assert!(window.try_find("welcome-import").is_none());
+                assert!(window.try_find("open-backup").is_none());
             });
         }
     }
@@ -6191,7 +6426,7 @@ mod tests {
                 });
                 app.edit_item(window, cx);
                 assert!(app.opening.is_some());
-                app.choose_import(window, cx);
+                app.choose_import(super::Kind::Import, window, cx);
             });
         })
         .unwrap();
@@ -6202,5 +6437,604 @@ mod tests {
             assert!(window.try_find("form-dialog-title").is_none());
             assert!(window.try_find("import-confirm").is_some());
         });
+    }
+
+    /// Opens Backup & restore, asks for a backup and answers the save panel.
+    fn back_up(
+        cx: &mut TestAppContext,
+        handle: WindowHandle<base::Root>,
+        to: Option<&std::path::Path>,
+    ) {
+        turn(cx, handle, |window, cx| window.click("backup-create", cx));
+        cx.simulate_new_path_selection(|folder| {
+            assert!(folder.is_absolute(), "{folder:?}");
+            to.map(Into::into)
+        });
+        cx.run_until_parked();
+    }
+
+    /// Opens Backup & restore, asks to restore and answers the file panel.
+    fn restore(
+        cx: &mut TestAppContext,
+        handle: WindowHandle<base::Root>,
+        file: Option<&std::path::Path>,
+    ) {
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        choose(cx, handle, "backup-restore", file);
+    }
+
+    /// A Rusty Media Scanner backup of the library in `data`.
+    fn backup_of(data: &std::path::Path, to: &std::path::Path) {
+        let database = scanner_storage::DataDir::new(data).open().unwrap();
+        let dest = to.to_path_buf();
+        database
+            .call(move |conn| scanner_storage::backup_to(conn, &dest))
+            .unwrap();
+        database.close().unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_backup_from_the_window_brings_the_library_back(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let elsewhere = tempfile::tempdir().unwrap();
+        let backup = elsewhere.path().join("mine.sqlite");
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        let before = names(&data.join("work"));
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                window.find("backup-title").value(),
+                Some("Backup & restore")
+            );
+            assert!(window.try_find("backup-status").is_none());
+        });
+        back_up(cx, handle, Some(&backup));
+        turn(cx, handle, |window, cx| {
+            let status = window.find("backup-status");
+            let said = status.label().unwrap().to_string();
+            assert_eq!(status.role(), Some(gpui_kit::Role::Status));
+            assert!(said.starts_with("Backup saved at "), "{said}");
+            assert!(said.ends_with("mine.sqlite"), "{said}");
+            window.click("backup-done", cx);
+        });
+        let saved = bytes(&backup);
+        assert_eq!(names(elsewhere.path()), ["mine.sqlite"]);
+
+        // Change the library, then hide everything behind a search before going back.
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("backup-title").is_none());
+            window.press("secondary-f", cx);
+            window.press("down", cx);
+        });
+        turn(cx, handle, |window, cx| window.press("delete", cx));
+        turn(cx, handle, |window, cx| window.click("delete-confirm", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("5 items"));
+            window.click("search", cx);
+            window.input("nothing like it", cx);
+        });
+        restore(cx, handle, Some(&backup));
+        turn(cx, handle, |window, _| {
+            assert!(
+                window.try_find("backup-title").is_none(),
+                "one dialog at a time"
+            );
+            assert_eq!(
+                window.find("import-title").value(),
+                Some("Restore a backup")
+            );
+            assert_eq!(
+                value(window, "import-items"),
+                "6 items in the collection, 1 on the wishlist and 1 in Trash."
+            );
+            assert_eq!(
+                value(window, "import-replaces"),
+                "This replaces the library that is open, with 5 items in its collection. The old one is kept in the previous folder, beside the new one."
+            );
+            assert_eq!(value(window, ("import-note", 0usize)), "From mine.sqlite.");
+            assert_eq!(
+                window.find("import-confirm").label(),
+                Some("Replace library")
+            );
+            assert_eq!(window.find("import-cancel").focused(), Some(true));
+        });
+        turn(cx, handle, |window, cx| window.click("import-confirm", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("import-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            assert_eq!(window.find("search").value(), Some(""));
+            assert_eq!(
+                window.find("library-notice").label(),
+                Some(
+                    "Restored 6 items from a backup. The library it replaced is kept in the previous folder."
+                )
+            );
+        });
+        assert_eq!(bytes(&backup), saved, "the backup is only read");
+        assert_eq!(names(&data.join("work")), before, "no workspace is left");
+        assert_eq!(
+            kept_titles(&data).len(),
+            6,
+            "with the wishlist, one deleted"
+        );
+        let lines = log.own_lines();
+        for line in [
+            "INFO rusty_media_scanner::collection_table: backup saved rows=8",
+            "INFO rusty_media_scanner::app: a backup was restored items=6",
+        ] {
+            assert!(lines.contains(&line.into()), "{line}: {lines:?}");
+        }
+        assert!(!log.text().contains(&*elsewhere.path().to_string_lossy()));
+        assert!(!log.text().contains("mine.sqlite"));
+    }
+
+    #[gpui_kit::test]
+    fn a_first_run_can_restore_and_creates_nothing_if_you_change_your_mind(
+        cx: &mut TestAppContext,
+    ) {
+        let (tmp, own, flutter) = own_library();
+        let backup = tmp.path().join("mine.sqlite");
+        backup_of(&own, &backup);
+        let data = tmp.path().join("fresh");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("open-backup").is_none());
+        });
+        choose(cx, handle, "welcome-restore", None);
+        assert!(!data.exists(), "the file panel was closed");
+        for file in [&flutter, &backup] {
+            choose(cx, handle, "welcome-restore", Some(file));
+            turn(cx, handle, |window, cx| {
+                assert!(window.try_find("import-title").is_some());
+                window.click("import-cancel", cx);
+            });
+            assert!(!data.exists(), "refused or cancelled, so nothing is left");
+        }
+        choose(cx, handle, "welcome-restore", Some(&backup));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                value(window, "import-replaces"),
+                "This becomes your library."
+            );
+            assert_eq!(window.find("import-confirm").label(), Some("Restore"));
+            window.click("import-confirm", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("welcome-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(
+                window.find("library-notice").label(),
+                Some("Restored 1 item from a backup.")
+            );
+        });
+        assert!(names(&data.join("previous")).is_empty());
+        assert!(!data.join("work").exists());
+    }
+
+    #[gpui_kit::test]
+    fn a_file_that_cannot_be_restored_says_what_to_do_and_the_library_carries_on(
+        cx: &mut TestAppContext,
+    ) {
+        let (tmp, data, flutter) = own_library();
+        let good = tmp.path().join("good.sqlite");
+        backup_of(&data, &good);
+        let live = tmp.path().join("live.sqlite");
+        std::fs::copy(&good, &live).unwrap();
+        std::fs::write(tmp.path().join("live.sqlite-wal"), "changes").unwrap();
+        let text = tmp.path().join("notes.txt");
+        std::fs::write(&text, "not a database").unwrap();
+        // SQLite keeps `application_id` as a big-endian number at byte 68 of the file.
+        let foreign = tmp.path().join("foreign.sqlite");
+        let mut file = bytes(&good);
+        file[68..72].copy_from_slice(&7u32.to_be_bytes());
+        std::fs::write(&foreign, file).unwrap();
+        let newer = tmp.path().join("newer.sqlite");
+        std::fs::copy(&good, &newer).unwrap();
+        newer_schema(&newer);
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        for (file, title, advice) in [
+            (
+                &flutter,
+                "This isn't a Rusty Media Scanner backup",
+                "If MyMediaScanner made it, choose Import from MyMediaScanner instead.",
+            ),
+            (
+                &foreign,
+                "This isn't a Rusty Media Scanner backup",
+                "Choose a file made with Create backup",
+            ),
+            (
+                &text,
+                "This backup can't be used",
+                "Choose a file made with Create backup",
+            ),
+            (&live, "This backup can't be used", "a -wal file beside it"),
+            (
+                &newer,
+                "This backup is from a newer version",
+                "Update Rusty Media Scanner",
+            ),
+            (
+                &tmp.path().join("gone.sqlite"),
+                "The backup couldn't be read",
+                "os error",
+            ),
+        ] {
+            restore(cx, handle, Some(file));
+            turn(cx, handle, |window, cx| {
+                let said = window.find("import-error").label().unwrap().to_string();
+                assert!(said.starts_with(title), "{said}");
+                assert!(said.contains(advice), "{said}");
+                assert!(said.ends_with("Nothing was changed."), "{said}");
+                assert!(window.try_find("import-confirm").is_none());
+                window.click("import-cancel", cx);
+            });
+            assert!(!data.join("work").exists(), "{title}");
+        }
+        // And one of its own backups given to the import says where to go.
+        choose(cx, handle, "open-import", Some(&good));
+        turn(cx, handle, |window, cx| {
+            let said = window.find("import-error").label().unwrap().to_string();
+            assert!(said.contains("choose Restore instead"), "{said}");
+            window.click("import-cancel", cx);
+        });
+        assert!(!data.join("previous").exists());
+        assert!(!log.text().contains(&*tmp.path().to_string_lossy()));
+    }
+
+    /// Gives a library or backup a schema that this build doesn't know.
+    fn newer_schema(path: &std::path::Path) {
+        scanner_storage::open(path)
+            .unwrap()
+            .execute_batch("INSERT INTO schema_migrations VALUES (99, 'later', 1)")
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_backup_that_cannot_be_saved_says_why_and_overwrites_nothing(cx: &mut TestAppContext) {
+        let (tmp, data, taken) = own_library();
+        let original = bytes(&taken);
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, _) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        back_up(cx, handle, None);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("backup-status").is_none());
+            assert!(window.try_find("backup-error").is_none());
+        });
+        for (to, title, advice) in [
+            (
+                taken.clone(),
+                "There is already a file with that name",
+                "Choose another name.",
+            ),
+            (
+                tmp.path().join("no-such-folder/b.sqlite"),
+                "The backup couldn't be saved",
+                "",
+            ),
+        ] {
+            back_up(cx, handle, Some(&to));
+            turn(cx, handle, |window, _| {
+                let error = window.find("backup-error");
+                let said = error.label().unwrap().to_string();
+                assert_eq!(error.role(), Some(gpui_kit::Role::Alert));
+                assert!(said.starts_with(title), "{said}");
+                assert!(said.contains(advice), "{said}");
+                assert!(window.try_find("backup-status").is_none());
+            });
+        }
+        assert_eq!(bytes(&taken), original);
+        // The next one can still work, and the failure goes.
+        back_up(cx, handle, Some(&tmp.path().join("b.sqlite")));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("backup-error").is_none());
+            assert!(window.try_find("backup-status").is_some());
+        });
+        // Nor does it stay for the next time the dialog is opened.
+        turn(cx, handle, |window, cx| window.press("escape", cx));
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("backup-status").is_none());
+        });
+        let lines = log.own_lines();
+        assert!(
+            lines.contains(&"ERROR rusty_media_scanner::collection_table: the backup couldn't be saved error=the file already exists".into()),
+            "{lines:?}"
+        );
+        assert!(!log.text().contains(&*tmp.path().to_string_lossy()));
+    }
+
+    #[gpui_kit::test]
+    fn the_backup_dialog_waits_for_the_backup(cx: &mut TestAppContext) {
+        let (tmp, data, _) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        let to = tmp.path().join("b.sqlite");
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| app.save_backup(to.clone(), window, cx));
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("backup-status").label(),
+                Some("Saving and checking the backup…")
+            );
+            for id in ["backup-create", "backup-restore", "backup-done", "close"] {
+                window.click(id, cx);
+            }
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("backup-title").is_some());
+            assert!(app.read(cx).import.is_none(), "no restore meanwhile");
+        })
+        .unwrap();
+        assert!(!cx.did_prompt_for_new_path());
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            let said = window.find("backup-status").label().unwrap().to_string();
+            assert!(said.starts_with("Backup saved at "), "{said}");
+            window.press("escape", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("backup-title").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_backup_dialog_keeps_apart_from_an_edit_and_from_an_import(cx: &mut TestAppContext) {
+        let (_tmp, data, _) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        // An edit still being read doesn't open over it.
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.table.clone().update(cx, |table, cx| {
+                    table.set_selected_row(0, cx);
+                });
+                app.edit_item(window, cx);
+                assert!(app.opening.is_some());
+                app.open_backup(window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("form-dialog-title").is_none());
+            assert!(window.try_find("backup-title").is_some());
+            window.click("backup-done", cx);
+        });
+        // Nor does it open while a file is being chosen for an import.
+        turn(cx, handle, |window, cx| window.click("open-import", cx));
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("backup-title").is_none());
+        });
+        cx.simulate_path_prompt_response(|_| None);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("backup-title").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_damaged_library_can_be_replaced_by_a_backup_and_is_kept(cx: &mut TestAppContext) {
+        let (tmp, data, _) = own_library();
+        let backup = tmp.path().join("mine.sqlite");
+        backup_of(&data, &backup);
+        let library = data.join("library.sqlite");
+        let healthy = bytes(&library);
+        // The other refusals have their own way out, and restoring isn't it.
+        for harm in ["newer", "foreign", "a folder in its place"] {
+            match harm {
+                "newer" => newer_schema(&library),
+                "foreign" => {
+                    std::fs::copy(FLUTTER_27, &library).unwrap();
+                }
+                _ => {
+                    std::fs::remove_file(&library).unwrap();
+                    std::fs::create_dir(&library).unwrap();
+                }
+            }
+            let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+            cx.run_until_parked();
+            turn(cx, handle, |window, _| {
+                assert!(window.try_find("library-error").is_some());
+                assert!(window.try_find("refused-restore").is_none(), "{harm}");
+            });
+            if library.is_dir() {
+                std::fs::remove_dir(&library).unwrap();
+            }
+            std::fs::write(&library, &healthy).unwrap();
+        }
+        let damaged = vec![0xAB; 8192];
+        std::fs::write(&library, &damaged).unwrap();
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            let said = window.find("library-error").label().unwrap().to_string();
+            assert!(said.contains("Restore a backup to carry on"), "{said}");
+            assert!(
+                window.try_find("open-backup").is_none(),
+                "nothing to back up"
+            );
+        });
+        choose(cx, handle, "refused-restore", Some(&backup));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                value(window, "import-replaces"),
+                "This replaces the library that couldn't be opened. It is kept in the previous folder, beside the new one."
+            );
+            window.click("import-confirm", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("library-error").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+        });
+        let kept = names(&data.join("previous"));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(bytes(&data.join("previous").join(&kept[0])), damaged);
+    }
+
+    #[gpui_kit::test]
+    fn a_restore_that_is_stopped_or_fails_leaves_the_library_and_no_workspace(
+        cx: &mut TestAppContext,
+    ) {
+        let (tmp, data, _) = own_library();
+        let backup = tmp.path().join("mine.sqlite");
+        backup_of(&data, &backup);
+        // What quitting at an earlier preview left goes with the next one.
+        std::fs::create_dir_all(data.join("work/restore-0")).unwrap();
+        std::fs::write(data.join("work/restore-0/restore.sqlite"), "a library").unwrap();
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        // Cancelled while it is read.
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.import = Some(super::Import {
+                    kind: super::Kind::Restore,
+                    step: super::Step::Choosing,
+                    cancel: Default::default(),
+                });
+                app.read_import(backup.clone(), window, cx);
+            });
+            window.render_frame(cx);
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!data.join("work").exists());
+        // A file where the old library would go stops the swap before anything moves.
+        std::fs::write(data.join("previous"), "in the way").unwrap();
+        restore(cx, handle, Some(&backup));
+        turn(cx, handle, |window, cx| window.click("import-confirm", cx));
+        turn(cx, handle, |window, cx| {
+            let said = window.find("import-error").label().unwrap().to_string();
+            assert!(
+                said.starts_with("The restore couldn't be finished."),
+                "{said}"
+            );
+            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert!(window.try_find("add-item").is_some(), "it is open again");
+            window.click("import-cancel", cx);
+        });
+        assert!(!data.join("work").exists());
+    }
+
+    #[gpui_kit::test]
+    fn backup_and_restore_work_from_the_keyboard_in_a_small_window_at_large_text(
+        cx: &mut TestAppContext,
+    ) {
+        let (tmp, data, _) = own_library();
+        let backup = tmp.path().join("mine.sqlite");
+        let (handle, _) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "open-backup", cx);
+            assert_eq!(
+                window.find("open-backup").label(),
+                Some("Backup & restore…")
+            );
+            assert!(window.find("text-larger").visible());
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "backup-create", cx);
+            window.press("enter", cx);
+        });
+        cx.simulate_new_path_selection(|_| Some(backup.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            for id in [
+                "backup-title",
+                "backup-create",
+                "backup-restore",
+                "backup-status",
+                "backup-done",
+            ] {
+                let bounds = window.find(id).bounds();
+                assert!(
+                    window.find(id).visible()
+                        && bounds.top() >= px(0.)
+                        && bounds.bottom() <= px(500.)
+                        && bounds.right() <= px(800.),
+                    "{id} {bounds:?}"
+                );
+            }
+            tab_to(window, "backup-restore", cx);
+            window.press("enter", cx);
+        });
+        cx.simulate_path_prompt_response(|_| Some(vec![backup.clone()]));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "import-confirm", cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("library-notice").is_some());
+            window.press("down", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("detail-title").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn help_offers_only_what_the_window_has(cx: &mut TestAppContext) {
+        let (tmp, data, _) = own_library();
+        for (folder, open) in [(data, true), (tmp.path().join("fresh"), false)] {
+            let (handle, _) = mount_source(cx, Source::Library(folder));
+            cx.run_until_parked();
+            turn(cx, handle, |window, cx| window.press("f1", cx));
+            turn(cx, handle, |window, _| {
+                let about = value(window, "help-about");
+                assert_eq!(about.contains("Import and Backup are in the sidebar"), open);
+                assert_eq!(about.contains("No library is open"), !open);
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_welcome_and_refusal_restore_buttons_can_be_reached_at_large_text(
+        cx: &mut TestAppContext,
+    ) {
+        let damaged = tempfile::tempdir().unwrap();
+        std::fs::write(damaged.path().join("library.sqlite"), vec![0xAB; 8192]).unwrap();
+        let fresh = tempfile::tempdir().unwrap();
+        for (ix, (folder, button)) in [
+            (fresh.path(), "welcome-restore"),
+            (damaged.path(), "refused-restore"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (handle, _) = mount_source(cx, Source::Library(folder.into()));
+            cx.run_until_parked();
+            cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+            // The text size is the app's, so the second window has it already.
+            for _ in 0..if ix == 0 { 6 } else { 0 } {
+                turn(cx, handle, |window, cx| window.click("text-larger", cx));
+            }
+            turn(cx, handle, |window, cx| tab_to(window, button, cx));
+            turn(cx, handle, |window, cx| {
+                let bounds = window.find(button).bounds();
+                assert!(window.find(button).visible(), "{button} {bounds:?}");
+                assert!(bounds.bottom() <= px(500.), "{button} {bounds:?}");
+                window.press("enter", cx);
+            });
+            cx.simulate_path_prompt_response(|_| None);
+            cx.run_until_parked();
+        }
     }
 }

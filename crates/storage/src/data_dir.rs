@@ -353,16 +353,28 @@ impl DataDir {
     }
 
     /// Validates a Rusty Media Scanner backup and stages a copy of it, ready to activate.
-    /// The user's file is only read and copied; it is never opened for writing.
+    /// The user's file is only read and copied; it is never opened for writing. The copy is a new
+    /// file, so a write-protected backup doesn't make a write-protected library.
     pub fn stage_restore(&self, backup: &Path, name: &str) -> Result<PathBuf, StorageError> {
         let info = validate_backup(backup)?;
         let workspace = self.workspace(name);
-        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&workspace).map_err(|e| match e.kind() {
+            // The backup was read, so this is about the library's folder.
+            std::io::ErrorKind::PermissionDenied => StorageError::ReadOnly(self.root.clone()),
+            _ => e.into(),
+        })?;
         let staged = workspace.join("restore.sqlite");
         if staged.exists() {
             return Err(StorageError::Exists(staged));
         }
-        std::fs::copy(backup, &staged)?;
+        let copied = std::fs::File::create_new(&staged).and_then(|mut copy| {
+            std::io::copy(&mut std::fs::File::open(backup)?, &mut copy)?;
+            copy.sync_all()
+        });
+        copied.map_err(|e| match StorageError::from(e) {
+            e if e.is_disk_full() => StorageError::DiskFull,
+            e => e,
+        })?;
         if validate_backup(&staged)?.sha256 != info.sha256 {
             return Err(StorageError::InvalidBackup(
                 "the backup changed while it was being copied".into(),
