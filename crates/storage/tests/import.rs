@@ -429,3 +429,71 @@ fn a_copy_that_changes_during_the_import_leaves_nothing_staged() {
     );
     nothing_staged(&workspace);
 }
+
+#[test]
+fn import_and_snapshot_errors_keep_paths_and_found_text_out_of_the_log() {
+    let path = || PathBuf::from("/Users/marker/backup.sqlite");
+    let sqlite = || rusqlite::Error::InvalidColumnName("marker".into());
+    for (error, expected) in [
+        (
+            ImportError::StagingExists(path()),
+            "a staging database already exists",
+        ),
+        (
+            ImportError::StagingCheck("marker".into()),
+            "the staging database failed its checks",
+        ),
+        (
+            ImportError::Storage(scanner_storage::StorageError::Exists(path())),
+            "the file already exists",
+        ),
+        (
+            ImportError::Sqlite(sqlite()),
+            "SQLite: a value or statement wasn't accepted",
+        ),
+        (
+            ImportError::Io(std::io::Error::other("marker")),
+            "input/output error: other error",
+        ),
+        (
+            ImportError::Snapshot(SnapshotError::Corrupt("marker".into())),
+            "the database is damaged",
+        ),
+        (
+            ImportError::Snapshot(SnapshotError::NotFlutter("marker".into())),
+            "not a MyMediaScanner database",
+        ),
+        (
+            ImportError::Snapshot(SnapshotError::Io(std::io::Error::other("marker"))),
+            "cannot read the file: other error",
+        ),
+        (
+            ImportError::Snapshot(SnapshotError::Sqlite(sqlite())),
+            "SQLite: a value or statement wasn't accepted",
+        ),
+        // These hold nothing of the user's, so the log has the whole message.
+        (
+            ImportError::Mismatch {
+                table: "media_items".into(),
+                missing: 1,
+                extra: 2,
+            },
+            "table media_items: 1 source rows are missing from the staging copy and 2 rows differ or are extra",
+        ),
+        (
+            ImportError::DiskFull,
+            "the disk is full; the import stopped and nothing was kept",
+        ),
+        (
+            ImportError::Snapshot(SnapshotError::NewerSchema { found: 30 }),
+            "the backup uses MyMediaScanner schema 30, newer than this build can import (up to 27)",
+        ),
+        (
+            ImportError::Snapshot(SnapshotError::RustDatabase),
+            "this is a Rusty Media Scanner database, not a MyMediaScanner backup",
+        ),
+    ] {
+        assert!(!error.for_log().contains("marker"), "{error:?}");
+        assert_eq!(error.for_log(), expected, "{error:?}");
+    }
+}

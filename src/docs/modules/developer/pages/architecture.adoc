@@ -102,7 +102,7 @@ Any failure after the staging file is created (a full disk, a cancellation or a 
 The operating system's "no space left on device" error is reported as `ImportError::DiskFull`, like SQLite's own full-disk error.
 
 The desktop app has a log (see <<Logging>>).
-Redaction rests on `Secret` having no `Display` and a redacted `Debug`, and on `StorageError::for_log`, which gives the log only an error code and fixed words, never a row value or the text an error quotes.
+Redaction rests on `Secret` having no `Display` and a redacted `Debug`, and on `StorageError::for_log`, `ImportError::for_log` and `SnapshotError::for_log`, which give the log only an error code and fixed words, never a row value or the text an error quotes.
 
 Nothing is written to `sync_log`, so pending sync state comes across unchanged.
 Foreign keys stay off in every connection that `open()` makes.
@@ -239,6 +239,17 @@ It refuses to guess, and moves nothing, if the active, staged and previous datab
 `DataDir::open()` is the single startup entry point: it recovers first, then opens.
 Without that, an activation stopped between its two renames would leave no active file, and opening would create an empty library.
 
+`DataDir::open_reporting()` is `open()` plus the `Recovery` outcome, so the window can say that a library was rolled forward or back.
+`open()` delegates to it.
+`DataDir::has_library()` says whether a data folder holds a library, and creates nothing.
+An activation journal counts: an interrupted activation is a library to recover, not a first run.
+
+`Database::close_shared(Arc<Database>, wait)` is for a database that other parts of the app still hold.
+It returns `SharedClose::Closed(result)` once every other holder has let go.
+If they do not within the wait, it returns `SharedClose::InUse(arc)` with the database still open.
+It blocks, so run it off the window's thread.
+Import and restore need it, because `activate` refuses a file that is not closed cleanly.
+
 The database stays on the rollback journal, so a cleanly closed database is one file, which the renames rely on.
 
 Non-secret settings live in `settings.json` in the data directory (`DataDir::settings()`), outside the database, so restoring a backup leaves them alone, as in MyMediaScanner.
@@ -325,7 +336,9 @@ The storage and domain crates do not log; the app logs where it handles a result
 The app logs its start (version, operating system, architecture and whether a library was given), a library opening (item and Trash counts), each item added or edited, each delete and each restore by item ID, and failures to open, read, search, add, edit, delete or restore.
 It never logs titles, barcodes, search text or other library values, secrets, or an error's full message, because SQLite quotes search text and values in its messages.
 The window still shows the full message.
-A failure is logged with `StorageError::for_log`, which has no catch-all arm, so a new error variant must decide what the log may say.
+A failure is logged with `StorageError::for_log`, `ImportError::for_log` or `SnapshotError::for_log`.
+None has a catch-all arm, so a new error variant must decide what the log may say.
+The import and snapshot forms never log a path or anything read from the backup, such as integrity output or table names, and an SQLite error logs only its code.
 
 Two limits are known.
 Warnings from GPUI and GPUI Kit are kept as they word them, apart from the home folder and line breaks.

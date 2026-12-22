@@ -60,6 +60,25 @@ pub enum ImportError {
     Io(#[from] std::io::Error),
 }
 
+impl ImportError {
+    /// The error for the log file, without paths or anything read from the backup. There is no
+    /// catch-all, so a new variant has to decide.
+    pub fn for_log(&self) -> String {
+        match self {
+            ImportError::Snapshot(e) => e.for_log(),
+            ImportError::StagingExists(_) => "a staging database already exists".into(),
+            ImportError::StagingCheck(_) => "the staging database failed its checks".into(),
+            ImportError::Storage(e) => e.for_log(),
+            ImportError::Sqlite(e) => crate::schema::sqlite_for_log(e),
+            ImportError::Io(e) => format!("input/output error: {}", e.kind()),
+            ImportError::SourceChanged
+            | ImportError::Mismatch { .. }
+            | ImportError::DiskFull
+            | ImportError::Cancelled => self.to_string(),
+        }
+    }
+}
+
 /// Controls for a long import. The defaults import with no progress reports and no cancellation.
 #[derive(Default)]
 pub struct ImportOptions<'a> {

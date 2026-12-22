@@ -26,4 +26,4 @@ pub use schema::{APPLICATION_ID, SCHEMA_VERSION, StorageError, open};
 pub use settings::{PostgresSettings, Settings, load_settings, save_settings};
 pub use snapshot::{SnapshotError, SnapshotReport, TableSummary, inspect_snapshot};
 pub use sync_log::{Entity, Operation};
-pub use worker::Database;
+pub use worker::{Database, SharedClose};
