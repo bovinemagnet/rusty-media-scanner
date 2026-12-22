@@ -1178,7 +1178,7 @@ impl CatalogueApp {
                     let what = if replaces {
                         let now = import::count(data.library_items() as u64, "item", "items");
                         format!(
-                            "This replaces the library that is open, with {now} in its collection. It is kept in the previous folder, beside the new one."
+                            "This replaces the library that is open, with {now} in its collection. The old one is kept in the previous folder, beside the new one."
                         )
                     } else {
                         "This becomes your library.".into()
