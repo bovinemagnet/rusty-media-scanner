@@ -1882,8 +1882,11 @@ impl CatalogueApp {
     }
 
     fn show_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let about = if self.table.read(cx).delegate().source.is_demo() {
+        let data = self.table.read(cx).delegate();
+        let about = if data.source.is_demo() {
             "This window uses synthetic demo data only. No user data is opened or changed."
+        } else if !data.can_add() {
+            "No library is open. The window says how to begin, or what went wrong."
         } else {
             "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash. Import and Backup are in the sidebar."
         };
@@ -1893,7 +1896,7 @@ impl CatalogueApp {
                 .child(
                     v_flex()
                         .gap_2()
-                        .child(Label::new(about).text_sm())
+                        .child(Label::new(about).id("help-about").text_sm())
                         .child(Label::new("⌘F / Ctrl+F: search the collection").text_sm())
                         .child(Label::new("F1: show this help").text_sm())
                         .child(Label::new("Esc: close this dialog").text_sm()),
@@ -6985,6 +6988,21 @@ mod tests {
         turn(cx, handle, |window, _| {
             assert!(window.try_find("detail-title").is_some());
         });
+    }
+
+    #[gpui_kit::test]
+    fn help_offers_only_what_the_window_has(cx: &mut TestAppContext) {
+        let (tmp, data, _) = own_library();
+        for (folder, open) in [(data, true), (tmp.path().join("fresh"), false)] {
+            let (handle, _) = mount_source(cx, Source::Library(folder));
+            cx.run_until_parked();
+            turn(cx, handle, |window, cx| window.press("f1", cx));
+            turn(cx, handle, |window, _| {
+                let about = value(window, "help-about");
+                assert_eq!(about.contains("Import and Backup are in the sidebar"), open);
+                assert_eq!(about.contains("No library is open"), !open);
+            });
+        }
     }
 
     #[gpui_kit::test]

@@ -256,6 +256,7 @@ The sidebar footer says "Your library" and has "Trash", "Import…" and "Backup�
 ** "Done" or kbd:[Esc] closes Trash.
 * *Failures:* if a change cannot be saved, the window says so ("The item couldn't be deleted: …", or "…restored: …") and nothing changes. The message appears above the results, with a "Dismiss" button, and in Trash while it is open. The failure is also written to the log, as described in <<The log>>, but without the full message.
 * The help dialog says: "You can add, edit, rate and delete items, and restore deleted ones from Trash. Import and Backup are in the sidebar."
+It says this only while a library is open; on a first run or for a refused library it says "No library is open. The window says how to begin, or what went wrong."
 * "Artist / Director" is MyMediaScanner's subtitle field.
 * A stored media type that the app does not know, such as the legacy `dvd`, is shown as Unknown.
 * If the library cannot be opened, the window shows the reason as an alert and the status bar says "Library unavailable".
