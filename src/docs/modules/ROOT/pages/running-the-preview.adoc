@@ -65,7 +65,7 @@ The window opens with 10,000 synthetic items.
 == Viewing an imported library
 
 The window can also show a real library.
-From the window you can <<import,import a MyMediaScanner backup>>, add an item by hand, edit an item, rate an item, delete an item and restore it from Trash. Nothing else can be changed from it yet.
+From the window you can <<import,import a MyMediaScanner backup>>, add an item by hand, edit an item, rate an item, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
 
 Start the app with a data folder:
 
@@ -97,10 +97,9 @@ IMPORTANT: In development, use `--demo` or `--data-dir`. A plain run opens your 
 A folder that holds no library shows a welcome screen.
 It says "Welcome to Rusty Media Scanner" and shows the folder, with your home folder written as `~`.
 It also says "Nothing is created until you choose how to begin."
-Press "Import from MyMediaScanner…" to <<import,import a backup>>, or "Start an empty library" to create an empty one.
+Press "Import from MyMediaScanner…" to <<import,import a backup>>, "Restore a backup…" to <<backup,restore one>>, or "Start an empty library" to create an empty one.
 An empty library then says "This library has no items yet."
-Restoring a backup will join this screen in a later slice.
-The status bar says "No library yet" until a library is created or imported.
+The status bar says "No library yet" until a library is created, imported or restored.
 An empty `--data-dir` folder behaves the same way.
 
 If the library cannot be created there, the reason replaces the welcome screen.
@@ -141,12 +140,57 @@ A replaced library is moved to the `previous` folder, beside the new one, and is
 If the swap fails, the dialog says why and the library is opened again.
 
 A file that can't be imported gets a heading and what to do, and nothing changes.
-This covers a file that isn't a MyMediaScanner backup, a Rusty Media Scanner library, and a backup that is incomplete (some changes are in a file beside it), damaged, from a newer or older MyMediaScanner, or unreadable.
+This covers a file that isn't a MyMediaScanner backup, a Rusty Media Scanner backup or library (use <<backup,Restore>> instead), and a backup that is incomplete (some changes are in a file beside it), damaged, from a newer or older MyMediaScanner, or unreadable.
 It also covers a full disk.
 
 Each import keeps a report, `work/import-<number>/import-report.json`, with counts, the backup's checksum and warnings.
 The working copy of the backup is removed.
 If the app crashes, or you quit at the preview, the next import clears what was left.
+
+[#backup]
+=== Backing up and restoring
+
+In an open library, press "Backup…" at the bottom of the sidebar.
+It opens the "Backup & restore" dialog.
+The demo, a first run and a library that couldn't be opened have no "Backup…" button.
+
+==== Back up
+
+. Press "Create backup…".
+. Choose where to save it in the system's save panel. The panel starts in your home folder and suggests a dated name in local time, `rusty-media-scanner-backup-YYYY-MM-DD-HHMMSS.sqlite`.
+. Wait while the app saves and checks the backup. The dialog can't be closed until it is done.
+. The dialog then says where the backup was saved.
+
+A backup is one file with the whole library.
+It is checked against the open library before it is kept.
+It never replaces a file, even if the system's panel offers to, so choose another name.
+It doesn't hold the settings (`settings.json`), the logs or your media files.
+
+==== Restore
+
+Start a restore in one of these places:
+
+* In the "Backup & restore" dialog, press "Restore from a backup file…".
+* On the welcome screen, press "Restore a backup…".
+* If the library file is damaged, press "Restore a backup…" on the screen that says so.
+
+The steps are then the same.
+
+. Choose the backup in the file panel.
+. The app copies it into the library's folder, then checks, opens and counts the copy. The backup file is only read.
+. Read the dialog. It gives the items in the collection, on the wishlist and in Trash, the file's name, and what will be replaced.
+. Press "Replace library", or "Restore" on a first run.
+
+The restored library opens at once.
+The replaced library is kept in the `previous` folder.
+Until you confirm, cancelling leaves nothing behind.
+
+A file that can't be restored gets a heading and what to do, and nothing changes.
+This covers a MyMediaScanner file (use <<import,"Import from MyMediaScanner">>), another application's file, a damaged or incomplete file, a backup from a newer version and a full disk.
+If the library's folder can't be written, the dialog says "The library's folder can't be written". The backup is not at fault.
+
+MyMediaScanner restores at its next start, and asks you to confirm before you choose the file.
+Rusty Media Scanner restores at once, and asks afterwards, when it can say what the file holds.
 
 === A library that cannot be opened
 
@@ -158,6 +202,10 @@ The window shows a heading and what to do in place of the list, and changes noth
 * "An interrupted import or restore couldn't be finished".
 * "The library couldn't be opened", followed by the error.
 
+If the library file is damaged, the heading is "The library couldn't be opened" or "The library couldn't be read".
+The screen then offers "Restore a backup…".
+The damaged library is kept in the `previous` folder when you <<backup,restore>> over it.
+
 === After an interrupted import or restore
 
 When the app starts, recovery finishes or undoes an interrupted import or restore.
@@ -167,7 +215,7 @@ A notice above the list says which, and has a "Dismiss" button:
 * "... has been undone. Your library is as it was."
 
 In this mode the window shows the items you own, as MyMediaScanner's collection does. Wishlist items and deleted items are not shown. These are absent: the demo label, the stress-test button, and the demo artwork. The "Add item" button is there, but it opens the library's own form (see below).
-The sidebar footer says "Your library" and has "Trash" and "Import…" buttons. The demo has no delete, no Trash and no import.
+The sidebar footer says "Your library" and has "Trash", "Import…" and "Backup…" buttons. The demo has no delete, Trash, import or backup.
 
 * The library is loaded once, in the background.
 * Search works as MyMediaScanner's collection search does. The search box hint is "Search collection…".
@@ -207,7 +255,7 @@ The sidebar footer says "Your library" and has "Trash" and "Import…" buttons. 
 ** A restored item is back in the collection and in search, and is logged for sync as an update with the whole row, as MyMediaScanner does.
 ** "Done" or kbd:[Esc] closes Trash.
 * *Failures:* if a change cannot be saved, the window says so ("The item couldn't be deleted: …", or "…restored: …") and nothing changes. The message appears above the results, with a "Dismiss" button, and in Trash while it is open. The failure is also written to the log, as described in <<The log>>, but without the full message.
-* The help dialog says: "You can add, edit, rate and delete items, and restore deleted ones from Trash."
+* The help dialog says: "You can add, edit, rate and delete items, and restore deleted ones from Trash. Import and Backup are in the sidebar."
 * "Artist / Director" is MyMediaScanner's subtitle field.
 * A stored media type that the app does not know, such as the legacy `dvd`, is shown as Unknown.
 * If the library cannot be opened, the window shows the reason as an alert and the status bar says "Library unavailable".
@@ -218,7 +266,7 @@ Demo rows are never shown in its place.
 The app writes a log to standard error, which is the terminal you ran `cargo run` from.
 Once a library opens, it also writes `logs/rusty-media-scanner.log` in the library folder, starting with a "log file started" line that gives the version.
 Before that, for example on the welcome screen, and for a library that cannot be opened, the log goes to standard error only, so nothing is written to that folder.
-On a first-run import, the file starts when the new library is moved into place.
+On a first-run import or restore, the file starts when the new library is moved into place.
 A new library logs "library created", and recovery logs "an interrupted activation was finished" or "undone".
 The demo writes no file.
 Times are UTC.
@@ -229,7 +277,8 @@ The log records:
 * a library opening, with the number of items and of Trash items;
 * each item added or edited, each delete and each restore, by item ID;
 * each import, with the backup's schema and counts only;
-* failures to open, read, search, add, edit, delete, restore or import;
+* each backup saved and each backup restored, with counts only;
+* failures to open, read, search, add, edit, delete, restore, import or back up;
 * where a panic happened (file and line);
 * warnings and errors from GPUI and GPUI Kit.
 
@@ -278,6 +327,12 @@ Addresses are not yet scrubbed of tokens or credentials; that comes with the HTT
 |kbd:[Enter] (in the import dialog)
 |Press the focused button. "Cancel" has the focus first, and only "Import" or "Replace library" imports.
 
+|kbd:[Enter] (in the restore dialog)
+|Press the focused button. Only "Restore" or "Replace library" restores.
+
+|kbd:[Enter] (in the Backup & restore dialog)
+|Press the focused button.
+
 |kbd:[Tab] (in the add-item dialog)
 |Move between the fields and buttons. In a library's description box, it leaves the box.
 
@@ -285,9 +340,10 @@ Addresses are not yet scrubbed of tokens or credentials; that comes with the HTT
 |Add the item, or show what needs correcting. In a library's form it saves from a one-line box and presses a focused button; in the description it starts a new line.
 
 |kbd:[Esc]
-|Close the help dialog, the add-item or edit form, or the import dialog.
+|Close the help dialog, the add-item or edit form, the Backup & restore dialog, or the import or restore dialog.
 In the add-item or edit form, nothing is saved.
-In the import dialog, nothing is imported; it can't be closed during the swap.
+In the import or restore dialog, the library isn't changed; it can't be closed during the swap.
+The Backup & restore dialog can't be closed while a backup is being chosen or saved.
 |===
 
 The help dialog also lists Ctrl+F for search.

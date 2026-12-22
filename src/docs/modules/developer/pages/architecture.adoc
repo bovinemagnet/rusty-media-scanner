@@ -29,7 +29,7 @@ The domain crate still has no dependencies.
 
 `scanner-storage` (`crates/storage`)::
 The SQLite layer, added when Phase 1 started, and the only crate that depends on SQLite.
-It uses `rusqlite` 0.43.0, pinned with `=`, with the `bundled` feature (SQLite 3.54.1 compiled in, with FTS5) and the `backup` feature (the online backup API, for later work).
+It uses `rusqlite` 0.43.0, pinned with `=`, with the `bundled` feature (SQLite 3.54.1 compiled in, with FTS5) and the `backup` feature (the online backup API, which `backup_to` uses).
 `scanner_storage::open(path)` opens or creates a Rusty Media Scanner database and applies pending migrations inside one transaction.
 Rust schema version 1 (`crates/storage/migrations/0001_initial.sql`) is MyMediaScanner's schema 27 unchanged: 19 tables, the FTS5 table `media_items_fts`, 4 triggers that keep it in step, and 13 indexes.
 
@@ -206,6 +206,9 @@ A test checks that it never names MyMediaScanner.
 
 `DataDir::import` imports a MyMediaScanner backup into a workspace, and `import_with` does the same with `ImportOptions`.
 `DataDir::stage_restore` validates a Rusty Media Scanner backup and copies it into a workspace, and the user's file is only read and copied.
+The copy is a new file, so a write-protected backup doesn't make a write-protected library.
+If the library's folder can't be written, it returns `StorageError::ReadOnly`, so the window says "The library's folder can't be written" and doesn't blame the backup.
+`preview_restore(staged)` then opens the copy, which migrates an older one before the swap, and counts its items.
 Both then go through the same activation.
 An import also writes `import-report.json` beside the staging database: the Flutter schema, the checksum, the size, the row and soft-delete counts of each table, and the warnings.
 It holds counts only, with no row data and no secrets.
@@ -256,7 +259,7 @@ An activation journal counts: an interrupted activation is a library to recover,
 It returns `SharedClose::Closed(result)` once every other holder has let go.
 If they do not within the wait, it returns `SharedClose::InUse(arc)` with the database still open.
 It blocks, so run it off the window's thread.
-Import needs it, and so will restore from the window, which is not built yet, because `activate` refuses a file that is not closed cleanly.
+Import and restore from the window need it, because `activate` refuses a file that is not closed cleanly.
 
 The database stays on the rollback journal, so a cleanly closed database is one file, which the renames rely on.
 
@@ -277,9 +280,10 @@ Writes are atomic: a temporary file, synced, then renamed.
 The GPUI composition root and user interface.
 `app.rs` holds `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), and the UI tests.
 `collection_table.rs` holds `CollectionRows`, the table delegate, and `Source`, which says where the rows come from: `Demo { count }` or `Library(path)`.
-`import.rs` imports a MyMediaScanner backup from the window. `import::read` clears abandoned workspaces, then runs `DataDir::import_with` and `preview_import` in `work/import-<milliseconds>/`, on the background executor, while the library stays open. A failure or cancellation discards the workspace, and the data folder too if the import made it. `import::failure`, `items` and `notes` word the refusals and the preview.
-`CatalogueApp` drives it with `choose_import` (the file panel), `read_import`, `open_import_dialog`, `cancel_import` and `confirm_import`. Cancelling works until the swap starts. Enter never imports unless "Import" or "Replace library" has the focus.
-`CollectionRows::replace_library` does the swap. It takes the database back, so that no more work is given it, and holds off `load`. It retries `Database::close_shared` without blocking for up to 10 seconds, so that a change under way can finish. Then it runs `DataDir::swap_in` and loads. If closing or the swap fails, the old library is opened again. It is meant to be shared with restore, which is not built yet.
+`import.rs` brings a library in from the window. Import and restore share one dialog and flow, told apart by `import::Kind`, and the element IDs are `import-*` for both. `import::read` clears abandoned workspaces, then works in `work/import-<milliseconds>/` or `work/restore-<milliseconds>/`, on the background executor, while the library stays open. An import runs `DataDir::import_with` and `preview_import`; a restore runs `DataDir::stage_restore` and `preview_restore`. A failure or cancellation discards the workspace, and the data folder too if it was made for this. A finished restore discards its workspace; a finished import keeps its report. `import::failure`, `items` and `notes` word the refusals and the preview.
+`backup.rs` holds the steps of a backup, the suggested file name and the words for a failure. `CatalogueApp::open_backup` draws the "Backup & restore" dialog, `choose_backup` shows the save panel, and `CollectionRows::back_up` runs `backup_to` on the database worker from the background executor.
+`CatalogueApp` drives it with `choose_import` (the file panel), `read_import`, `open_import_dialog`, `cancel_import` and `confirm_import`. Cancelling works until the swap starts. Enter never imports or restores unless "Import", "Restore" or "Replace library" has the focus.
+`CollectionRows::replace_library` does the swap. It takes the database back, so that no more work is given it, and holds off `load`. It retries `Database::close_shared` without blocking for up to 10 seconds, so that a change under way can finish. Then it runs `DataDir::swap_in` and loads. If closing or the swap fails, the old library is opened again. Import and restore both use it.
 The genre list for the filters dialog is worked out with the rows on the background executor, never in `render`.
 `media_items::summaries` reads `genres` as the strings of a JSON array; anything else, including invalid JSON, reads as none.
 `CollectionRows::sort_by` sorts from the sort menu and `set_text_scale` rescales the columns.
@@ -297,7 +301,7 @@ A failure goes to `CollectionRows::write_failure`, and the window shows it. Afte
 `item_form.rs` holds the form for a library's items. `CatalogueApp::open_form` opens it for an add or, through `edit_item`, an edit, and `save_form` validates it (a title is needed, and the year must be a number or empty) and saves it. `media_items::metadata` reads the item, `media_items::edit` writes only the changed fields, and `media_items::add_by_hand` adds an item with a `MANUAL-` barcode. Each change is logged for sync, and a failure leaves the form open.
 The detail panel reads `media_items::details` in the background when the selection changes, and again each time the library is read. The panel never shows one item's details beside another's title. A failure is an alert in the panel, logged by item ID. The star buttons send `Change::Rate`, and the app logs "item rated" with the item ID.
 `CatalogueApp::confirm_delete` opens the question, and `open_trash` opens the Trash dialog. The `DeleteItem` action is bound to Delete and Backspace in the `DataTable` and grid key contexts only.
-GPUI Kit's dialogs take Enter for themselves, so Enter on Cancel would confirm. A `NoAction` binding for Enter in the `DialogButtons` key context, set on the delete question's buttons, the import dialog's buttons and the Trash list, lets the focused button have it (`DIALOG_BUTTONS` in `app.rs`).
+GPUI Kit's dialogs take Enter for themselves, so Enter on Cancel would confirm. A `NoAction` binding for Enter in the `DialogButtons` key context, set on the delete question's buttons, the import and restore dialog's buttons, the Backup & restore dialog and the Trash list, lets the focused button have it (`DIALOG_BUTTONS` in `app.rs`).
 `collection_grid.rs` holds `CollectionGrid`, the second view over the same table state: it reads the delegate's rows and query and the table's selection, so both views stay in step.
 Switching is `CatalogueApp::show_as_grid`, and `results_focus` gives the focus handle of the view on show, so focus never stays on the view that went away.
 The column count depends on the space the grid gets, so the list is built inside a `canvas` prepaint, as Flutter's `SliverGridDelegateWithMaxCrossAxisExtent` works it out (cards up to 200 px wide, 12 px gaps, a ratio of 0.65). Only the rows in view are drawn, through `uniform_list`.
@@ -306,8 +310,8 @@ The arrow keys, Home, End, Page Up, Page Down and Esc are handled in the `Collec
 `icons.rs` holds `AppAssets`, which adds the icons the app needs (`ImageOff`, `LayoutGrid` and `Rows3`) to GPUI Kit's default bundle. An icon that is not bundled draws as nothing and gives no error in the window, so a unit test checks each icon the app draws.
 `demo.rs` generates synthetic data.
 `main.rs` chooses the `Source`: `--demo` gives the demo, `--data-dir DIR` that folder's library, and no argument the default folder (`default_data_dir()`). Anything else is an error on standard error.
-`CollectionRows::load` checks `DataDir::has_library` first. A folder without a library gives `first_run`, and the welcome screen (`CatalogueApp::welcome`) offers "Import from MyMediaScanner…" and "Start an empty library", which calls `start_empty`. Nothing is kept until you start an empty library or confirm an import.
-`open_failure` turns a `StorageError` into a `Failure` with a heading and what to do, which the window draws in place of the list (`refused`); it never falls back to demo rows. A failed "Start an empty library" clears `first_run`, so its reason replaces the welcome screen. When recovery finished or undid an interrupted activation, a `notice` is shown above the list until dismissed.
+`CollectionRows::load` checks `DataDir::has_library` first. A folder without a library gives `first_run`, and the welcome screen (`CatalogueApp::welcome`) offers "Import from MyMediaScanner…", "Restore a backup…" and "Start an empty library", which calls `start_empty`. Nothing is kept until you start an empty library or confirm an import or restore.
+`open_failure` turns a `StorageError` into a `Failure` with a heading and what to do, which the window draws in place of the list (`refused`); it never falls back to demo rows. When `StorageError::is_damaged` says the file is damaged, `Failure.restore` is set and the screen offers "Restore a backup…". A failed "Start an empty library" clears `first_run`, so its reason replaces the welcome screen. When recovery finished or undid an interrupted activation, a `notice` is shown above the list until dismissed.
 `apps/desktop` now depends on `scanner-storage`, and `scanner-storage` depends on `scanner-domain` for `MediaSummary`.
 
 .Crate dependencies
@@ -347,7 +351,7 @@ The storage and domain crates do not log; the app logs where it handles a result
 * If the file can't be created or written, the app carries on with standard error only.
 * A panic hook logs the source place (file and line) of a panic. The panic message goes to standard error only, because it can quote a value.
 
-The app logs its start (version, operating system, architecture and whether a library was given), a library opening (item and Trash counts), each item added or edited, each delete and each restore by item ID, each import (schema and counts only), and failures to open, read, search, add, edit, delete, restore or import.
+The app logs its start (version, operating system, architecture and whether a library was given), a library opening (item and Trash counts), each item added or edited, each delete and each restore by item ID, each import (schema and counts only), each backup saved and restored (counts only), and failures to open, read, search, add, edit, delete, restore, import or back up.
 It never logs titles, barcodes, search text or other library values, secrets, or an error's full message, because SQLite quotes search text and values in its messages.
 The window still shows the full message.
 A failure is logged with `StorageError::for_log`, `ImportError::for_log` or `SnapshotError::for_log`.

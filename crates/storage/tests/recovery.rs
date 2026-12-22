@@ -227,7 +227,7 @@ fn a_staged_restore_is_opened_and_counted_before_anything_is_swapped() {
     conn.execute_batch(
         "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);
          INSERT INTO schema_migrations VALUES (1, 'one', 1);
-         CREATE TABLE media_items (id TEXT);",
+         CREATE TABLE media_items (id TEXT, deleted INTEGER, ownership_status TEXT);",
     )
     .unwrap();
     conn.pragma_update(None, "application_id", APPLICATION_ID)

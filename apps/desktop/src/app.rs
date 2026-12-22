@@ -1885,7 +1885,7 @@ impl CatalogueApp {
         let about = if self.table.read(cx).delegate().source.is_demo() {
             "This window uses synthetic demo data only. No user data is opened or changed."
         } else {
-            "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash."
+            "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash. Import and Backup are in the sidebar."
         };
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
@@ -6785,6 +6785,43 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_backup_dialog_keeps_apart_from_an_edit_and_from_an_import(cx: &mut TestAppContext) {
+        let (_tmp, data, _) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        // An edit still being read doesn't open over it.
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.table.clone().update(cx, |table, cx| {
+                    table.set_selected_row(0, cx);
+                });
+                app.edit_item(window, cx);
+                assert!(app.opening.is_some());
+                app.open_backup(window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("form-dialog-title").is_none());
+            assert!(window.try_find("backup-title").is_some());
+            window.click("backup-done", cx);
+        });
+        // Nor does it open while a file is being chosen for an import.
+        turn(cx, handle, |window, cx| window.click("open-import", cx));
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("backup-title").is_none());
+        });
+        cx.simulate_path_prompt_response(|_| None);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("backup-title").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_damaged_library_can_be_replaced_by_a_backup_and_is_kept(cx: &mut TestAppContext) {
         let (tmp, data, _) = own_library();
         let backup = tmp.path().join("mine.sqlite");
@@ -6792,11 +6829,16 @@ mod tests {
         let library = data.join("library.sqlite");
         let healthy = bytes(&library);
         // The other refusals have their own way out, and restoring isn't it.
-        for harm in ["newer", "foreign"] {
-            if harm == "newer" {
-                newer_schema(&library);
-            } else {
-                std::fs::copy(FLUTTER_27, &library).unwrap();
+        for harm in ["newer", "foreign", "a folder in its place"] {
+            match harm {
+                "newer" => newer_schema(&library),
+                "foreign" => {
+                    std::fs::copy(FLUTTER_27, &library).unwrap();
+                }
+                _ => {
+                    std::fs::remove_file(&library).unwrap();
+                    std::fs::create_dir(&library).unwrap();
+                }
             }
             let (handle, _) = mount_source(cx, Source::Library(data.clone()));
             cx.run_until_parked();
@@ -6804,6 +6846,9 @@ mod tests {
                 assert!(window.try_find("library-error").is_some());
                 assert!(window.try_find("refused-restore").is_none(), "{harm}");
             });
+            if library.is_dir() {
+                std::fs::remove_dir(&library).unwrap();
+            }
             std::fs::write(&library, &healthy).unwrap();
         }
         let damaged = vec![0xAB; 8192];

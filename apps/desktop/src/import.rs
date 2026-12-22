@@ -528,6 +528,25 @@ mod tests {
         assert!(data.exists());
     }
     #[test]
+    fn a_restore_cancelled_while_it_was_read_leaves_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (own, backup) = (tmp.path().join("own"), tmp.path().join("mine.sqlite"));
+        let database = DataDir::new(&own).open().unwrap();
+        let to = backup.clone();
+        database
+            .call(move |conn| scanner_storage::backup_to(conn, &to))
+            .unwrap();
+        database.close().unwrap();
+        let data = tmp.path().join("data");
+        assert!(matches!(
+            read(Kind::Restore, &data, &backup, 1, &AtomicBool::new(true)),
+            Err(ImportError::Cancelled)
+        ));
+        assert!(!data.exists());
+        assert!(read(Kind::Restore, &data, &backup, 2, &AtomicBool::new(false)).is_ok());
+    }
+
+    #[test]
     fn a_full_disk_or_a_protected_folder_is_said_plainly_for_a_restore_too() {
         let failure = |e| failure(Kind::Restore, &ImportError::Storage(e));
         let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
@@ -537,5 +556,8 @@ mod tests {
         let protected = failure(StorageError::ReadOnly("/private".into()));
         assert_eq!(protected.title, "The library's folder can't be written");
         assert!(!protected.message.contains("/private"));
+        let damaged = failure(StorageError::InvalidBackup("page 3\npage 4".into()));
+        assert!(damaged.message.contains("page 3. "));
+        assert!(!damaged.message.contains("page 4"));
     }
 }

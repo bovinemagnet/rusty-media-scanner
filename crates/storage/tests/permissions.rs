@@ -134,6 +134,31 @@ fn a_read_only_data_directory_fails_activation_and_changes_nothing() {
 }
 
 #[test]
+fn a_restore_into_a_read_only_data_directory_blames_the_folder_not_the_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = tmp.path().join("own");
+    std::fs::create_dir(&own).unwrap();
+    let source = library(&own, "Kind of Blue");
+    let backup = tmp.path().join("mine.backup");
+    let db = source.open().unwrap();
+    let dest = backup.clone();
+    db.call(move |c| backup_to(c, &dest).unwrap());
+    db.close().unwrap();
+    let data = tmp.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let dir = DataDir::new(&data);
+    {
+        let _mode = Unwritable::set(&data);
+        let result = dir.stage_restore(&backup, "restore");
+        assert!(
+            matches!(result, Err(StorageError::ReadOnly(ref p)) if *p == data),
+            "{result:?}"
+        );
+    }
+    assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
+}
+
+#[test]
 fn a_backup_into_a_read_only_folder_fails_cleanly() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = library(tmp.path(), "Kind of Blue");

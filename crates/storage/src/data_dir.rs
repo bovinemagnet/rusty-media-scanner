@@ -358,7 +358,11 @@ impl DataDir {
     pub fn stage_restore(&self, backup: &Path, name: &str) -> Result<PathBuf, StorageError> {
         let info = validate_backup(backup)?;
         let workspace = self.workspace(name);
-        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&workspace).map_err(|e| match e.kind() {
+            // The backup was read, so this is about the library's folder.
+            std::io::ErrorKind::PermissionDenied => StorageError::ReadOnly(self.root.clone()),
+            _ => e.into(),
+        })?;
         let staged = workspace.join("restore.sqlite");
         if staged.exists() {
             return Err(StorageError::Exists(staged));
