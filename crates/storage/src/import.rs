@@ -1,11 +1,14 @@
 //! Staging import of a Flutter (MyMediaScanner) backup into a new Rust database (P1.4, steps 1–4).
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use crate::snapshot::{FTS_TABLE, immutable_uri, sha256_hex, tables};
-use crate::{SnapshotError, SnapshotReport, StorageError, inspect_snapshot};
+use crate::snapshot::{
+    FTS_TABLE, hash_file, immutable_uri, inspect_snapshot_with, read_file, tables,
+};
+use crate::{Cancel, SnapshotError, SnapshotReport, StorageError};
 
 /// File names inside a migration workspace.
 pub const SOURCE_COPY: &str = "source.sqlite";
@@ -82,8 +85,8 @@ impl ImportError {
 /// Controls for a long import. The defaults import with no progress reports and no cancellation.
 #[derive(Default)]
 pub struct ImportOptions<'a> {
-    /// Checked between tables; when set, the import stops with `ImportError::Cancelled`.
-    pub cancel: Option<&'a std::sync::atomic::AtomicBool>,
+    /// Looked at throughout; once set, the import stops with `ImportError::Cancelled`.
+    pub cancel: Cancel,
     /// Called after each table is copied with (tables done, tables in total).
     pub progress: Option<&'a dyn Fn(usize, usize)>,
     /// Test hook: SQLite's `max_page_count` for the staging file, to make a full disk happen on demand.
@@ -114,7 +117,17 @@ pub fn import_snapshot_with(
     workspace: &Path,
     options: &ImportOptions,
 ) -> Result<ImportReport, ImportError> {
-    let snapshot = inspect_snapshot(source)?;
+    let imported = import_unless_stopped(source, workspace, options);
+    options.cancel.or_stopped(imported, ImportError::Cancelled)
+}
+
+fn import_unless_stopped(
+    source: &Path,
+    workspace: &Path,
+    options: &ImportOptions,
+) -> Result<ImportReport, ImportError> {
+    let cancel = &options.cancel;
+    let snapshot = inspect_snapshot_with(source, cancel)?;
     let staging = workspace.join(STAGING);
     if staging.exists() {
         return Err(ImportError::StagingExists(staging));
@@ -124,8 +137,10 @@ pub fn import_snapshot_with(
     let partial = workspace.join(format!("{STAGING}.partial"));
     let journal = PathBuf::from(format!("{}-journal", partial.display()));
     let attempt = || -> Result<ImportReport, ImportError> {
-        std::fs::copy(source, &copy)?;
-        if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
+        let mut to = std::fs::File::create(&copy)?;
+        read_file(source, cancel, |part| to.write_all(part))?;
+        drop(to);
+        if hash_file(&copy, cancel)?.sha256 != snapshot.sha256 {
             return Err(ImportError::SourceChanged);
         }
         for stale in [&partial, &journal] {
@@ -135,7 +150,7 @@ pub fn import_snapshot_with(
         }
         let (copied, relationship_warnings) = build_staging(&partial, &copy, options)?;
         // The checksum and the report come before the rename, so a failure in either leaves nothing staged.
-        if sha256_hex(&std::fs::read(&copy)?) != snapshot.sha256 {
+        if hash_file(&copy, cancel)?.sha256 != snapshot.sha256 {
             return Err(ImportError::SourceChanged);
         }
         let report = ImportReport {
@@ -182,6 +197,7 @@ fn build_staging(
     options: &ImportOptions,
 ) -> Result<(Vec<CopiedTable>, Vec<String>), ImportError> {
     let mut conn = crate::open(partial)?;
+    options.cancel.watch(&mut conn)?;
     if let Some(pages) = options.page_limit {
         let _: i64 = conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |r| {
             r.get(0)
@@ -208,10 +224,7 @@ fn build_staging(
         if let Some(report) = options.progress {
             report(done + 1, tables.len());
         }
-        if options
-            .cancel
-            .is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst))
-        {
+        if options.cancel.is_set() {
             return Err(ImportError::Cancelled);
         }
     }

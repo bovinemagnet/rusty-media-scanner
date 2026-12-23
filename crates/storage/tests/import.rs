@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::{Connection, types::Value};
 use scanner_storage::{
@@ -368,10 +370,10 @@ fn an_import_reports_bounded_progress_and_can_be_cancelled() {
     assert_eq!(seen.last(), Some(&(19, 19)));
     assert!(seen.windows(2).all(|w| w[0].0 < w[1].0));
 
-    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancel = Arc::new(AtomicBool::new(false));
     let stop_after_three = |done: usize, _| {
         if done == 3 {
-            cancel.store(true, std::sync::atomic::Ordering::SeqCst)
+            cancel.store(true, Ordering::SeqCst)
         }
     };
     let workspace = dir.path().join("b");
@@ -379,7 +381,7 @@ fn an_import_reports_bounded_progress_and_can_be_cancelled() {
         &backup(dir.path()),
         &workspace,
         &ImportOptions {
-            cancel: Some(&cancel),
+            cancel: cancel.clone().into(),
             progress: Some(&stop_after_three),
             ..Default::default()
         },

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use scanner_storage::{
-    Attention, DataDir, ImportError, ImportOptions, ImportPreview, ImportReport, ItemCounts,
-    SnapshotError, StorageError, preview_import, preview_restore,
+    Attention, Cancel, DataDir, ImportError, ImportOptions, ImportPreview, ImportReport,
+    ItemCounts, SnapshotError, StorageError, preview_import_with, preview_restore_with,
 };
 
 use crate::collection_table::Failure;
@@ -135,7 +135,7 @@ pub fn read(
     folder: &Path,
     backup: &Path,
     stamp: i64,
-    cancel: &AtomicBool,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<Staged, ImportError> {
     let dir = DataDir::new(folder);
     for kind in [Kind::Import, Kind::Restore] {
@@ -150,13 +150,14 @@ pub fn read(
     };
     let staged = match kind {
         Kind::Import => read_import(&dir, backup, &workspace, cancel),
-        Kind::Restore => read_restore(&dir, backup, &workspace).map_err(ImportError::Storage),
+        Kind::Restore => read_restore(&dir, backup, &workspace, &cancel.clone().into())
+            .map_err(ImportError::Storage),
     };
-    // Cancelled too late for the reading to notice.
-    let staged = staged.and_then(|staged| match cancel.load(Ordering::SeqCst) {
+    // Whether it stopped, failed or had just finished.
+    let staged = match cancel.load(Ordering::SeqCst) {
         true => Err(ImportError::Cancelled),
-        false => Ok(staged),
-    });
+        false => staged,
+    };
     if staged.is_err() {
         workspace.discard();
     }
@@ -167,14 +168,14 @@ fn read_import(
     dir: &DataDir,
     backup: &Path,
     workspace: &Workspace,
-    cancel: &AtomicBool,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<Staged, ImportError> {
     let options = ImportOptions {
-        cancel: Some(cancel),
+        cancel: cancel.clone().into(),
         ..Default::default()
     };
     let report = dir.import_with(backup, &workspace.name, &options)?;
-    let preview = preview_import(&report.staging, None)?;
+    let preview = preview_import_with(&report.staging, None, &options.cancel)?;
     Ok(Staged {
         items: preview.items,
         notes: notes(&report, &preview),
@@ -188,11 +189,12 @@ fn read_restore(
     dir: &DataDir,
     backup: &Path,
     workspace: &Workspace,
+    cancel: &Cancel,
 ) -> Result<Staged, StorageError> {
-    let file = dir.stage_restore(backup, &workspace.name)?;
+    let file = dir.stage_restore_with(backup, &workspace.name, cancel)?;
     let name = backup.file_name().unwrap_or_default().to_string_lossy();
     Ok(Staged {
-        items: preview_restore(&file)?,
+        items: preview_restore_with(&file, cancel)?,
         notes: vec![format!("From {name}.")],
         flutter: None,
         file,
@@ -464,7 +466,7 @@ mod tests {
         let mut report = DataDir::new(tmp.path().join("data"))
             .import(&backup(tmp.path()), "import-1")
             .unwrap();
-        let mut preview = preview_import(&report.staging, None).unwrap();
+        let mut preview = scanner_storage::preview_import(&report.staging, None).unwrap();
         assert_eq!(
             items(&preview.items),
             "6 items in the collection, 1 on the wishlist and 1 in Trash."
@@ -497,34 +499,38 @@ mod tests {
         );
     }
 
+    fn flag(set: bool) -> Arc<AtomicBool> {
+        Arc::new(AtomicBool::new(set))
+    }
+
     #[test]
     fn a_cancelled_or_refused_read_leaves_nothing_even_where_there_was_no_folder() {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         let backup = backup(tmp.path());
-        let read = |backup: &Path, stamp, cancel: &AtomicBool| {
-            read(Kind::Import, &data, backup, stamp, cancel)
+        let read = |backup: &Path, stamp, cancel: bool| {
+            read(Kind::Import, &data, backup, stamp, &flag(cancel))
         };
-        read(&backup, 1, &AtomicBool::new(false)).unwrap().discard();
+        read(&backup, 1, false).unwrap().discard();
         assert!(!data.exists());
         assert!(matches!(
-            read(&backup, 2, &AtomicBool::new(true)),
+            read(&backup, 2, true),
             Err(ImportError::Cancelled)
         ));
         assert!(!data.exists());
         std::fs::write(&backup, "not a database").unwrap();
-        assert!(read(&backup, 3, &AtomicBool::new(false)).is_err());
+        assert!(read(&backup, 3, false).is_err());
         assert!(!data.exists());
         // What quitting at an earlier preview left goes with the next import, even a refused one.
         let abandoned = data.join("work/import-0");
         std::fs::create_dir_all(&abandoned).unwrap();
         std::fs::write(abandoned.join("staging.sqlite"), "a whole library").unwrap();
-        assert!(read(&backup, 5, &AtomicBool::new(false)).is_err());
+        assert!(read(&backup, 5, false).is_err());
         assert!(!data.join("work").exists());
         std::fs::remove_dir(&data).unwrap();
         // A folder that was already there stays.
         std::fs::create_dir(&data).unwrap();
-        assert!(read(&backup, 4, &AtomicBool::new(false)).is_err());
+        assert!(read(&backup, 4, false).is_err());
         assert!(data.exists());
     }
     #[test]
@@ -539,11 +545,19 @@ mod tests {
         database.close().unwrap();
         let data = tmp.path().join("data");
         assert!(matches!(
-            read(Kind::Restore, &data, &backup, 1, &AtomicBool::new(true)),
+            read(Kind::Restore, &data, &backup, 1, &flag(true)),
             Err(ImportError::Cancelled)
         ));
         assert!(!data.exists());
-        assert!(read(Kind::Restore, &data, &backup, 2, &AtomicBool::new(false)).is_ok());
+        assert!(read(Kind::Restore, &data, &backup, 2, &flag(false)).is_ok());
+        // It stops before it has judged the file, not after.
+        std::fs::write(&backup, "not a database").unwrap();
+        for kind in [Kind::Import, Kind::Restore] {
+            assert!(matches!(
+                read(kind, &data, &backup, 3, &flag(true)),
+                Err(ImportError::Cancelled)
+            ));
+        }
     }
 
     #[test]

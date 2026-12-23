@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -360,19 +361,19 @@ fn cancel(kind: Kind, points: u32, folder: &Path) -> String {
         Kind::Import => "import.sqlite",
         Kind::Restore => "restore.sqlite",
     });
-    let read = |stamp, cancel: &AtomicBool| import::read(kind, folder, &backup, stamp, cancel);
+    let read = |stamp, cancel: &Arc<AtomicBool>| import::read(kind, folder, &backup, stamp, cancel);
     let mut whole = Duration::ZERO;
     // The first only brings the files into the system's cache, where the others find them.
     for _ in 0..2 {
         let start = Instant::now();
-        let staged = read(0, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{e}"));
+        let staged = read(0, &Arc::default()).unwrap_or_else(|e| panic!("{e}"));
         whole = start.elapsed();
         staged.discard();
     }
     let (mut at, mut late) = (Vec::new(), Vec::new());
     for ix in 0..points {
         let after = whole * ix / points;
-        let flag = AtomicBool::new(false);
+        let flag = Arc::<AtomicBool>::default();
         let (read, ended, cancelled) = std::thread::scope(|scope| {
             let cancelled = scope.spawn(|| {
                 std::thread::sleep(after);

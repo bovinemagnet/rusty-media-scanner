@@ -82,7 +82,7 @@ const LAST: [&str; 16] = [
 ];
 
 /// Writes the library through the storage crate, so the index is filled as it is for a real one.
-fn make(count: usize, folder: &Path) {
+pub fn make(count: usize, folder: &Path) {
     let folder = DataDir::new(folder);
     assert!(!folder.has_library(), "the folder has a library already");
     let database = folder.open().expect("the library opens");

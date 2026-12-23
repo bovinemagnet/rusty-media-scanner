@@ -4,6 +4,8 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+use crate::Cancel;
+
 /// `PRAGMA application_id` of a Rusty Media Scanner database ("RMS1"). Flutter's databases use 0.
 pub const APPLICATION_ID: i32 = 0x524D_5331;
 /// The newest Rust schema version this build can open.
@@ -31,6 +33,8 @@ pub enum StorageError {
     DiskFull,
     #[error("{0} can't be written (check its permissions); it was not opened")]
     ReadOnly(std::path::PathBuf),
+    #[error("stopped as asked; nothing was changed")]
+    Cancelled,
     #[error("activation refused: {0}")]
     Activation(String),
     #[error("activation stopped at {0:?} (test failpoint)")]
@@ -61,6 +65,7 @@ impl StorageError {
             | StorageError::ForeignApplication(_)
             | StorageError::NewerSchema { .. }
             | StorageError::DiskFull
+            | StorageError::Cancelled
             | StorageError::Interrupted(_)
             | StorageError::NewerSettings(_) => self.to_string(),
         }
@@ -122,11 +127,16 @@ const MIGRATIONS: &[(u32, &str, &str)] = &[
 /// Anything else is refused before a single write: a Flutter database (application id 0 with
 /// tables) goes through the importer, never an in-place conversion.
 pub fn open(path: &Path) -> Result<Connection, StorageError> {
+    open_with(path, &Cancel::default())
+}
+
+/// `open`, with statements that fail once `cancel` says stop. Migrations are undone then.
+pub(crate) fn open_with(path: &Path, cancel: &Cancel) -> Result<Connection, StorageError> {
     // A writable file in a read-only folder fails on the first write, because SQLite can't create its
     // journal. SQLite reports that differently per platform (READONLY_DIRECTORY on macOS, CANTOPEN on
     // Windows), so after one of those errors check the folder itself. Other errors (a damaged file)
     // are reported as they are, even in a read-only folder.
-    open_checked(path).map_err(|e| match (&e, path.parent()) {
+    open_checked(path, cancel).map_err(|e| match (&e, path.parent()) {
         (StorageError::Sqlite(s), Some(dir))
             if matches!(
                 s.sqlite_error_code(),
@@ -155,8 +165,9 @@ fn folder_is_writable(dir: &Path) -> bool {
     }
 }
 
-fn open_checked(path: &Path) -> Result<Connection, StorageError> {
+fn open_checked(path: &Path, cancel: &Cancel) -> Result<Connection, StorageError> {
     let mut conn = Connection::open(path)?;
+    cancel.watch(&mut conn)?;
     let application_id: i32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let objects: i64 = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
     match application_id {
