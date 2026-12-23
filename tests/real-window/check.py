@@ -329,6 +329,33 @@ RESTORE_FIRST_STEPS = [
     ("find id:library-notice", {"label": "Restored 6 items from a backup."}),
     ("quit", None),
 ]
+# Quits at once: what was just changed is saved all the same.
+REMEMBER_STEPS = [
+    ("wait 1000", None),
+    ("click id:start-empty", None),
+    ("wait 1000", None),
+    ("windows", {"width": 1200, "height": 800}),
+    ("resize 1000 700", None),
+    ("click id:view-grid", None),
+    ("click id:text-larger", None),
+    ("quit", None),
+]
+REMEMBERED_STEPS = [
+    ("wait 1000", None),
+    ("windows", {"width": 1000, "height": 700}),
+    ("find id:text-size", {"label": "Text size 110%"}),
+    ("screenshot {shots}/remembered.png", None),
+    ("wait 700", None),
+    ("quit", None),
+]
+# A resize, so that the place is saved as the window now reports it.
+PLACED_STEPS = [
+    ("wait 1000", None),
+    ("windows", {"width": 1000, "height": 700}),
+    ("resize 1010 700", None),
+    ("wait 800", None),
+    ("quit", None),
+]
 RESTORE_DAMAGED_STEPS = [
     ("wait 1000", None),
     ("find id:collection-status", {"label": "Library unavailable"}),
@@ -358,7 +385,7 @@ def drive(steps, *args, home=None, choose=None, save=None):
             failures.append(f"{command}: {reply}")
             continue
         if expected:
-            element = (reply.get("elements") or [{}])[0]
+            element = (reply.get("elements") or reply.get("windows") or [{}])[0]
             wrong = {k: element.get(k) for k, v in expected.items() if element.get(k) != v}
             if wrong:
                 failures.append(f"{command}: expected {expected}, got {wrong}")
@@ -517,6 +544,37 @@ def check_backup():
         return count + first + second, failures
 
 
+def check_remembered():
+    """The window's place and size, the view and the text size come back, and don't creep at each launch."""
+    with tempfile.TemporaryDirectory() as home:
+        data = Path(home) / "data"
+        file = data / "settings.json"
+
+        def saved():
+            settings = json.loads(file.read_text())["settings"] if file.exists() else {}
+            return {key: settings.get(key) for key in ("window_x", "window_y", "window_width", "window_height", "collection_view_mode", "text_scale_factor")}
+
+        count, failures = drive(REMEMBER_STEPS, "--data-dir", str(data), home=home)
+        first = saved()
+        chosen = {"window_width": 1000, "window_height": 700, "collection_view_mode": "grid", "text_scale_factor": 1.1}
+        if {key: first[key] for key in chosen} != chosen:
+            return count, failures + [f"settings after the first run: expected {chosen}, got {first}"]
+        before = file.read_bytes()
+        steps, failed = drive(REMEMBERED_STEPS, "--data-dir", str(data), home=home)
+        count, failures = count + steps, failures + failed
+        if file.read_bytes() != before:
+            failures.append(f"a launch that changed nothing changed the settings to {saved()}")
+        # The driver can't move a window, so it is told where it was.
+        written = json.loads(before)
+        written["settings"].update(window_x=140, window_y=120)
+        file.write_text(json.dumps(written))
+        steps, failed = drive(PLACED_STEPS, "--data-dir", str(data), home=home)
+        placed, expected = saved(), dict(first, window_x=140, window_y=120, window_width=1010)
+        if placed != expected:
+            failed.append(f"the window's place: expected {expected}, got {placed}")
+        return count + steps, failures + failed
+
+
 def check_demo():
     """The demo, and the system clipboard, which is put back afterwards."""
     saved = subprocess.run(["pbpaste"], capture_output=True).stdout
@@ -538,7 +596,7 @@ def main():
     # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
     # computer would make them unreliable.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import, check_backup]))
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import, check_backup, check_remembered]))
     failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))

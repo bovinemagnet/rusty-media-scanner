@@ -2,7 +2,7 @@ extern crate gpui_kit as gpui;
 
 use std::path::PathBuf;
 
-use gpui_kit::{AppContext, TaskExt, WindowOptions, application, init, open_window};
+use gpui_kit::{AppContext, TaskExt, application, init, open_window};
 mod app;
 mod backup;
 mod collection_grid;
@@ -12,6 +12,7 @@ mod icons;
 mod import;
 mod item_form;
 mod logging;
+mod remembered;
 
 /// What to show: `--demo` the labelled demo, `--data-dir DIR` the library in that folder, and
 /// otherwise the library in the default folder (`default`), which a first run creates only once
@@ -74,8 +75,10 @@ fn main() {
         if let Some(job) = job {
             return app::measure::start(job, source, cx);
         }
-        open_window(WindowOptions::default(), cx, move |window, cx| {
-            cx.new(|cx| app::CatalogueApp::new(source, window, cx))
+        // Read before the window opens, because it says where. A small file, so not in the background.
+        let remembered = remembered::Remembered::load(&source);
+        open_window(remembered.window_options(cx), cx, move |window, cx| {
+            cx.new(|cx| app::CatalogueApp::new(source, remembered, window, cx))
         })
         .detach_and_log_err(cx);
     });
