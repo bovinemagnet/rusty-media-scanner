@@ -815,6 +815,25 @@ pub mod tests {
     }
 
     #[test]
+    fn a_cover_that_comes_after_covers_are_turned_off_is_not_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("covers");
+        let kept = Kept::new(folder.clone(), ON_DISK);
+        let stop = Arc::new(AtomicBool::new(false));
+        let off = stop.clone();
+        let fetch: Fetch = Arc::new(move |_| {
+            off.store(true, Ordering::SeqCst);
+            Ok(picture(300, 450, [1, 2, 3]))
+        });
+        let _ = load("https://a.example/1.png", 128, &fetch, Some(&kept), &stop);
+        assert!(!folder.exists());
+        stop.store(false, Ordering::SeqCst);
+        let fetch: Fetch = Arc::new(|_| Ok(picture(300, 450, [1, 2, 3])));
+        load("https://a.example/1.png", 128, &fetch, Some(&kept), &stop).unwrap();
+        assert_eq!(names(&folder).len(), 1);
+    }
+
+    #[test]
     fn a_library_folder_that_is_gone_is_not_made_again() {
         let tmp = tempfile::tempdir().unwrap();
         let library = tmp.path().join("gone");

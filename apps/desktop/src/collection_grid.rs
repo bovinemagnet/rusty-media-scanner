@@ -134,7 +134,7 @@ pub struct CollectionGrid {
     reveal: Rc<Cell<Option<usize>>>,
     /// The last query result shown, to notice a new one.
     finished: u64,
-    _updates: [Subscription; 2],
+    _table_updates: Subscription,
 }
 
 impl CollectionGrid {
@@ -151,7 +151,6 @@ impl CollectionGrid {
             }
             cx.notify();
         });
-        let cover_updates = cx.observe(&covers, |_, _, cx| cx.notify());
         Self {
             table,
             covers,
@@ -160,7 +159,7 @@ impl CollectionGrid {
             layout: Rc::default(),
             reveal: Rc::default(),
             finished: 0,
-            _updates: [updates, cover_updates],
+            _table_updates: updates,
         }
     }
 
