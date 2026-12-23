@@ -1,5 +1,6 @@
 //! What the window keeps between launches: its place and size, the view, the text size (decision
-//! record 0005, item 20) and whether covers are shown (item 23). They are in the library folder's `settings.json`, as MyMediaScanner keeps
+//! record 0005, item 20), the theme and the detail panel's width (item 25), and whether covers are
+//! shown (item 23). They are in the library folder's `settings.json`, as MyMediaScanner keeps
 //! them in its preferences.
 //!
 //! Only a library that opened has settings saved: never the demo, the welcome screen, or a folder
@@ -51,6 +52,41 @@ struct Place {
     height: f64,
 }
 
+/// MyMediaScanner's choices of light or dark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Brightness {
+    System,
+    Light,
+    Dark,
+}
+
+impl Brightness {
+    pub const ALL: [Brightness; 3] = [Self::System, Self::Light, Self::Dark];
+
+    pub fn of(settings: &Settings) -> Brightness {
+        Self::ALL
+            .into_iter()
+            .find(|choice| choice.key() == settings.theme_brightness)
+            .unwrap_or(Self::System)
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
 /// What has changed since the last save. The rest of the file stays as it is.
 #[derive(Debug, Default, PartialEq)]
 struct Changes {
@@ -58,6 +94,8 @@ struct Changes {
     view: Option<&'static str>,
     text_scale: Option<f64>,
     covers: Option<bool>,
+    brightness: Option<Brightness>,
+    detail_width: Option<f64>,
 }
 
 impl Changes {
@@ -77,6 +115,12 @@ impl Changes {
         }
         if let Some(show) = self.covers {
             settings.show_covers = show;
+        }
+        if let Some(brightness) = self.brightness {
+            settings.theme_brightness = brightness.key().into();
+        }
+        if let Some(width) = self.detail_width {
+            settings.detail_panel_width = Some(width);
         }
     }
 }
@@ -154,6 +198,16 @@ impl Remembered {
 
     pub fn keep_covers(&mut self, show: bool, cx: &mut Context<Self>) {
         self.change(|changes| changes.covers = Some(show));
+        self.save_soon(cx);
+    }
+
+    pub fn keep_brightness(&mut self, brightness: Brightness, cx: &mut Context<Self>) {
+        self.change(|changes| changes.brightness = Some(brightness));
+        self.save_soon(cx);
+    }
+
+    pub fn keep_detail_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        self.change(|changes| changes.detail_width = Some(f64::from(width).round()));
         self.save_soon(cx);
     }
 
@@ -285,7 +339,7 @@ fn refusal(e: &StorageError) -> String {
         _ => "The window's settings (settings.json in the library's folder) can't be read",
     };
     format!(
-        "{why}, so the usual ones are used, and changes to the window, the view, the text size and covers won't be kept. The file wasn't changed."
+        "{why}, so the usual ones are used, and changes to the window, the view, the text size, the theme, the detail panel's width and covers won't be kept. The file wasn't changed."
     )
 }
 

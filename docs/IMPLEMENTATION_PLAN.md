@@ -124,7 +124,7 @@ All four are done; the owner closed Phase 1 on 2026-12-19.
 
 Started 2026-12-19, when the owner closed Phase 1. Decisions: [record 0005](decisions/0005-phase-2-collection.md).
 
-**Progress:** P2.2 has its first slice: `--data-dir DIR` shows a real library in the window, read-only, loaded once in the background and queried in memory. A failed open shows the error and never demo rows (record 0005). The second slice gives the table MyMediaScanner's columns and sorts, newest first by default, without the wishlist. The third searches a library's full-text index as MyMediaScanner does, best match first; it found and fixed MyMediaScanner's full-text update triggers (Rust schema 2). The fourth adds MyMediaScanner's year, rating and genre facets. The fifth adds its sort menu. The sixth adds its grid of cards, with placeholders where the covers will go. The seventh shows covers in the grid and the detail panel, off until they are turned on, with bounded disk and memory caches (item 23). P2.3 has three slices: delete an item and restore it from Trash; add an item by hand and edit one; the rating, the review and the rest of the detail panel. P2.1 has its log with redaction. P2.4 has four slices, which cover its plan: the storage seams for the data screens; start-up (the default library, a welcome screen that creates nothing until asked, `--demo`, refusal screens and the recovery notice); importing a MyMediaScanner backup from the window, with a preview; and backing up and restoring from the window. P2.5 has four slices: the measurements against N02–N05 (record 0005 item 19), and the window's place and size, the view and the text size kept between launches (item 20), and an import or a restore that stops at once when cancelled (N06, item 21), and a backup that does too (item 22). Not yet: the measurements of covers, cached and missing (N04, N05).
+**Progress:** P2.2 has its first slice: `--data-dir DIR` shows a real library in the window, read-only, loaded once in the background and queried in memory. A failed open shows the error and never demo rows (record 0005). The second slice gives the table MyMediaScanner's columns and sorts, newest first by default, without the wishlist. The third searches a library's full-text index as MyMediaScanner does, best match first; it found and fixed MyMediaScanner's full-text update triggers (Rust schema 2). The fourth adds MyMediaScanner's year, rating and genre facets. The fifth adds its sort menu. The sixth adds its grid of cards, with placeholders where the covers will go. The seventh shows covers in the grid and the detail panel, off until they are turned on, with bounded disk and memory caches (item 23). P2.3 has three slices: delete an item and restore it from Trash; add an item by hand and edit one; the rating, the review and the rest of the detail panel. P2.1 has its log with redaction. P2.4 has four slices, which cover its plan: the storage seams for the data screens; start-up (the default library, a welcome screen that creates nothing until asked, `--demo`, refusal screens and the recovery notice); importing a MyMediaScanner backup from the window, with a preview; and backing up and restoring from the window. P2.5 has six slices: the measurements against N02–N05 (record 0005 item 19), the window's place and size, the view and the text size kept between launches (item 20), an import or a restore that stops at once when cancelled (N06, item 21), a backup that does too (item 22), covers measured (item 24), and the theme and the detail panel's width (item 25).
 
 ### Work packages
 
@@ -150,15 +150,15 @@ Started 2026-12-19, when the owner closed Phase 1. Decisions: [record 0005](deci
 | Menus and quitting (P2.1) | A menu bar, Quit and quitting with the window (item 16); real window: the keys for Quit end the app | Done |
 | Cold and warm covers | Tests of kept, missing, damaged and unreachable covers (item 23) | Done |
 | F01 | Create, read, edit, delete and restore, ratings and reviews; the remaining fields' own screens are Phase 4 (P2.3) | Done for this phase |
-| F02 | Search, facets, sort, keyboard selection, table and grid (items 1–10) | Two gaps, below |
+| F02 | Search, facets, sort, keyboard selection, table and grid (items 1–10); the view, the window, the panel's width and the theme come back (items 20 and 25) | Done |
 | F03 | Phase 1's exit, and item 17 | Done |
 | N02, N03, N04 and N05 without covers, N06 for an import and a restore | Items 19 and 21 | Recorded |
-| N04 and N05 with covers, N06 for a backup | Items 22 and 24. Peak RSS decides N05 and is under 400 MiB; the peak footprint with covers is up to 474 MiB | Recorded; owner to accept the footprint |
+| N04 and N05 with covers, N06 for a backup | Items 22 and 24. Peak RSS decides N05 and is under 400 MiB; the peak footprint with covers is up to 474 MiB | Recorded; footprint accepted by the owner, 2026-12-24 |
 
-Gaps found while gathering this, for the owner to place:
-- **The detail panel's width isn't kept** between launches (F02 "preserve view state"). `master_detail_split_ratio` is in the settings but isn't used. Resizing it has no test either.
-- **Light or dark isn't kept, and the system's setting isn't followed** (F17, phases 1–9). `theme_brightness` is in the settings but isn't used. MyMediaScanner starts with the system's.
-- **The grid or the table first:** a library opens as a table because cards had no covers (item 10). They have them now, off at first.
+Gaps found while gathering this, decided by the owner on 2026-12-24:
+- **The detail panel's width** is kept between launches (item 25).
+- **Light or dark** is kept, and starts with the system's setting, as in MyMediaScanner (item 25).
+- **The table comes first** while covers are off at first (item 10).
 
 ## 5. Phase 3 — acquisition, metadata and batch workflow
 

@@ -42,6 +42,10 @@ pub struct Settings {
     pub show_covers: bool,
     pub rip_view_mode: String,
     pub master_detail_split_ratio: f64,
+    /// How wide the detail panel was dragged, in pixels; unset until it is. Not one of
+    /// MyMediaScanner's keys: it keeps the list's share of the window, and every file saved so far
+    /// has its default for that.
+    pub detail_panel_width: Option<f64>,
     pub saved_searches: Vec<serde_json::Value>,
     pub playback_speed: f64,
     pub replay_gain_mode: String,
@@ -81,6 +85,7 @@ impl Default for Settings {
             show_covers: false,
             rip_view_mode: "grid".into(),
             master_detail_split_ratio: 0.45,
+            detail_panel_width: None,
             saved_searches: Vec::new(),
             playback_speed: 1.0,
             replay_gain_mode: "off".into(),

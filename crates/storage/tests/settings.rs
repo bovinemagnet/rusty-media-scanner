@@ -56,6 +56,7 @@ fn a_missing_file_gives_mymediascanners_defaults() {
         (false, true, true, false, false)
     );
     assert_eq!(s.tmdb_conflict_policy, "preferLatestTimestamp");
+    assert_eq!(s.detail_panel_width, None);
     assert!(
         !s.show_covers,
         "nothing is asked of another company's server until the user says so"
@@ -77,6 +78,7 @@ fn settings_round_trip_and_carry_their_version() {
         collection_view_mode: Some("table".into()),
         text_scale_factor: 1.3,
         show_covers: true,
+        detail_panel_width: Some(380.0),
         postgres: Some(PostgresSettings {
             host: "db.example.com".into(),
             database: "media".into(),
