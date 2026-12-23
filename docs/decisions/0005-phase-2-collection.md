@@ -236,7 +236,13 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
      - **It passes if** the worst of forty points is at most 1 s at both sizes.
    - **What changed.** The flag is looked at after every 100 pages copied, throughout the check of the copy, and throughout its comparison with the library. The comparison has a second, read-only connection, so the open library's connection still never has a progress handler. A stopped backup leaves no file.
    - **In the window,** Done becomes Cancel while a backup is saved, and Escape and the close button do the same. The dialog says "Stopping the backup…" and stays until the work has stopped, unlike the import's, because the library is in use until then. A cancel that comes after the file has its name says that the backup was saved, because it was.
-   - **Figures:** not measured yet.
+   - **Figures** (2026-12-24, the reference Mac; `tests/performance/results/2026-12-24-m4-pro-covers.json`, item 24's run):
+
+     | | 10,000 items | 100,000 items |
+     | --- | --- | --- |
+     | Worst time to stop, of forty points | 7 ms (of 0.26 s) | 10 ms (of 2.8 s) |
+
+     N06 is met for a backup. An import (12 ms and 24 ms) and a restore (7 ms and 82 ms), measured again, still meet it.
 23. **Covers in the grid and the detail panel (P2.2, seventh slice).** The owner decided on 2026-12-23 that the app may fetch covers, and that this is **off until it is turned on**. MyMediaScanner always fetches them and has no setting.
    - **Why it is a choice.** Each request tells a service which item is on screen, and until now the app has contacted nobody.
    - **In the window.** "Covers…" in the sidebar, while a library is open, opens a dialog with one switch, "Show covers from the internet". It says who would be asked and what they learn. The choice is `show_covers` in `settings.json`, a key MyMediaScanner doesn't have. The demo, the welcome screen and a refused library offer no covers.
@@ -250,7 +256,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **In memory** they are decoded at the height they are drawn, in steps of 64 pixels, as MyMediaScanner does with widths. Up to 64 MB is held, letting go of the ones seen longest ago but never one on screen.
    - **Why not GPUI's own image loading.** It decodes at full size, its cache never lets go, it follows a redirect to plain HTTP, and it puts the address in its errors.
    - **The HTTP client** is `ureq` with `rustls` (record 0001).
-   - **Not measured yet:** scrolling and memory with cached and missing covers (N04, N05), and the launch and scrolling again without covers, because the query and the cards have changed. Item 24 has the rules.
+   - **Measured** in item 24.
 24. **Measuring covers (P2.5, fifth slice, N04 and N05).** Item 19's way of measuring, with covers.
    - **The rules were written before any figure was seen** (2026-12-24):
      - **Nobody is asked.** The measuring build puts a function that reads a file in the place of the network before the window is drawn, so a measuring run can't contact a service, whatever it is started on.
@@ -262,6 +268,19 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
      - **The 64 MB limit** is checked by reporting the most memory that decoded covers took at any frame. It may be over by what is on screen, and by no more.
      - **A run doesn't count** if it didn't do what it is about: with covers off, a cover was wanted, fetched or held; with cached covers, one was fetched; with missing covers, none was; at 60 pixels a frame, fewer than half of the cards drawn had their cover (cached), or none had (missing); at 1,500 pixels a frame, no cover was loaded. At that speed a card is on screen for about a frame, so covers mostly come too late to be drawn. Those runs measure the loading and letting go, not the drawing.
      - Item 19's rules for a run that doesn't count apply too.
+   - **Figures** (2026-12-24, Apple M4 Pro, macOS 27.2.1, a 60 Hz display, a 1536 × 1096 window, commit `86bf141`, 87% idle at the start; `tests/performance/results/2026-12-24-m4-pro-covers.json`). Every run counted:
+
+     | Grid, 10,000 items | Frames within 1/60 s | Longest frame's work | Cards with their cover | Peak RSS | Peak footprint |
+     | --- | --- | --- | --- | --- | --- |
+     | Cached covers, 60 pixels a frame | 100% | 2.2 ms | 99.8% | 364 MiB | 474 MiB |
+     | Cached covers, 1,500 pixels a frame | 100% | 4.4 ms | 63% | 358 MiB | 468 MiB |
+     | Missing covers, 60 pixels a frame | 100% | 2.3 ms | 58% | 341 MiB | 451 MiB |
+     | Missing covers, 1,500 pixels a frame | 100% | 8.1 ms | 2.8% | 303 MiB | 414 MiB |
+
+     **N04 and N05 are met with covers,** by the rules above. An earlier run of the four alone, the same morning, gave the same picture (100% each, peak RSS 294–346 MiB, longest frame 9.8 ms). Decoded covers took at most 63.6 MiB, within the limit of 64.
+   - **For the owner: the peak footprint is over 400 MiB in all four,** by up to 74 MiB. It is 249 MiB without covers.
+   - **With covers off, item 19's targets are still met.** With 10,000 items: launch median 193 ms and p95 208 ms, search p95 19 ms, a typed word's result 19 ms, every scrolling frame of the table and the grid within budget (longest 11.7 ms), peak RSS 141 MiB. With 100,000 items, which decide nothing: launch median 511 ms, search p95 134 ms and most 200 ms, peak RSS 258 MiB.
+   - **Another program was started during the run** (Unreal Editor, at 08:23, four minutes in), so the later figures, those with 100,000 items above all, were measured on a busier computer. That can only make them worse, and they pass. A run of 2026-12-23, before covers, had the same 100,000-item launch and search (477 ms and 133 ms), so covers aren't the likely cause of the difference from item 19.
 
 ## Consequences and tests
 
