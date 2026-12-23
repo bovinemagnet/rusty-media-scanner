@@ -4,6 +4,10 @@
 //! cargo run --release -p scanner-storage --example make_library -- DIR COUNT
 //! ```
 //!
+//! Beside the library it leaves two backups of the same items for timing how fast an import and a
+//! restore stop: `import.sqlite`, in MyMediaScanner's format, and `restore.sqlite`, this app's own at
+//! schema 1.
+//!
 //! The folder has to be named, and must not hold a library, so this never adds to a real one.
 
 use std::path::Path;
@@ -78,7 +82,7 @@ const LAST: [&str; 16] = [
 ];
 
 /// Writes the library through the storage crate, so the index is filled as it is for a real one.
-fn make(count: usize, folder: &Path) {
+pub fn make(count: usize, folder: &Path) {
     let folder = DataDir::new(folder);
     assert!(!folder.has_library(), "the folder has a library already");
     let database = folder.open().expect("the library opens");
@@ -136,6 +140,31 @@ fn make(count: usize, folder: &Path) {
         })
         .expect("the items are written");
     database.close().expect("the library closes");
+    make_backup(&folder.active(), "import.sqlite", {
+        "DROP TABLE schema_migrations; PRAGMA application_id = 0; PRAGMA user_version = 27"
+    });
+    // The triggers that schema 2 replaced.
+    let first = include_str!("../migrations/0001_initial.sql");
+    let from = first.find("CREATE TRIGGER media_items_fts_update");
+    let to = first.find("CREATE TRIGGER media_items_fts_delete");
+    let triggers = &first[from.expect("it is there")..to.expect("it is there")];
+    make_backup(
+        &folder.active(),
+        "restore.sqlite",
+        &format!(
+            "DROP TRIGGER media_items_fts_update; {triggers}
+             DELETE FROM schema_migrations WHERE version = 2; PRAGMA user_version = 1"
+        ),
+    );
+}
+
+/// Copies the closed library and changes the copy.
+fn make_backup(library: &Path, name: &str, changes: &str) {
+    let backup = library.with_file_name(name);
+    std::fs::copy(library, &backup).expect("the library is copied");
+    rusqlite::Connection::open(&backup)
+        .and_then(|conn| conn.execute_batch(changes))
+        .expect("the backup is changed");
 }
 
 #[cfg(test)]
@@ -158,6 +187,28 @@ mod tests {
             items.into_iter().map(|item| item.title).collect::<Vec<_>>()
         };
         assert_eq!(titles(), titles());
+    }
+
+    #[test]
+    fn its_two_backups_can_be_imported_and_restored() {
+        let tmp = tempfile::tempdir().unwrap();
+        make(20, tmp.path());
+        let data = DataDir::new(tmp.path().join("data"));
+        let report = data
+            .import(&tmp.path().join("import.sqlite"), "import-1")
+            .unwrap();
+        assert_eq!(report.snapshot.flutter_schema, 27);
+        let items = scanner_storage::preview_import(&report.staging, None).unwrap();
+        assert_eq!(items.items.collection, 20);
+        let backup = tmp.path().join("restore.sqlite");
+        let info = scanner_storage::validate_backup(&backup).unwrap();
+        assert_eq!(
+            info.schema_version, 1,
+            "so a restore has to bring it up to date"
+        );
+        let staged = data.stage_restore(&backup, "restore-1").unwrap();
+        let items = scanner_storage::preview_restore(&staged).unwrap();
+        assert_eq!(items.collection, 20);
     }
 
     #[test]

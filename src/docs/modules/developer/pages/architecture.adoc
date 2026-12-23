@@ -94,9 +94,16 @@ The report gives the Flutter schema version (26 or 27), the checksum, the size, 
 `import_snapshot_with(backup, workspace, &ImportOptions)` is the same import with controls, and `import_snapshot` is `import_snapshot_with` with the defaults (no progress, no cancellation).
 `ImportOptions` has these fields:
 
-* `cancel` is an `AtomicBool` checked after each table. When it is set, the import stops with `ImportError::Cancelled`.
+* `cancel` is a `Cancel`, looked at throughout the import. Once it says stop, the import stops with `ImportError::Cancelled`.
 * `progress` is called after each table with the tables done and the tables in total. A full import makes 19 calls, so progress is bounded.
 * `page_limit` is a test hook that sets SQLite's `max_page_count` on the staging file, so that a full disk can be produced on demand.
+
+`scanner_storage::Cancel` (`cancel.rs`) says whether a long job should stop.
+`Cancel::default()` never does, and `Cancel::when(closure)` and `From<Arc<AtomicBool>>` make one that can.
+Once it has said stop, it must keep saying so.
+It is looked at before each 256 KiB part when a file is read, hashed or copied, so a file is not read whole into memory to be checked.
+It is also looked at every 1,000 SQLite virtual machine steps, through a progress handler on the job's own connections, never on the open library's.
+An interrupted check looks like a damaged file to the code that made it, so each job's last step turns any error into Cancelled if it was asked to stop.
 
 A full disk is reported as `ImportError::DiskFull`.
 Any failure after the staging file is created (a full disk, a cancellation or a failed check) removes the partial file and its journal, and the workspace copy of the backup (`source.sqlite`) too, so nothing half-built is left and the same workspace can be used again.
@@ -138,7 +145,8 @@ One thread owns the SQLite connection.
 `call(|conn| ...)` runs work on that thread and waits for the result.
 Calls run one at a time in arrival order, so writes are serialised.
 Dropping the `Database` lets queued work finish, closes the connection and joins the thread.
-Job cancellation and progress reporting are still to come.
+A call on the worker can't be cancelled, and progress reporting is still to come.
+An import and a restore are long jobs that use their own connections and are stopped with `Cancel`.
 
 The `sync_log` module writes every local change's outbound `sync_log` row in the same transaction as the change.
 The payload is a JSON snapshot of the row, built with SQLite's `json_object`, with the keys in the exact order MyMediaScanner writes them and without `media_items.synced_at`.
@@ -209,6 +217,7 @@ A test checks that it never names MyMediaScanner.
 The copy is a new file, so a write-protected backup doesn't make a write-protected library.
 If the library's folder can't be written, it returns `StorageError::ReadOnly`, so the window says "The library's folder can't be written" and doesn't blame the backup.
 `preview_restore(staged)` then opens the copy, which migrates an older one before the swap, and counts its items.
+`stage_restore_with`, `preview_restore_with` and `preview_import_with` take a `Cancel`; a restore stops with `StorageError::Cancelled`.
 Both then go through the same activation.
 An import also writes `import-report.json` beside the staging database: the Flutter schema, the checksum, the size, the row and soft-delete counts of each table, and the warnings.
 It holds counts only, with no row data and no secrets.
@@ -282,7 +291,7 @@ Writes are atomic: a temporary file, synced, then renamed.
 The GPUI composition root and user interface.
 `app.rs` holds `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), and the UI tests.
 `collection_table.rs` holds `CollectionRows`, the table delegate, and `Source`, which says where the rows come from: `Demo { count }` or `Library(path)`.
-`import.rs` brings a library in from the window. Import and restore share one dialog and flow, told apart by `import::Kind`, and the element IDs are `import-*` for both. `import::read` clears abandoned workspaces, then works in `work/import-<milliseconds>/` or `work/restore-<milliseconds>/`, on the background executor, while the library stays open. An import runs `DataDir::import_with` and `preview_import`; a restore runs `DataDir::stage_restore` and `preview_restore`. A failure or cancellation discards the workspace, and the data folder too if it was made for this. A finished restore discards its workspace; a finished import keeps its report. `import::failure`, `items` and `notes` word the refusals and the preview.
+`import.rs` brings a library in from the window. Import and restore share one dialog and flow, told apart by `import::Kind`, and the element IDs are `import-*` for both. `import::read` clears abandoned workspaces, then works in `work/import-<milliseconds>/` or `work/restore-<milliseconds>/`, on the background executor, while the library stays open. An import runs `DataDir::import_with` and `preview_import_with`; a restore runs `DataDir::stage_restore_with` and `preview_restore_with`. Each is given the dialog's cancel flag. A failure or cancellation discards the workspace, and the data folder too if it was made for this. A finished restore discards its workspace; a finished import keeps its report. `import::failure`, `items` and `notes` word the refusals and the preview.
 `backup.rs` holds the steps of a backup, the suggested file name and the words for a failure. `CatalogueApp::open_backup` draws the "Backup & restore" dialog, `choose_backup` shows the save panel, and `CollectionRows::back_up` runs `backup_to` on the database worker from the background executor.
 `CatalogueApp` drives it with `choose_import` (the file panel), `read_import`, `open_import_dialog`, `cancel_import` and `confirm_import`. Cancelling works until the swap starts. Enter never imports or restores unless "Import", "Restore" or "Replace library" has the focus.
 `CollectionRows::replace_library` does the swap. It takes the database back, so that no more work is given it, and holds off `load`. It retries `Database::close_shared` without blocking for up to 10 seconds, so that a change under way can finish. Then it runs `DataDir::swap_in` and loads. If closing or the swap fails, the old library is opened again. Import and restore both use it.
@@ -311,7 +320,7 @@ The arrow keys, Home, End, Page Up, Page Down and Esc are handled in the `Collec
 `CollectionRows::empty_state` draws the message for no rows, in both views. `one_decimal` formats ratings for the table and the cards.
 `icons.rs` holds `AppAssets`, which adds the icons the app needs (`ImageOff`, `LayoutGrid` and `Rows3`) to GPUI Kit's default bundle. An icon that is not bundled draws as nothing and gives no error in the window, so a unit test checks each icon the app draws.
 `demo.rs` generates synthetic data.
-`measure.rs` drives the real window and reports raw times for `tests/performance/measure.py`. It is compiled only with the `measure` feature, which adds GPUI's frame profiler.
+`measure.rs` drives the real window and reports raw times for `tests/performance/measure.py`. It is compiled only with the `measure` feature, which adds GPUI's frame profiler. It also times how long an import or a restore goes on after it is cancelled.
 `main.rs` chooses the `Source`: `--demo` gives the demo, `--data-dir DIR` that folder's library, and no argument the default folder (`default_data_dir()`). Anything else is an error on standard error. It reads the settings before the window opens, because they give the `WindowOptions`.
 `remembered.rs` keeps the window's place and size, the view and the text size. `Remembered::load` reads `settings.json`; the demo has no file, and a file that can't be read gives the defaults, a notice and no saving. `window_options` puts the window on its saved display, or the main one, sets the 800 × 600 minimum, and centres it if it was on another display or its title bar couldn't be reached. `keep_view`, `keep_text_scale` and `keep_place` note a change and restart a 500 ms timer, and `on_app_quit` saves what is waiting. The window's bounds and display observers call `keep_place`, which ignores a full-screen or maximised window and a report without a change. Nothing is saved until `library_opened`. A save runs on the background executor under a lock: it reads the file again, applies only what changed and writes it with `save_settings`. On macOS the saved size is the viewport's, without the title bar, so the window does not grow at each launch. A failed save is logged and not shown in the window.
 `CollectionRows::load` checks `DataDir::has_library` first. A folder without a library gives `first_run`, and the welcome screen (`CatalogueApp::welcome`) offers "Import from MyMediaScanner…", "Restore a backup…" and "Start an empty library", which calls `start_empty`. Nothing is kept until you start an empty library or confirm an import or restore.

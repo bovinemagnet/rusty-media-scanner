@@ -7,8 +7,8 @@ use std::path::{Component, Path};
 
 use rusqlite::{Connection, OpenFlags};
 
-use crate::StorageError;
 use crate::snapshot::immutable_uri;
+use crate::{Cancel, StorageError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportPreview {
@@ -86,10 +86,18 @@ fn count_items(conn: &Connection) -> Result<ItemCounts, rusqlite::Error> {
 /// Opens a staged restore as the library would be opened, which brings an older one up to date,
 /// and says what it holds. A backup that can't be opened is found out here, before the swap.
 pub fn preview_restore(staged: &Path) -> Result<ItemCounts, StorageError> {
-    let conn = crate::open(staged)?;
-    let items = count_items(&conn)?;
-    conn.close().map_err(|(_, e)| e)?;
-    Ok(items)
+    preview_restore_with(staged, &Cancel::default())
+}
+
+/// `preview_restore`, stopping with `StorageError::Cancelled` when asked to.
+pub fn preview_restore_with(staged: &Path, cancel: &Cancel) -> Result<ItemCounts, StorageError> {
+    let preview = || {
+        let conn = crate::schema::open_with(staged, cancel)?;
+        let items = count_items(&conn)?;
+        conn.close().map_err(|(_, e)| e)?;
+        Ok(items)
+    };
+    cancel.or_stopped(preview(), StorageError::Cancelled)
 }
 
 /// Previews the staged database at `staging`. `rip_library_root`, when given, resolves the paths
@@ -98,10 +106,29 @@ pub fn preview_import(
     staging: &Path,
     rip_library_root: Option<&Path>,
 ) -> Result<ImportPreview, StorageError> {
-    let conn = Connection::open_with_flags(
+    preview_import_with(staging, rip_library_root, &Cancel::default())
+}
+
+/// `preview_import`, stopping with `StorageError::Cancelled` when asked to.
+pub fn preview_import_with(
+    staging: &Path,
+    rip_library_root: Option<&Path>,
+    cancel: &Cancel,
+) -> Result<ImportPreview, StorageError> {
+    let previewed = preview_unless_stopped(staging, rip_library_root, cancel);
+    cancel.or_stopped(previewed, StorageError::Cancelled)
+}
+
+fn preview_unless_stopped(
+    staging: &Path,
+    rip_library_root: Option<&Path>,
+    cancel: &Cancel,
+) -> Result<ImportPreview, StorageError> {
+    let mut conn = Connection::open_with_flags(
         immutable_uri(staging),
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )?;
+    cancel.watch(&mut conn)?;
     let count = |sql: &str| {
         conn.query_row(sql, [], |r| r.get::<_, i64>(0))
             .map(|n| n as u64)
@@ -127,6 +154,10 @@ pub fn preview_import(
         ..MediaCheck::default()
     };
     for stored in paths {
+        // Each one is a question to the disk, or to a server.
+        if cancel.is_set() {
+            return Err(StorageError::Cancelled);
+        }
         if !safe_to_look_up(&stored) {
             media.could_not_check.push(stored);
             continue;

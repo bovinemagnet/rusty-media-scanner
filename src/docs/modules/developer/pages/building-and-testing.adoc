@@ -221,6 +221,13 @@ The `secrets` module of `scanner-domain` has unit tests for the key names, empty
 The domain test `search_takes_mymediascanners_three_paths` covers the three search paths: full-text for two or more characters, a title match for one character, and the demo's word search.
 Four more domain tests cover the filters: `facets_filter_as_mymediascanner_does`, `facet_genres_are_those_of_the_type_in_darts_order`, `facet_labels_read_as_mymediascanners` and `years_are_read_as_dart_reads_an_int`.
 
+`crates/storage/tests/cancel.rs` tests stopping an import and a restore.
+Each is stopped at twenty points spread over the times the flag is looked at.
+It must say Cancelled every time and never call the backup damaged, and it must leave the backup unchanged and a workspace that can be discarded.
+At each stage, a library four times the size must have the flag looked at at least twice as often, so the wait does not grow with the library.
+The import preview must also stop between one ripped file and the next.
+Nothing is timed there.
+
 === Storage harness
 
 `rms-storage` is a command-line harness in the storage crate (a binary), for exercising the storage layer without the user interface:
@@ -318,11 +325,14 @@ At both sizes it measures:
 * A word typed at 80 ms a key.
 * Peak memory.
 
+At both sizes it also measures how long an import and a restore go on after they are cancelled (PRD N06), at forty points spread over each, and the worst counts.
+For this, `make_library` leaves `import.sqlite` (MyMediaScanner's format) and `restore.sqlite` (schema 1) beside the library.
+
 At 10,000 items it also runs ten-second scrolls of the table and the grid.
 
 The launches are new processes, but the files are already in the system's cache. They are not launches from a cold disk.
 
-The script needs a macOS desktop session with the window in view, and takes about a minute and a half once the app is built.
+The script needs a macOS desktop session with the window in view, and takes about five minutes once the app is built.
 Leave the computer alone while it runs.
 The timed jobs run one at a time.
 It refuses to measure on a busy computer unless you give `--any-load`.
@@ -344,7 +354,7 @@ python3 tests/performance/test_measure.py
 
 Continuous integration runs these tests and runs clippy on the `measure` configuration. It does not measure.
 
-The recorded figures, and the rules for reading them, are in `docs/decisions/0005-phase-2-collection.md`, item 19.
+The recorded figures, and the rules for reading them, are in `docs/decisions/0005-phase-2-collection.md`, items 19 and 21.
 
 === Running a single test
 

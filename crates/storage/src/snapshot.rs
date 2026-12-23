@@ -1,9 +1,12 @@
 //! Read-only inspection of a Flutter (MyMediaScanner) database snapshot before import (P1.4 step 1–2).
 
+use std::io::Read;
 use std::path::Path;
 
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 use sha2::{Digest, Sha256};
+
+use crate::Cancel;
 
 /// The Flutter schema versions this build can import.
 pub const SUPPORTED_FLUTTER_SCHEMAS: std::ops::RangeInclusive<u32> = 26..=27;
@@ -91,8 +94,16 @@ impl SnapshotError {
 /// integrity check, and that every table and column of schema 27 is present. Extra tables and
 /// columns are reported as warnings so the import preview can show what will be left behind.
 pub fn inspect_snapshot(path: &Path) -> Result<SnapshotReport, SnapshotError> {
-    let bytes = std::fs::read(path)?;
-    if bytes.len() < 100 || &bytes[..16] != b"SQLite format 3\0" {
+    inspect_snapshot_with(path, &Cancel::default())
+}
+
+/// `inspect_snapshot`, failing in one way or another once `cancel` says stop.
+pub(crate) fn inspect_snapshot_with(
+    path: &Path,
+    cancel: &Cancel,
+) -> Result<SnapshotReport, SnapshotError> {
+    let file = hash_file(path, cancel)?;
+    if !file.sqlite {
         return Err(SnapshotError::NotSqlite);
     }
     for suffix in ["-wal", "-journal"] {
@@ -102,11 +113,9 @@ pub fn inspect_snapshot(path: &Path) -> Result<SnapshotReport, SnapshotError> {
             return Err(SnapshotError::Incomplete(format!("a {suffix} file")));
         }
     }
-    let sha256 = sha256_hex(&bytes);
-    let size_bytes = bytes.len() as u64;
-    drop(bytes);
 
-    let conn = open_immutable(path).map_err(corrupt)?;
+    let mut conn = open_immutable(path).map_err(corrupt)?;
+    cancel.watch(&mut conn)?;
     let application_id: i32 = conn
         .query_row("PRAGMA application_id", [], |r| r.get(0))
         .map_err(corrupt)?;
@@ -209,8 +218,8 @@ pub fn inspect_snapshot(path: &Path) -> Result<SnapshotReport, SnapshotError> {
     }
     Ok(SnapshotReport {
         flutter_schema,
-        sha256,
-        size_bytes,
+        sha256: file.sha256,
+        size_bytes: file.size,
         tables: summaries,
         warnings,
     })
@@ -273,9 +282,51 @@ fn corrupt(e: rusqlite::Error) -> SnapshotError {
     }
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+/// A file's checksum and size, and whether it starts as an SQLite database does.
+pub(crate) struct HashedFile {
+    pub sha256: String,
+    pub size: u64,
+    pub sqlite: bool,
+}
+
+pub(crate) fn hash_file(path: &Path, cancel: &Cancel) -> std::io::Result<HashedFile> {
+    let (mut digest, mut size, mut sqlite) = (Sha256::new(), 0, false);
+    read_file(path, cancel, |part| {
+        if size == 0 {
+            sqlite = part.len() >= 100 && part.starts_with(b"SQLite format 3\0");
+        }
+        size += part.len() as u64;
+        digest.update(part);
+        Ok(())
+    })?;
+    Ok(HashedFile {
+        sha256: digest
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+        size,
+        sqlite,
+    })
+}
+
+/// Reads a file in parts, so that a large one takes little memory and can be stopped between them.
+pub(crate) fn read_file(
+    path: &Path,
+    cancel: &Cancel,
+    mut each: impl FnMut(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    const PART: u64 = 256 * 1024;
+    let mut file = std::fs::File::open(path)?;
+    let mut part = Vec::with_capacity(PART as usize);
+    loop {
+        if cancel.is_set() {
+            return Err(std::io::Error::other("stopped as asked"));
+        }
+        part.clear();
+        if (&mut file).take(PART).read_to_end(&mut part)? == 0 {
+            return Ok(());
+        }
+        each(&part)?;
+    }
 }

@@ -7,10 +7,10 @@ use std::io::Write;
 use rusqlite::{Connection, MAIN_DB, OpenFlags};
 
 use crate::import::{REPORT, STAGING};
-use crate::snapshot::{immutable_uri, sha256_hex};
+use crate::snapshot::{hash_file, immutable_uri, read_file};
 use crate::{APPLICATION_ID, SCHEMA_VERSION};
 
-use crate::{Database, ImportReport, StorageError};
+use crate::{Cancel, Database, ImportReport, StorageError};
 
 /// What a Rusty Media Scanner backup holds, read without writing to it.
 #[derive(Debug, Clone)]
@@ -136,6 +136,11 @@ fn compare_with(conn: &Connection, other: &str) -> Result<(), StorageError> {
 
 /// Checks a Rusty Media Scanner backup without writing to it (`immutable=1`).
 pub fn validate_backup(path: &Path) -> Result<BackupInfo, StorageError> {
+    validate_backup_with(path, &Cancel::default())
+}
+
+/// `validate_backup`, failing in one way or another once `cancel` says stop.
+fn validate_backup_with(path: &Path, cancel: &Cancel) -> Result<BackupInfo, StorageError> {
     // `immutable=1` would ignore these, so a copied live database could validate with stale content.
     for suffix in ["-wal", "-journal"] {
         if std::fs::metadata(sibling(path, suffix)).is_ok_and(|m| m.len() > 0) {
@@ -144,16 +149,15 @@ pub fn validate_backup(path: &Path) -> Result<BackupInfo, StorageError> {
             )));
         }
     }
-    let bytes = std::fs::read(path)?;
-    if bytes.len() < 100 || &bytes[..16] != b"SQLite format 3\0" {
+    let file = hash_file(path, cancel)?;
+    if !file.sqlite {
         return Err(StorageError::InvalidBackup("not an SQLite database".into()));
     }
-    let sha256 = sha256_hex(&bytes);
-    drop(bytes);
-    let conn = Connection::open_with_flags(
+    let mut conn = Connection::open_with_flags(
         immutable_uri(path),
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )?;
+    cancel.watch(&mut conn)?;
     let invalid = |e: rusqlite::Error| StorageError::InvalidBackup(e.to_string());
     match conn
         .query_row("PRAGMA application_id", [], |r| r.get::<_, i32>(0))
@@ -189,7 +193,7 @@ pub fn validate_backup(path: &Path) -> Result<BackupInfo, StorageError> {
         .map_err(invalid)? as u64;
     Ok(BackupInfo {
         schema_version,
-        sha256,
+        sha256: file.sha256,
         media_items,
     })
 }
@@ -356,7 +360,27 @@ impl DataDir {
     /// The user's file is only read and copied; it is never opened for writing. The copy is a new
     /// file, so a write-protected backup doesn't make a write-protected library.
     pub fn stage_restore(&self, backup: &Path, name: &str) -> Result<PathBuf, StorageError> {
-        let info = validate_backup(backup)?;
+        self.stage_restore_with(backup, name, &Cancel::default())
+    }
+
+    /// `stage_restore`, stopping with `StorageError::Cancelled` when asked to.
+    pub fn stage_restore_with(
+        &self,
+        backup: &Path,
+        name: &str,
+        cancel: &Cancel,
+    ) -> Result<PathBuf, StorageError> {
+        let staged = self.stage_unless_stopped(backup, name, cancel);
+        cancel.or_stopped(staged, StorageError::Cancelled)
+    }
+
+    fn stage_unless_stopped(
+        &self,
+        backup: &Path,
+        name: &str,
+        cancel: &Cancel,
+    ) -> Result<PathBuf, StorageError> {
+        let info = validate_backup_with(backup, cancel)?;
         let workspace = self.workspace(name);
         std::fs::create_dir_all(&workspace).map_err(|e| match e.kind() {
             // The backup was read, so this is about the library's folder.
@@ -368,14 +392,14 @@ impl DataDir {
             return Err(StorageError::Exists(staged));
         }
         let copied = std::fs::File::create_new(&staged).and_then(|mut copy| {
-            std::io::copy(&mut std::fs::File::open(backup)?, &mut copy)?;
+            read_file(backup, cancel, |part| copy.write_all(part))?;
             copy.sync_all()
         });
         copied.map_err(|e| match StorageError::from(e) {
             e if e.is_disk_full() => StorageError::DiskFull,
             e => e,
         })?;
-        if validate_backup(&staged)?.sha256 != info.sha256 {
+        if validate_backup_with(&staged, cancel)?.sha256 != info.sha256 {
             return Err(StorageError::InvalidBackup(
                 "the backup changed while it was being copied".into(),
             ));

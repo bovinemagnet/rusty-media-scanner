@@ -7,8 +7,9 @@ publish.workspace = true
 authors = ["Paul Snow"]
 
 [dependencies]
-# Bundled SQLite 3.54.1 with FTS5; `backup` exposes the online backup API (decision record 0004).
-rusqlite = { version = "=0.43.0", features = ["bundled", "backup"] }
+# Bundled SQLite 3.54.1 with FTS5; `backup` exposes the online backup API (decision record 0004),
+# and `hooks` the progress handler that stops a cancelled statement (record 0005, item 21).
+rusqlite = { version = "=0.43.0", features = ["bundled", "backup", "hooks"] }
 # Read models (`MediaSummary`) and the media-type read rule; dependencies point inward to the domain.
 scanner-domain.workspace = true
 serde = { version = "1", features = ["derive"] }

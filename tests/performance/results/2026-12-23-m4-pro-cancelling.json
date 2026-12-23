@@ -1,0 +1,361 @@
+{
+  "at": "2026-12-23T19:00:46+11:00",
+  "commit": "5e5c3b4",
+  "computer": "Apple M4 Pro",
+  "macos": "27.2.1",
+  "idle_percent": 90.99,
+  "10000": {
+    "window": [
+      1536,
+      1096
+    ],
+    "active": false,
+    "launch_ms": {
+      "n": 20,
+      "p50": 190.9,
+      "p95": 193.8,
+      "max": 197.4
+    },
+    "launch_peak_mib": {
+      "rss": 131,
+      "footprint": 220
+    },
+    "scroll table 60": {
+      "void": [],
+      "frames": 619,
+      "within_budget": 100.0,
+      "on_time": 100.0,
+      "work_ms": {
+        "n": 619,
+        "p50": 1.9,
+        "p95": 3.4,
+        "max": 6.7
+      },
+      "draw_ms": {
+        "n": 619,
+        "p50": 1.9,
+        "p95": 3.3,
+        "max": 6.7
+      },
+      "interval_ms": {
+        "n": 618,
+        "p50": 16.7,
+        "p95": 17.0,
+        "max": 20.2
+      },
+      "peak_mib": {
+        "rss": 134,
+        "footprint": 249
+      }
+    },
+    "scroll table 1500": {
+      "void": [],
+      "frames": 613,
+      "within_budget": 100.0,
+      "on_time": 100.0,
+      "work_ms": {
+        "n": 613,
+        "p50": 2.9,
+        "p95": 3.3,
+        "max": 4.7
+      },
+      "draw_ms": {
+        "n": 613,
+        "p50": 2.9,
+        "p95": 3.3,
+        "max": 4.7
+      },
+      "interval_ms": {
+        "n": 612,
+        "p50": 16.7,
+        "p95": 17.1,
+        "max": 21.0
+      },
+      "peak_mib": {
+        "rss": 134,
+        "footprint": 249
+      }
+    },
+    "scroll grid 60": {
+      "void": [],
+      "frames": 624,
+      "within_budget": 100.0,
+      "on_time": 100.0,
+      "work_ms": {
+        "n": 624,
+        "p50": 1.0,
+        "p95": 1.3,
+        "max": 1.8
+      },
+      "draw_ms": {
+        "n": 624,
+        "p50": 0.9,
+        "p95": 1.3,
+        "max": 1.8
+      },
+      "interval_ms": {
+        "n": 623,
+        "p50": 16.6,
+        "p95": 17.0,
+        "max": 18.4
+      },
+      "peak_mib": {
+        "rss": 132,
+        "footprint": 246
+      }
+    },
+    "scroll grid 1500": {
+      "void": [],
+      "frames": 624,
+      "within_budget": 100.0,
+      "on_time": 100.0,
+      "work_ms": {
+        "n": 624,
+        "p50": 1.7,
+        "p95": 1.9,
+        "max": 3.2
+      },
+      "draw_ms": {
+        "n": 624,
+        "p50": 1.7,
+        "p95": 1.9,
+        "max": 3.2
+      },
+      "interval_ms": {
+        "n": 623,
+        "p50": 16.7,
+        "p95": 16.9,
+        "max": 17.3
+      },
+      "peak_mib": {
+        "rss": 134,
+        "footprint": 248
+      }
+    },
+    "search_ms": {
+      "all": {
+        "n": 220,
+        "p50": 16.6,
+        "p95": 33.2,
+        "max": 34.1
+      },
+      "one letter": {
+        "n": 20,
+        "p50": 16.0,
+        "p95": 16.1,
+        "max": 16.3
+      },
+      "two letters": {
+        "n": 20,
+        "p50": 17.1,
+        "p95": 33.8,
+        "max": 34.1
+      },
+      "a word": {
+        "n": 20,
+        "p50": 16.5,
+        "p95": 33.2,
+        "max": 33.4
+      },
+      "two words": {
+        "n": 20,
+        "p50": 16.5,
+        "p95": 16.8,
+        "max": 16.9
+      },
+      "accents": {
+        "n": 20,
+        "p50": 16.6,
+        "p95": 17.0,
+        "max": 19.8
+      },
+      "every item": {
+        "n": 20,
+        "p50": 16.7,
+        "p95": 33.4,
+        "max": 33.5
+      },
+      "nothing": {
+        "n": 20,
+        "p50": 14.2,
+        "p95": 14.3,
+        "max": 17.8
+      },
+      "cleared": {
+        "n": 20,
+        "p50": 18.9,
+        "p95": 19.1,
+        "max": 19.2
+      },
+      "films": {
+        "n": 20,
+        "p50": 16.1,
+        "p95": 16.3,
+        "max": 16.4
+      },
+      "all types": {
+        "n": 20,
+        "p50": 16.7,
+        "p95": 16.8,
+        "max": 16.9
+      },
+      "by title": {
+        "n": 20,
+        "p50": 16.7,
+        "p95": 16.9,
+        "max": 16.9
+      }
+    },
+    "typed_ms": {
+      "n": 10,
+      "p50": 18.9,
+      "p95": 19.1,
+      "max": 19.1
+    },
+    "search_peak_mib": {
+      "rss": 137,
+      "footprint": 225
+    },
+    "cancel import": {
+      "whole_ms": 505.1,
+      "n": 40,
+      "worst_ms": 13.3,
+      "worst_at_percent": 72,
+      "peak_mib": {
+        "rss": 152,
+        "footprint": 233
+      }
+    },
+    "cancel restore": {
+      "whole_ms": 240.2,
+      "n": 39,
+      "worst_ms": 5.6,
+      "worst_at_percent": 80,
+      "peak_mib": {
+        "rss": 136,
+        "footprint": 224
+      }
+    }
+  },
+  "100000": {
+    "window": [
+      1536,
+      1096
+    ],
+    "active": false,
+    "launch_ms": {
+      "n": 5,
+      "p50": 477.2,
+      "p95": 539.3,
+      "max": 539.3
+    },
+    "launch_peak_mib": {
+      "rss": 222,
+      "footprint": 311
+    },
+    "search_ms": {
+      "all": {
+        "n": 220,
+        "p50": 33.0,
+        "p95": 132.9,
+        "max": 233.4
+      },
+      "one letter": {
+        "n": 20,
+        "p50": 16.3,
+        "p95": 16.7,
+        "max": 27.0
+      },
+      "two letters": {
+        "n": 20,
+        "p50": 100.2,
+        "p95": 116.9,
+        "max": 133.7
+      },
+      "a word": {
+        "n": 20,
+        "p50": 66.5,
+        "p95": 83.2,
+        "max": 83.3
+      },
+      "two words": {
+        "n": 20,
+        "p50": 50.2,
+        "p95": 66.9,
+        "max": 67.0
+      },
+      "accents": {
+        "n": 20,
+        "p50": 33.3,
+        "p95": 49.8,
+        "max": 49.9
+      },
+      "every item": {
+        "n": 20,
+        "p50": 132.9,
+        "p95": 200.1,
+        "max": 233.4
+      },
+      "nothing": {
+        "n": 20,
+        "p50": 14.2,
+        "p95": 30.9,
+        "max": 31.1
+      },
+      "cleared": {
+        "n": 20,
+        "p50": 18.8,
+        "p95": 35.5,
+        "max": 35.7
+      },
+      "films": {
+        "n": 20,
+        "p50": 16.4,
+        "p95": 16.6,
+        "max": 16.6
+      },
+      "all types": {
+        "n": 20,
+        "p50": 16.8,
+        "p95": 33.3,
+        "max": 33.3
+      },
+      "by title": {
+        "n": 20,
+        "p50": 16.8,
+        "p95": 17.1,
+        "max": 33.5
+      }
+    },
+    "typed_ms": {
+      "n": 10,
+      "p50": 83.2,
+      "p95": 103.2,
+      "max": 103.2
+    },
+    "search_peak_mib": {
+      "rss": 252,
+      "footprint": 366
+    },
+    "cancel import": {
+      "whole_ms": 5165.1,
+      "n": 40,
+      "worst_ms": 433.4,
+      "worst_at_percent": 72,
+      "peak_mib": {
+        "rss": 239,
+        "footprint": 312
+      }
+    },
+    "cancel restore": {
+      "whole_ms": 2360.1,
+      "n": 40,
+      "worst_ms": 11.6,
+      "worst_at_percent": 45,
+      "peak_mib": {
+        "rss": 227,
+        "footprint": 314
+      }
+    }
+  }
+}

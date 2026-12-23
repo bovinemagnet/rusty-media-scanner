@@ -508,9 +508,9 @@ fn a_cancelled_import_and_a_discarded_one_leave_nothing_in_the_data_directory() 
     let tmp = tempfile::tempdir().unwrap();
     let dir = library(&tmp.path().join("data"), "Homogenic");
     let backup = flutter_backup(tmp.path());
-    let cancel = std::sync::atomic::AtomicBool::new(true);
+    let cancel = scanner_storage::Cancel::when(|| true);
     let options = scanner_storage::ImportOptions {
-        cancel: Some(&cancel),
+        cancel,
         ..Default::default()
     };
     let stopped = dir.import_with(&backup, "import-1", &options);

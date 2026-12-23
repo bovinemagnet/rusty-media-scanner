@@ -1276,7 +1276,7 @@ impl CatalogueApp {
         let stop = cancel.clone();
         let read = cx
             .background_executor()
-            .spawn(async move { import::read(kind, &folder, &backup, stamp, &stop) });
+            .spawn(async move { import::read(kind, &folder, &backup, stamp, &stop.into()) });
         self.open_import_dialog(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let read = read.await;
