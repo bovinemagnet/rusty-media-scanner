@@ -223,7 +223,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
      | Restore | 6 ms (of 0.24 s) | 12 ms (of 2.4 s) |
 
      N06 is met. N02–N05 were measured in the same run and are still met.
-   - **The 433 ms is one point that didn't come back.** Thirteen more stops at and around the same place took at most 21 ms, removing the workspace included, and no stretch there goes without a look for more than 10 ms. Its cause isn't known; the figure stands as measured.
+   - **The 433 ms is one point that didn't come back.** Thirteen more stops at and around the same place took at most 21 ms, removing the workspace included, and no stretch there goes without a look for more than 10 ms. Those stops called the storage crate directly, not the running app that gave the 433 ms. Its cause isn't known; the figure stands as measured.
    - **The boundary that is left:** SQLite's commit of the copied tables, and the flush of a restore's copy to the disk, can't be interrupted. The commit was the longest stretch without a look in an import: 41 ms at 100,000 items. It grows with the library and with the slowness of the disk, so the rule's "doesn't grow" is met for the work, not for that last write. Slower disks haven't been measured.
    - **A backup takes 0.3–0.6 s for 10,000 items and 5–10 s for 100,000** (three runs each of `rms-storage backup`, on a computer in use), and still can't be cancelled. For a large library that is a long job too, so whether it needs a Cancel is for the owner.
 

@@ -145,8 +145,8 @@ pub fn make(count: usize, folder: &Path) {
     });
     // The triggers that schema 2 replaced.
     let first = include_str!("../migrations/0001_initial.sql");
-    let from = first.find("CREATE TRIGGER media_items_fts_update\n");
-    let to = first.find("CREATE TRIGGER media_items_fts_delete\n");
+    let from = first.find("CREATE TRIGGER media_items_fts_update");
+    let to = first.find("CREATE TRIGGER media_items_fts_delete");
     let triggers = &first[from.expect("it is there")..to.expect("it is there")];
     make_backup(
         &folder.active(),
