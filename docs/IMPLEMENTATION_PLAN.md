@@ -138,6 +138,28 @@ Started 2026-12-19, when the owner closed Phase 1. Decisions: [record 0005](deci
 
 **Exit gate:** a user can maintain an imported collection entirely offline without a developer console. F01–F03 and catalogue performance targets have recorded results.
 
+**Exit-gate evidence (gathered 2026-12-24, for the owner's review):** items are those of record 0005, "real window" is `tests/real-window/check.py`, which CI runs on macOS.
+
+| Clause | Evidence | State |
+| --- | --- | --- |
+| Import → find → edit → delete/restore → restart | Real window: an import from the window, on a first run and over a library; edits, deletes, restores and adds, checked again after a restart, with the `sync_log` rows in order (items 11, 13, 16, 17) | Done |
+| Offline operation (N07) | Covers are the only network access, and are off until turned on (item 23) | Done |
+| Data and full-text index agree after changes | Storage tests compare the index with a fresh one, word by word, after edits, deletes and restores (`repository.rs`) | Done |
+| Keyboard-only forms, Unicode, scaled text | Window tests, and the real window for typing and the clipboard; VoiceOver has not been tried on the newer screens | Owner to try |
+| Import, backup and restore without a console | Real window, with the file panels answered by the script (items 17 and 18) | Owner to try the panels |
+| Menus and quitting (P2.1) | A menu bar, Quit and quitting with the window (item 16); real window: the keys for Quit end the app | Done |
+| Cold and warm covers | Tests of kept, missing, damaged and unreachable covers (item 23) | Done |
+| F01 | Create, read, edit, delete and restore, ratings and reviews; the remaining fields' own screens are Phase 4 (P2.3) | Done for this phase |
+| F02 | Search, facets, sort, keyboard selection, table and grid (items 1–10) | Two gaps, below |
+| F03 | Phase 1's exit, and item 17 | Done |
+| N02, N03, N04 and N05 without covers, N06 for an import and a restore | Items 19 and 21 | Recorded |
+| N04 and N05 with covers, N06 for a backup | Not measured yet: needs an unlocked screen and a quiet computer (items 22 and 23) | Open |
+
+Gaps found while gathering this, for the owner to place:
+- **The detail panel's width isn't kept** between launches (F02 "preserve view state"). `master_detail_split_ratio` is in the settings but isn't used. Resizing it has no test either.
+- **Light or dark isn't kept, and the system's setting isn't followed** (F17, phases 1–9). `theme_brightness` is in the settings but isn't used. MyMediaScanner starts with the system's.
+- **The grid or the table first:** a library opens as a table because cards had no covers (item 10). They have them now, off at first.
+
 ## 5. Phase 3 — acquisition, metadata and batch workflow
 
 **Depends on:** Phase 2. **Requirements:** F04–F06; first part of F05 provider coverage.

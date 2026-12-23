@@ -14,10 +14,11 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, v_flex};
 use gpui_kit::{
-    App, Context, Div, ObjectFit, ParentElement as _, Pixels, RenderImage, Styled as _,
-    StyledImage as _, Task, div, img, px,
+    App, Context, Div, ElementId, InteractiveElement as _, ObjectFit, ParentElement as _, Pixels,
+    RenderImage, Styled as _, StyledImage as _, Task, div, img, px,
 };
 use image::ImageDecoder as _;
 use sha2::{Digest as _, Sha256};
@@ -306,9 +307,28 @@ impl Covers {
 }
 
 /// A cover, or MyMediaScanner's placeholder while there is none, with its top `corners` rounded.
-pub fn picture(cover: Option<Arc<RenderImage>>, fit: ObjectFit, corners: Pixels, cx: &App) -> Div {
+/// `id` is the picture's.
+pub fn picture(
+    id: impl Into<ElementId>,
+    cover: Option<Arc<RenderImage>>,
+    fit: ObjectFit,
+    corners: Pixels,
+    cx: &App,
+) -> Div {
     match cover {
-        Some(cover) => div().child(img(cover).size_full().object_fit(fit).rounded_t(corners)),
+        // GPUI makes an image as tall as its shape asks for at its width, whatever room it has, unless
+        // it is placed by its parent's edges.
+        Some(cover) => div().relative().child(
+            img(cover)
+                .object_fit(fit)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded_t(corners)
+                .id(id)
+                .test_support(),
+        ),
         None => v_flex()
             .items_center()
             .justify_center()
@@ -873,10 +893,16 @@ pub mod tests {
                 .into_iter()
                 .map(|answer| {
                     let (mut stream, _) = listener.accept().unwrap();
-                    let mut request = vec![0; 4096];
-                    let read = stream.read(&mut request).unwrap();
+                    let mut request = Vec::new();
+                    // It can come in pieces; an empty line ends it.
+                    while !request.ends_with(b"\r\n\r\n") {
+                        let mut piece = [0; 4096];
+                        let read = stream.read(&mut piece).unwrap();
+                        assert_ne!(read, 0, "the request was cut short");
+                        request.extend(&piece[..read]);
+                    }
                     let _ = stream.write_all(&answer);
-                    String::from_utf8_lossy(&request[..read]).into_owned()
+                    String::from_utf8_lossy(&request).into_owned()
                 })
                 .collect()
         });

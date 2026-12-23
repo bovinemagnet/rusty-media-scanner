@@ -2,7 +2,7 @@ extern crate gpui_kit as gpui;
 
 use std::path::PathBuf;
 
-use gpui_kit::{AppContext, TaskExt, application, init, open_window};
+use gpui_kit::{AppContext, QuitMode, TaskExt, application, init, open_window};
 mod app;
 mod backup;
 mod collection_grid;
@@ -76,6 +76,9 @@ fn main() {
     application().with_assets(icons::AppAssets).run(move |cx| {
         init(cx);
         app::bind_keys(cx);
+        app::set_menus(cx);
+        // As MyMediaScanner does. macOS would otherwise keep the app running without a window.
+        cx.set_quit_mode(QuitMode::LastWindowClosed);
         #[cfg(feature = "measure")]
         if let Some(job) = job {
             return app::measure::start(job, source, cx);

@@ -265,7 +265,7 @@ It builds the debug app with the desktop crate's `driver` feature, which forward
 It then runs the app with the environment variable `GPUI_KIT_DRIVER=stdin` and sends one line-protocol command per step: find, key, type, click, wait, screenshot and quit.
 It checks each JSON reply against the expected accessibility facts: role, label, value and focused state.
 
-The script makes seven groups of runs, two groups at a time, because the steps wait for fixed times. They cover these behaviours:
+The script makes eight groups of runs, two groups at a time, because the steps wait for fixed times. They cover these behaviours:
 
 * Switching to the grid, moving in it with the arrow keys, scrolling it with the wheel, and switching back to the table with the selection kept.
 * ⌘F focuses the search input.
@@ -282,6 +282,7 @@ The script makes seven groups of runs, two groups at a time, because the steps w
 * A library is backed up from the window, changed and restored. The same backup is then restored on a first run and over a damaged library. The script checks that a second backup to the same name is refused, that the backup is unchanged by restoring, that `previous/` keeps the replaced and the damaged libraries, and what the log says.
 * The window is relaunched on the same folder, so that its size and place don't creep. The first launch starts an empty library, resizes to 900 × 620, chooses the grid and larger text, and quits at once; the script checks the saved settings. The second launch checks the window size, the grid and the 110% text, and the script checks that the file is byte for byte unchanged. The script then writes a new position into the file, and the third launch resizes the window; the saved position must be kept with the new width.
 * Covers are turned on in the grid and shown in the detail panel, in a temporary imported library. Five covers are already in its `covers/` folder, and the sixth is at a name that can never exist, so nobody is asked for a cover. The script checks that the setting is saved, that no other file was kept, and that the log says once that a cover couldn't be loaded, without addresses, titles, item IDs or the folder.
+* The keys for Quit end the app itself, not only its window. The demo is started, the script sends ⌘Q, and the process must exit with code 0 within 30 seconds.
 * The system clipboard works in both directions.
 The script puts a marker on the macOS pasteboard, and pasting it with ⌘V shows it in the search field.
 It then copies text from the search field with ⌘C, and the macOS pasteboard holds that text.

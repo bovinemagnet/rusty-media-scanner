@@ -24,6 +24,9 @@ cargo run -- --demo
 This builds and starts the desktop app, which is the default workspace member, with the labelled demo data.
 The first build downloads and compiles the dependencies, so it takes a while.
 
+To quit, close the window or press kbd:[⌘+Q] on macOS and kbd:[Ctrl+Q] elsewhere.
+On macOS, the menu bar also has "Quit Rusty Media Scanner" in the application menu, and an "Edit" menu with Undo, Redo, Cut, Copy, Paste and Select All.
+
 == What the window shows
 
 * *Sidebar:* filters for the collection, with "All media" and one button for each media type (Film, TV, Music, Book, Game and Unknown). A "Demo workspace" label states that the data is synthetic and lasts for the session only. A button switches between the normal demo size and a stress test of 100,000 rows.
@@ -160,6 +163,9 @@ The demo, a first run and a library that couldn't be opened have no "Backup…" 
 . Choose where to save it in the system's save panel. The panel starts in your home folder and suggests a dated name in local time, `rusty-media-scanner-backup-YYYY-MM-DD-HHMMSS.sqlite`.
 . Wait while the app saves and checks the backup. To stop it, press "Cancel", kbd:[Esc] or the close button. The dialog says "Stopping the backup…" and stays open until the work has stopped.
 . The dialog then says where the backup was saved. After a cancel it says "The backup was cancelled. Nothing was saved.", and no file is left. If the cancel came too late, it says where the backup was saved, and the file is kept.
+
+If you close the window, or quit with the keys or the menu, while a backup is being saved, the app cancels the backup and quits once it has stopped, so no unfinished file is left.
+If the backup fails instead, the window stays open to say so.
 
 A backup is one file with the whole library.
 It is checked against the open library before it is kept.
@@ -381,6 +387,9 @@ The app's own lines about covers never name an address.
 |kbd:[F1]
 |Open the help dialog.
 
+|kbd:[⌘+Q]
+|Quit. It works from dialogs too.
+
 |kbd:[Down] (from the search box)
 |Move into the results.
 
@@ -423,7 +432,7 @@ While a backup is being saved, it cancels the backup, and the dialog stays open 
 |===
 
 The help dialog also lists Ctrl+F for search.
-The shortcut is bound to the platform's primary modifier, so it is ⌘F on macOS and Ctrl+F elsewhere.
+The shortcuts for search and Quit are bound to the platform's primary modifier, so they are ⌘F and ⌘Q on macOS, and Ctrl+F and Ctrl+Q elsewhere.
 
 == Demo data
 
