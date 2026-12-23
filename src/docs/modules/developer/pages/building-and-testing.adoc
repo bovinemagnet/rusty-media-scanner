@@ -332,7 +332,7 @@ At 10,000 items it also runs ten-second scrolls of the table and the grid.
 
 The launches are new processes, but the files are already in the system's cache. They are not launches from a cold disk.
 
-The script needs a macOS desktop session with the window in view, and takes about six minutes once the app is built.
+The script needs a macOS desktop session with the window in view, and takes about five minutes once the app is built.
 Leave the computer alone while it runs.
 The timed jobs run one at a time.
 It refuses to measure on a busy computer unless you give `--any-load`.
