@@ -37,6 +37,9 @@ pub struct Settings {
     /// `grid` or `table`; unset until one is chosen, so that saving something else chooses neither.
     /// MyMediaScanner starts with the grid; what an unset view means is the app's to say.
     pub collection_view_mode: Option<String>,
+    /// Whether covers may be fetched from the services that supplied them. Off until it is turned
+    /// on (owner, 2026-12-23). Not one of MyMediaScanner's keys: it always fetches them.
+    pub show_covers: bool,
     pub rip_view_mode: String,
     pub master_detail_split_ratio: f64,
     pub saved_searches: Vec<serde_json::Value>,
@@ -75,6 +78,7 @@ impl Default for Settings {
             theme_brightness: "system".into(),
             text_scale_factor: 1.0,
             collection_view_mode: None,
+            show_covers: false,
             rip_view_mode: "grid".into(),
             master_detail_split_ratio: 0.45,
             saved_searches: Vec::new(),

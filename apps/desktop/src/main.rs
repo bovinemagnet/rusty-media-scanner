@@ -7,6 +7,7 @@ mod app;
 mod backup;
 mod collection_grid;
 mod collection_table;
+mod covers;
 mod demo;
 mod icons;
 mod import;

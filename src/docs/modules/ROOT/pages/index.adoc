@@ -30,7 +30,8 @@ Started with `--demo`, the window shows synthetic demo data, labelled as such.
 Started with `--data-dir`, it shows the library in that folder, for example one that was imported into a separate Rusty Media Scanner data folder.
 A plain launch opens the default library folder, and a first run shows a welcome screen.
 It never opens or changes MyMediaScanner's own data.
-The window can add an item by hand, edit an item, rate an item, write a review in the form, delete an item (a soft delete, so it can be restored from Trash) and restore it, import a MyMediaScanner backup, and back up and restore the library. Nothing else can be changed from the window yet: there is no online lookup and no covers.
+The window can add an item by hand, edit an item, rate an item, write a review in the form, delete an item (a soft delete, so it can be restored from Trash) and restore it, import a MyMediaScanner backup, and back up and restore the library. Nothing else can be changed from the window yet: there is no online lookup.
+The window can show covers from the internet, which is xref:running-the-preview.adoc#covers[off until you turn it on].
 xref:running-the-preview.adoc#import[An import] makes the backup the library.
 xref:running-the-preview.adoc#backup[Backup and restore] save the library to one file and bring it back.
 ====

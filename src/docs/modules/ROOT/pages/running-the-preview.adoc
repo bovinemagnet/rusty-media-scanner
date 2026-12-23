@@ -48,8 +48,8 @@ The first build downloads and compiles the dependencies, so it takes a while.
 ** A dragged column keeps its cells and its sort. Column widths grow with the text size, and changing the text size resets widths you dragged.
 ** MyMediaScanner sorts its own "Artist / Director" and "Format" headers by date added. Rusty Media Scanner sorts them by their own text.
 ** In the demo, items get synthetic dates, newest first in their generated order, and synthetic ratings.
-* *Grid:* two buttons beside the sort control, "Show as a grid" and "Show as a table", switch between a grid of cards and the table. The table is shown until you press one of the two buttons, and a library <<remembered,remembers your choice>>. MyMediaScanner starts with the grid; here that waits for covers.
-** A card shows a placeholder icon where the cover will go, the media type, the rating, the title (two lines at most) and the year. Covers are not shown yet.
+* *Grid:* two buttons beside the sort control, "Show as a grid" and "Show as a table", switch between a grid of cards and the table. The table is shown until you press one of the two buttons, and a library <<remembered,remembers your choice>>. MyMediaScanner starts with the grid; here the table is still the default.
+** A card shows the cover or a placeholder icon, the media type, the rating, the title (two lines at most) and the year. <<covers,Covers>> are off until you turn them on.
 ** Cards are up to 200 px wide, and as many columns fit as the window allows, as in MyMediaScanner.
 ** The grid and the table share the same rows, search, filters, sort and selected item. Switching views or resizing the window keeps the selected item selected and in view.
 ** An empty result, or a library that cannot be opened, shows the same message in the grid as in the table.
@@ -164,7 +164,7 @@ The demo, a first run and a library that couldn't be opened have no "Backup…" 
 A backup is one file with the whole library.
 It is checked against the open library before it is kept.
 It never replaces a file, even if the system's panel offers to, so choose another name.
-It doesn't hold the settings (`settings.json`), the logs or your media files.
+It doesn't hold the settings (`settings.json`), the logs, the kept <<covers,covers>> or your media files.
 
 ==== Restore
 
@@ -215,7 +215,7 @@ A notice above the list says which, and has a "Dismiss" button:
 * "... has been undone. Your library is as it was."
 
 In this mode the window shows the items you own, as MyMediaScanner's collection does. Wishlist items and deleted items are not shown. These are absent: the demo label, the stress-test button, and the demo artwork. The "Add item" button is there, but it opens the library's own form (see below).
-The sidebar footer says "Your library" and has "Trash", "Import…" and "Backup…" buttons. The demo has no delete, Trash, import or backup.
+The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…" and "Backup…" buttons. The demo has no delete, Trash, covers, import or backup.
 
 * The library is loaded once, in the background.
 * Search works as MyMediaScanner's collection search does. The search box hint is "Search collection…".
@@ -235,13 +235,13 @@ The sidebar footer says "Your library" and has "Trash", "Import…" and "Backup�
 ** An added item clears the search and the filters, and is selected. An edited item stays selected, unless it no longer matches the search or the filters.
 ** An item added by hand gets a made-up barcode that starts with `MANUAL-`, as in MyMediaScanner.
 ** The form also has a "Your review" box after Description. MyMediaScanner shows a review but has no way to write one, so this is a deliberate difference.
-** Not there yet: looking items up online, and covers.
+** Not there yet: looking items up online.
 * *Detail panel:* under the title, creator and type, the panel shows what MyMediaScanner's does. Empty values are left out.
 ** *Rating:* five star buttons, "Rate 1 star" to "Rate 5 stars". Star n is filled from a rating of n, and clicking it saves n. The rating is shown beside the stars with one decimal, so a half from an import shows. A "Clear" button appears when there is a rating. MyMediaScanner has no "Clear", so this is a deliberate difference.
 ** *Critic score:* shown as, for example, "87.0/100 fixture". A score above 10 is out of 100, and any other is out of 10.
 ** The sections are YOUR REVIEW, DESCRIPTION, DETAILS and SOURCES.
 ** DETAILS lists Format, Publisher, Year, Barcode with its type, and Genres. Film and TV add Director and Runtime. Music adds Artist and Label. Books add Author, Pages and ISBN.
-** Tags, purchase, value, location, progress and lending come in Phase 4. Covers come later.
+** Tags, purchase, value, location, progress and lending come in Phase 4.
 ** A rating writes only the rating and its update time, and is logged for sync as an update. Rating the same value again writes nothing. The item stays selected.
 ** Tab reaches the stars and "Clear", and kbd:[Enter] or kbd:[Space] presses them. The panel scrolls the focused control into view.
 ** If the details cannot be read or a rating cannot be saved, the panel says so.
@@ -262,15 +262,45 @@ It says this only while a library is open; on a first run or for a refused libra
 * If the library cannot be opened, the window shows the reason as an alert and the status bar says "Library unavailable".
 Demo rows are never shown in its place.
 
+[#covers]
+== Covers
+
+The grid and the detail panel can show covers from the internet.
+Covers are off until you turn them on, and until then nobody is asked for one.
+
+In an open library, press "Covers…" in the sidebar and turn on "Show covers from the internet".
+The demo, a first run and a library that couldn't be opened offer no covers.
+
+While covers are on, the app asks for the covers of the items on screen.
+It asks the server in each item's cover address, normally the service that supplied the item's details, such as TMDB, Open Library or the Cover Art Archive.
+That server can tell which items you are looking at.
+The request carries nothing that names the app or you.
+The app asks only over HTTPS.
+It contacts only public internet addresses, except that a proxy set on your computer may be on your local network and then finds the server itself.
+
+A card shows its cover cropped to fill the space above the text.
+The detail panel shows the whole cover.
+A card whose item has no cover, or whose cover hasn't come, shows the placeholder icon.
+The detail panel shows the placeholder while a cover hasn't come, and leaves no space for one if the item has no cover address or covers are off.
+
+A server that can't be reached is tried again a minute later, if the item is still on screen.
+If there is no cover at the address, or it isn't a picture the app can show, it isn't asked again until you turn covers off and on, or restart the app.
+
+Each cover is kept in `covers/` in the library's folder, so that it isn't asked for every time.
+They take up to 256 MB, and the ones used longest ago are removed first.
+They are not part of a backup.
+Turning covers off keeps these files, so turning them on again doesn't ask for them twice.
+
 [#remembered]
 == What is remembered
 
-A library keeps four things between launches:
+A library keeps five things between launches:
 
 * the window's place;
 * the window's size;
 * the view, table or grid;
-* the text size.
+* the text size;
+* whether <<covers,covers>> are shown (`show_covers`).
 
 They are saved in `settings.json` in the library's folder, half a second after the last change, or at once when you quit.
 The other settings in that file keep their values.
@@ -297,7 +327,7 @@ The demo saves nothing, and neither does a library that couldn't be opened.
 Nothing is saved on the welcome screen either, but what you changed there is saved once you start, import or restore a library.
 
 If `settings.json` is from a newer version or can't be read, the library opens with the usual settings.
-A notice above the list says so, for example "The window's settings (settings.json in the library's folder) can't be read, so the usual ones are used, and changes to the window, the view and the text size won't be kept. The file wasn't changed."
+A notice above the list says so, for example "The window's settings (settings.json in the library's folder) can't be read, so the usual ones are used, and changes to the window, the view, the text size and covers won't be kept. The file wasn't changed."
 Nothing is saved in that run.
 
 A <<backup,backup>> doesn't hold the settings, so restoring one leaves them alone.
@@ -323,6 +353,7 @@ The log records:
 * failures to open, read, search, add, edit, delete, restore, import or back up;
 * where a panic happened (file and line);
 * settings that couldn't be read or saved;
+* that a cover couldn't be loaded or kept, never which one;
 * warnings and errors from GPUI and GPUI Kit.
 
 The log does not hold titles, barcodes, search text or other values from your library, secrets, or an error's full message.
@@ -335,7 +366,8 @@ The log takes about 2 MiB at most.
 If the file can't be created or written, the app carries on with standard error only.
 
 Warnings from GPUI and GPUI Kit are kept as they word them, apart from the home folder and line breaks.
-Addresses are not yet scrubbed of tokens or credentials; that comes with the HTTP client.
+Addresses in those warnings are not yet scrubbed of tokens or credentials.
+The app's own lines about covers never name an address.
 
 == Keyboard use
 
@@ -383,7 +415,7 @@ Addresses are not yet scrubbed of tokens or credentials; that comes with the HTT
 |Add the item, or show what needs correcting. In a library's form it saves from a one-line box and presses a focused button; in the description it starts a new line.
 
 |kbd:[Esc]
-|Close the help dialog, the add-item or edit form, the Backup & restore dialog, or the import or restore dialog.
+|Close the help dialog, the add-item or edit form, the Covers dialog, the Backup & restore dialog, or the import or restore dialog.
 In the add-item or edit form, nothing is saved.
 In the import or restore dialog, the library isn't changed; it can't be closed during the swap.
 The Backup & restore dialog can't be closed while a backup is being chosen.

@@ -2,6 +2,7 @@ use crate::{
     backup::{self, Backup},
     collection_grid::{self, CollectionGrid},
     collection_table::{Change, CollectionRows, Failure, Source, trashed_label},
+    covers::{self, Covers, Viewer, Wanted},
     import::{self, Import, Kind, Step},
     item_form::{self, ItemForm},
     remembered::Remembered,
@@ -21,15 +22,16 @@ use gpui_kit::component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     resizable_panel,
     scroll::ScrollableElement as _,
+    switch::Switch,
     table::{DataTable, TableState},
     v_flex,
 };
 use gpui_kit::{
     Action, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
     InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, NoAction,
-    ParentElement, PathPromptOptions, Rems, Render, Role, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, Task, Window, actions, assets, div, img, prelude::FluentBuilder as _, px,
-    uniform_list,
+    ObjectFit, ParentElement, PathPromptOptions, Rems, Render, Role, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, actions, assets, div, img,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
 use scanner_domain::{
     barcode::{self, BarcodeType},
@@ -54,6 +56,8 @@ const STRESS_ROWS: usize = 100_000;
 /// Kit's dialogs take Enter for themselves, whatever has the focus, so Enter on Cancel would confirm.
 /// In this key context Enter presses the focused button instead.
 pub const DIALOG_BUTTONS: &str = "DialogButtons";
+/// How tall MyMediaScanner's detail panel makes a cover (`cover_art_hero.dart`).
+const PANEL_COVER: f32 = 320.;
 /// One item in the trash; it grows with the text.
 const TRASH_ROW: Rems = Rems(3.);
 
@@ -104,6 +108,8 @@ pub struct CatalogueApp {
     /// A second view over `table`'s rows and selection; only one of the two is on screen.
     grid: Entity<CollectionGrid>,
     show_grid: bool,
+    /// The covers of the items on screen, shared by the grid and the detail panel.
+    covers: Entity<Covers>,
     demo_cover: Arc<Image>,
     from_year: Entity<InputState>,
     to_year: Entity<InputState>,
@@ -157,16 +163,27 @@ impl CatalogueApp {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let base_font_size = cx.theme().font_size;
         let text_scale = remembered.settings.text_scale_factor as f32;
-        // MyMediaScanner starts with the grid; here it waits until cards have covers.
+        // MyMediaScanner starts with the grid; here covers are off at first, so it is the table.
         let show_grid = remembered.settings.collection_view_mode.as_deref() == Some("grid");
         Theme::global_mut(cx).font_size = base_font_size * text_scale;
+        // The demo has no covers to fetch, and nowhere to keep them.
+        let folder = match &source {
+            Source::Demo { .. } => None,
+            Source::Library(folder) => Some(folder.join("covers")),
+        };
+        #[cfg(not(test))]
+        let fetch = covers::from_the_internet();
+        #[cfg(test)]
+        let fetch: covers::Fetch = Arc::new(|_| panic!("a test asked the network"));
+        let show_covers = folder.is_some() && remembered.settings.show_covers;
+        let covers = cx.new(|_| Covers::new(folder, show_covers, fetch));
         let mut rows = CollectionRows::new(source);
         rows.notice = remembered.refused.clone();
         let table = cx.new(|cx| TableState::new(rows, window, cx));
         table.update(cx, |table, cx| {
             CollectionRows::set_text_scale(table, text_scale, cx)
         });
-        let grid = cx.new(|cx| CollectionGrid::new(table.clone(), cx));
+        let grid = cx.new(|cx| CollectionGrid::new(table.clone(), covers.clone(), cx));
         let search_events = cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().to_string();
@@ -211,6 +228,7 @@ impl CatalogueApp {
             app.follow_selection(window, cx);
             cx.notify();
         });
+        let cover_updates = cx.observe(&covers, |_, _, cx| cx.notify());
         table.update(cx, |table, cx| table.delegate_mut().load(cx));
         let add_title = cx.new(|cx| InputState::new(window, cx));
         let add_barcode =
@@ -222,6 +240,7 @@ impl CatalogueApp {
             table,
             grid,
             show_grid,
+            covers,
             demo_cover: Arc::new(Image::from_bytes(
                 ImageFormat::Svg,
                 include_bytes!("../assets/demo-cover.svg").to_vec(),
@@ -248,6 +267,7 @@ impl CatalogueApp {
                 from_events,
                 to_events,
                 table_updates,
+                cover_updates,
                 moves,
                 displays,
             ],
@@ -257,6 +277,93 @@ impl CatalogueApp {
     fn keep_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.remembered
             .update(cx, |remembered, cx| remembered.keep_place(window, cx));
+    }
+
+    fn show_covers(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.covers.update(cx, |covers, cx| covers.turn(show, cx));
+        self.remembered
+            .update(cx, |remembered, cx| remembered.keep_covers(show, cx));
+    }
+
+    /// Says which cover the detail panel shows, and that a grid that isn't there shows none. A grid
+    /// says for itself what it has on screen.
+    fn want_covers(&self, window: &Window, cx: &mut Context<Self>) {
+        let panel = self.selected_cover(cx).map(|address| Wanted {
+            address,
+            height: (PANEL_COVER * window.scale_factor()) as u32,
+        });
+        let no_cards = !self.show_grid || self.table.read(cx).delegate().rows.is_empty();
+        self.covers.update(cx, |covers, cx| {
+            covers.want(Viewer::Panel, panel.into_iter().collect(), cx);
+            if no_cards {
+                covers.want(Viewer::Grid, Vec::new(), cx);
+            }
+        });
+    }
+
+    /// Where the selected item's cover is, if covers are shown and it has one.
+    fn selected_cover(&self, cx: &gpui_kit::App) -> Option<String> {
+        if !self.covers.read(cx).is_on() {
+            return None;
+        }
+        let table = self.table.read(cx);
+        let data = table.delegate();
+        let row = table.selected_row()?;
+        data.items[*data.rows.get(row)?].cover_url.clone()
+    }
+
+    /// Asks before the app contacts anyone, and says whom it would ask and what they learn.
+    fn open_covers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let show = view.read(cx).covers.read(cx).is_on();
+            let turn = view.clone();
+            dialog
+                .w(window.rem_size() * 30.)
+                .title(Label::new("Covers").id("covers-title"))
+                .child(
+                    v_flex()
+                        .id("covers-body")
+                        .key_context(DIALOG_BUTTONS)
+                        .max_h(window.viewport_size().height * 0.5)
+                        .overflow_y_scroll()
+                        .gap_3()
+                        .child(
+                            Switch::new("show-covers")
+                                .label("Show covers from the internet")
+                                .checked(show)
+                                .on_change(move |show, _, cx| {
+                                    let show = *show;
+                                    turn.update(cx, |app, cx| {
+                                        app.show_covers(show, cx);
+                                        cx.notify();
+                                    })
+                                }),
+                        )
+                        .child(
+                            Label::new(
+                                "Covers come from the services that supplied each item's details, such as TMDB, Open Library and the Cover Art Archive. While this is on, the app asks them for the covers of the items on screen, so they can tell which items you are looking at.",
+                            )
+                            .text_sm(),
+                        )
+                        .child(
+                            Label::new(
+                                "Each cover is kept in your library's folder, up to 256 MB in all, so it isn't asked for every time.",
+                            )
+                            .text_sm(),
+                        ),
+                )
+                .footer(
+                    h_flex()
+                        .key_context(DIALOG_BUTTONS)
+                        .justify_end()
+                        .child(
+                            Button::new("covers-done")
+                                .label("Done")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        ),
+                )
+        });
     }
 
     fn filter(&mut self, kind: Option<MediaType>, cx: &mut Context<Self>) {
@@ -386,6 +493,16 @@ impl CatalogueApp {
                     .when(can_import, |footer| {
                         footer
                             .child(
+                                Button::new("open-covers")
+                                    .ghost()
+                                    .small()
+                                    .w_full()
+                                    .label("Covers…")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_covers(window, cx)
+                                    })),
+                            )
+                            .child(
                                 Button::new("open-import")
                                     .ghost()
                                     .small()
@@ -438,6 +555,19 @@ impl CatalogueApp {
             .and_then(|row| data.rows.get(row))
             .map(|&ix| &data.items[ix]);
         let panel = v_flex().size_full().p_5().gap_4();
+        let cover = self.selected_cover(cx).map(|address| {
+            covers::picture(
+                self.covers.read(cx).get(&address),
+                ObjectFit::Contain,
+                px(0.),
+                cx,
+            )
+            .id("detail-cover")
+            .test_support()
+            .flex_shrink_0()
+            .w_full()
+            .h(px(PANEL_COVER))
+        });
         let demo = data.source.is_demo();
         let panel = panel.child(
             // In a narrow panel at large text sizes the button goes below the heading.
@@ -481,6 +611,7 @@ impl CatalogueApp {
                         )
                         .child(Label::new("Demo artwork").text_xs())
                 })
+                .children(cover)
                 .child(Label::new(item.title.clone()).id("detail-title").text_xl())
                 .when(!item.creator.is_empty(), |panel| {
                     panel.child(Label::new(item.creator.clone()).text_sm())
@@ -2124,6 +2255,7 @@ fn refused(failure: Failure, cx: &mut Context<CatalogueApp>) -> impl IntoElement
 
 impl Render for CatalogueApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.want_covers(window, cx);
         // A small window at a large text size needs the room for the list.
         let roomy = window.viewport_size().height > window.rem_size() * 25.;
         let data = self.table.read(cx).delegate();
@@ -2389,6 +2521,7 @@ impl Render for CatalogueApp {
 mod tests {
     use super::CatalogueApp;
     use crate::collection_table::{Change, Source};
+    use crate::covers;
     use crate::remembered::Remembered;
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
     use gpui_kit::{
@@ -7551,5 +7684,336 @@ mod tests {
             assert_eq!(said.count(), 1, "said once, and no save tried: {lines:?}");
             assert!(!log.text().contains(&*library.path().to_string_lossy()));
         }
+    }
+
+    type Asked = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// Answers for the services in place of the network, and notes what they are asked.
+    fn answer(
+        cx: &mut TestAppContext,
+        app: &Entity<CatalogueApp>,
+        reply: impl Fn(&str) -> Result<Vec<u8>, covers::Failure> + Send + Sync + 'static,
+    ) -> Asked {
+        let asked = Asked::default();
+        let note = asked.clone();
+        app.update(cx, |app, cx| {
+            app.covers.update(cx, |covers, _| {
+                covers.answer_with(std::sync::Arc::new(move |address| {
+                    note.lock().unwrap().push(address.to_string());
+                    reply(address)
+                }))
+            })
+        });
+        asked
+    }
+
+    fn a_cover() -> Vec<u8> {
+        covers::tests::picture(300, 450, [200, 60, 20])
+    }
+
+    /// The addresses asked for since the last look.
+    fn asked_now(asked: &Asked) -> Vec<String> {
+        std::mem::take(&mut *asked.lock().unwrap())
+    }
+
+    /// Every item of a library with a cover of its own.
+    fn with_covers(library: &tempfile::TempDir) -> std::path::PathBuf {
+        let data = library.path().join("data");
+        in_library(
+            &data,
+            "UPDATE media_items SET cover_url = 'https://covers.example/' || id || '.png'",
+        );
+        data
+    }
+
+    fn turn_covers(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) {
+        turn(cx, handle, |window, cx| window.click("open-covers", cx));
+        turn(cx, handle, |window, cx| window.click("show-covers", cx));
+        turn(cx, handle, |window, cx| window.click("covers-done", cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        turn(cx, handle, |_, _| {});
+    }
+
+    #[gpui_kit::test]
+    fn nobody_is_asked_for_a_cover_until_covers_are_turned_on(cx: &mut TestAppContext) {
+        let library = imported_library();
+        let data = with_covers(&library);
+        let source = Source::Library(data.clone());
+        let (handle, app) = mount_source(cx, source.clone());
+        let asked = answer(cx, &app, |_| Ok(a_cover()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        turn(cx, handle, |window, cx| window.click(("card", 0usize), cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("detail-title").is_some());
+            assert!(window.try_find("detail-cover").is_none());
+            assert!(window.try_find(("cover", 0usize)).is_none());
+        });
+        assert_eq!(asked_now(&asked), [""; 0], "off until it is turned on");
+        assert!(!data.join("covers").exists());
+
+        turn_covers(cx, handle);
+        turn(cx, handle, |window, _| {
+            assert!((0..6usize).all(|ix| window.try_find(("cover", ix)).is_some()));
+            assert!(window.find("detail-cover").visible());
+        });
+        let mut addresses = asked_now(&asked);
+        addresses.sort();
+        addresses.dedup();
+        assert_eq!(
+            addresses.len(),
+            6,
+            "each once, for both views: {addresses:?}"
+        );
+        assert!(addresses[0].starts_with("https://covers.example/med-"));
+        assert_eq!(names(&data.join("covers")).len(), 6);
+        assert_eq!(saved_settings(&data).unwrap()["show_covers"], true);
+
+        // The next launch, as another app: they are here already.
+        let mut again = cx.new_app();
+        let (handle, app) = mount_source(&mut again, source);
+        let asked = answer(&mut again, &app, |_| Err(covers::Failure::Unreachable));
+        again.run_until_parked();
+        turn(&mut again, handle, |_, _| {});
+        turn(&mut again, handle, |window, _| {
+            assert!(
+                window.try_find(("cover", 5usize)).is_some(),
+                "without a network"
+            );
+        });
+        assert_eq!(asked_now(&asked), [""; 0]);
+        turn_covers(&mut again, handle);
+        turn(&mut again, handle, |window, _| {
+            assert!(window.try_find(("cover", 0usize)).is_none(), "off again");
+        });
+        assert_eq!(saved_settings(&data).unwrap()["show_covers"], false);
+        assert_eq!(
+            names(&data.join("covers")).len(),
+            6,
+            "kept for the next time"
+        );
+        again.quit();
+    }
+
+    #[gpui_kit::test]
+    fn only_the_covers_on_screen_are_asked_for(cx: &mut TestAppContext) {
+        let library = long_library();
+        let data = with_covers(&library);
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        let asked = answer(cx, &app, |_| Ok(a_cover()));
+        cx.run_until_parked();
+        turn_covers(cx, handle);
+        assert_eq!(asked_now(&asked), [""; 0], "the table shows none");
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        turn(cx, handle, |_, _| {});
+        let first = asked_now(&asked);
+        let total = app.read_with(cx, |app, cx| app.table.read(cx).delegate().rows.len());
+        assert!(
+            (4..40).contains(&first.len()) && first.len() < total / 2,
+            "{} of {total}",
+            first.len()
+        );
+        // To the end at once: what was passed on the way is never asked for.
+        turn(cx, handle, |window, cx| {
+            window.click(("card", 0usize), cx);
+            window.press("end", cx);
+        });
+        turn(cx, handle, |_, _| {});
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find(("cover", total - 1)).is_some());
+        });
+        let last = asked_now(&asked);
+        assert!((1..40).contains(&last.len()), "{}", last.len());
+        assert!(last.iter().all(|address| !first.contains(address)));
+        // Turned on far down the list, the first row isn't asked for, though the list measures it.
+        app.update(cx, |app, cx| {
+            app.show_covers(false, cx);
+            app.show_covers(true, cx);
+        });
+        cx.run_until_parked();
+        let first = app.read_with(cx, |app, cx| app.covers.read(cx).get(&first[0]));
+        assert!(first.is_none(), "the first cards are far away");
+        // Drawn again by itself.
+        cx.update_window(handle.into(), |_, window, _| {
+            assert!(window.try_find(("cover", total - 1)).is_some());
+        })
+        .unwrap();
+        // Back to the table: only the selected item's.
+        turn(cx, handle, |window, cx| {
+            window.click("view-table", cx);
+            window.render_frame(cx);
+            window.click("sort-direction", cx);
+        });
+        turn(cx, handle, |_, _| {});
+        assert!(asked_now(&asked).len() <= 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_cover_that_does_not_come_leaves_the_placeholder_and_no_address_in_the_log(
+        cx: &mut TestAppContext,
+    ) {
+        let (log, _guard) = crate::logging::tests::capture();
+        let library = imported_library();
+        let data = with_covers(&library);
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        // One is never there; the others can't be reached.
+        let asked = answer(cx, &app, |address| {
+            Err(if address.contains("med-book-1") {
+                covers::Failure::NoCover
+            } else {
+                covers::Failure::Unreachable
+            })
+        });
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        turn_covers(cx, handle);
+        turn(cx, handle, |window, _| {
+            assert!((0..6usize).all(|ix| window.try_find(("cover", ix)).is_none()));
+            assert!(window.find(("card", 0usize)).visible());
+        });
+        assert_eq!(asked_now(&asked).len(), 6);
+        let text = log.lines().join("\n");
+        assert!(text.contains("a cover couldn't be loaded"), "{text}");
+        assert!(
+            !text.contains("covers.example") && !text.contains("med-"),
+            "{text}"
+        );
+        assert!(!data.join("covers").exists());
+        turn(cx, handle, |_, _| {});
+        assert_eq!(asked_now(&asked).len(), 0, "not again at each draw");
+        // A minute later, the ones that may work now are tried again, with nothing drawn meanwhile.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(61));
+        cx.run_until_parked();
+        let again = asked_now(&asked);
+        assert_eq!(again.len(), 5, "{again:?}");
+        assert!(!again.iter().any(|address| address.contains("med-book-1")));
+    }
+
+    #[gpui_kit::test]
+    fn turning_covers_off_stops_what_is_waiting(cx: &mut TestAppContext) {
+        let library = imported_library();
+        let data = with_covers(&library);
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        let asked = answer(cx, &app, |_| Ok(a_cover()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| app.show_covers(true, cx));
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.update_window(handle.into(), |_, _, cx| {
+            app.update(cx, |app, cx| {
+                assert_eq!(app.covers.read(cx).under_way(), 4, "a few at a time");
+                app.show_covers(false, cx)
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        turn(cx, handle, |_, _| {});
+        assert_eq!(asked_now(&asked), [""; 0]);
+        assert!(!data.join("covers").exists());
+    }
+
+    #[gpui_kit::test]
+    fn leaving_the_grid_leaves_its_covers_and_the_panel_draws_its_own(cx: &mut TestAppContext) {
+        let library = long_library();
+        let data = with_covers(&library);
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        let asked = answer(cx, &app, |_| Ok(a_cover()));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.show_covers(true, cx);
+                app.show_as_grid(true, window, cx);
+            });
+            window.render_frame(cx);
+            app.update(cx, |app, cx| app.show_as_grid(false, window, cx));
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let first = asked_now(&asked);
+        assert!(first.len() <= 4, "only those under way: {}", first.len());
+        // The panel shows its cover when it comes, without anything else being drawn.
+        turn(cx, handle, |window, cx| {
+            window.press("end", cx);
+            app.update(cx, |app, cx| {
+                app.table
+                    .update(cx, |table, cx| table.set_selected_row(300, cx))
+            });
+        });
+        assert_eq!(asked_now(&asked).len(), 1);
+        let draws = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = draws.clone();
+        let _seen = cx.update(|cx| cx.observe(&app, move |_, _| count.set(count.get() + 1)));
+        app.update(cx, |app, cx| app.covers.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        assert!(draws.get() > 0);
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_and_the_welcome_screen_offer_no_covers(cx: &mut TestAppContext) {
+        let (handle, _) = mount_view(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("open-covers").is_none());
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let mut first_run = cx.new_app();
+        let (handle, _) = mount_source(&mut first_run, Source::Library(tmp.path().join("new")));
+        first_run.run_until_parked();
+        turn(&mut first_run, handle, |window, _| {
+            assert!(window.try_find("welcome-title").is_some());
+            assert!(window.try_find("open-covers").is_none());
+        });
+        first_run.quit();
+    }
+
+    #[gpui_kit::test]
+    fn covers_can_be_turned_on_from_the_keyboard_in_a_small_window_at_large_text(
+        cx: &mut TestAppContext,
+    ) {
+        let library = imported_library();
+        let data = with_covers(&library);
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        answer(cx, &app, |_| Ok(a_cover()));
+        cx.run_until_parked();
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "open-covers", cx);
+            assert!(window.find("open-covers").visible());
+            assert!(window.find("text-larger").visible());
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            for id in ["covers-title", "show-covers", "covers-done"] {
+                let bounds = window.find(id).bounds();
+                assert!(
+                    window.find(id).visible()
+                        && bounds.top() >= px(0.)
+                        && bounds.bottom() <= px(500.)
+                        && bounds.right() <= px(800.),
+                    "{id} {bounds:?}"
+                );
+            }
+            tab_to(window, "show-covers", cx);
+            window.press("space", cx);
+        });
+        assert!(app.read_with(cx, |app, cx| app.covers.read(cx).is_on()));
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "covers-done", cx);
+            window.press("enter", cx);
+        });
+        assert!(
+            app.read_with(cx, |app, cx| app.covers.read(cx).is_on()),
+            "Enter on Done changes nothing"
+        );
     }
 }

@@ -447,7 +447,7 @@ fn string_list(json: &str) -> Vec<String> {
 pub fn summaries(conn: &Connection) -> rusqlite::Result<Vec<MediaSummary>> {
     conn.prepare(
         "SELECT id, title, subtitle, media_type, year, barcode, format, description, date_added,
-                user_rating, genres FROM media_items
+                user_rating, genres, cover_url FROM media_items
          WHERE deleted = 0 AND ownership_status IS NOT 'wishlist' ORDER BY title, id",
     )?
     .query_map([], |r| {
@@ -466,6 +466,9 @@ pub fn summaries(conn: &Connection) -> rusqlite::Result<Vec<MediaSummary>> {
         item.date_added = r.get(8)?;
         item.user_rating = r.get(9)?;
         item.genres = string_list(&r.get::<_, String>(10)?);
+        item.cover_url = r
+            .get::<_, Option<String>>(11)?
+            .filter(|address| !address.is_empty());
         item.reindex();
         Ok(item)
     })?
