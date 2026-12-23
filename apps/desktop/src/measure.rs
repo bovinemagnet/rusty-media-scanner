@@ -181,10 +181,11 @@ impl Run {
                     return frame.end;
                 }
             }
-            assert!(
-                since.elapsed() < Duration::from_secs(60),
-                "no frame showed the result; is the window hidden?"
-            );
+            if since.elapsed() > Duration::from_secs(10) {
+                // Leaving is all there is to do: without frames nothing can be measured.
+                eprintln!("no frame showed the result; the window was probably hidden");
+                std::process::exit(3);
+            }
             cx.background_executor()
                 .timer(Duration::from_millis(1))
                 .await;

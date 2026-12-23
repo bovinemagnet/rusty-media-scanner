@@ -91,7 +91,9 @@ def app(binary, folder, job):
         env=env, capture_output=True, text=True, timeout=600,
     )
     if done.returncode:
-        sys.exit(f"{job}: exit {done.returncode}\n{done.stderr[-2000:]}")
+        # Without the figures that `time` adds at the end.
+        said = re.split(r"\n *[\d.]+ real ", done.stderr)[0]
+        sys.exit(f"{job}: exit {done.returncode}\n{said[-2000:]}")
     peak = {
         name: round(int(re.search(rf"(\d+)\s+{line}", done.stderr)[1]) / 2**20)
         for name, line in (("rss", "maximum resident set size"), ("footprint", "peak memory footprint"))

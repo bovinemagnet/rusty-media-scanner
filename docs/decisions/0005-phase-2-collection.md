@@ -186,7 +186,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
      - Every launch is a new process, but its files are already in the system's cache; a launch from a cold disk hasn't been measured.
      - A search time includes the wait for the next frame, up to 16.7 ms, and ends when the frame is handed to the system, not when the display shows it.
      - Cards have no covers yet, so N04's cached and missing covers and the bounded image cache wait for P2.2, and N04 and N05 must be measured again then.
-     - The window opened without the focus. GPUI holds such a window to 30 frames a second, so the measuring build lifts that limit.
+     - The window opened without the focus. GPUI holds such a window to 30 frames a second, so the measuring build lifts that limit. A window that another one covers completely gets no frames at all; the run then stops and says so (seen with a full-screen browser in front).
      - The profiler's cost was checked only while the computer was in use, with launches in turn: the log's "library opened" came at a median of 196 ms with it and 194 ms without, and earlier 246 ms and 229 ms.
      - The year, rating and genre facets weren't timed. They are part of the same in-memory query as the media type, which was.
      - N06 (cancelling long jobs within 1 s) has no figure yet.
