@@ -4,15 +4,19 @@
 
 use std::cell::Cell;
 use std::fmt::Write as _;
+use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::profiler::{FrameEvent, FrameTiming, FrameTimingCollector, set_trace_enabled};
 use gpui_kit::*;
 use scanner_domain::catalogue::{MediaType, SortField};
+use scanner_storage::ImportError;
 
 use super::CatalogueApp;
 use crate::collection_table::{CollectionRows, Source};
+use crate::import::{self, Kind};
 use crate::remembered::Remembered;
 
 /// What `RUSTY_MEDIA_MEASURE` asks for.
@@ -24,6 +28,9 @@ pub enum Job {
     Scroll { grid: bool, step: f32 },
     /// Runs the searches, filters and sorts, then types a word.
     Search,
+    /// Reads the made-up backup beside the library again and again, cancelled a little later each time,
+    /// at this many points.
+    Cancel { kind: Kind, points: u32 },
 }
 
 impl Job {
@@ -40,6 +47,14 @@ impl Job {
                 step: words.next()?.parse().ok()?,
             },
             "search" => Job::Search,
+            "cancel" => Job::Cancel {
+                kind: match words.next()? {
+                    "import" => Kind::Import,
+                    "restore" => Kind::Restore,
+                    _ => return None,
+                },
+                points: words.next()?.parse().ok()?,
+            },
             _ => return None,
         };
         words.next().is_none().then_some(job)
@@ -139,6 +154,19 @@ impl Run {
             Job::Launch => {}
             Job::Scroll { grid, step } => report += &self.scroll(grid, step, cx).await,
             Job::Search => report += &self.search(cx).await,
+            Job::Cancel { kind, points } => {
+                let source = self.update(cx, |app, _, cx| {
+                    app.table.read(cx).delegate().source.clone()
+                });
+                let Source::Library(folder) = source else {
+                    panic!("only a library can be replaced");
+                };
+                // Where the app reads one too.
+                let sweep = cx.background_executor();
+                report += &sweep
+                    .spawn(async move { cancel(kind, points, &folder) })
+                    .await;
+            }
         }
         report
     }
@@ -325,6 +353,58 @@ impl CatalogueApp {
     }
 }
 
+/// How long a reading goes on once it is cancelled, at points spread evenly over its length:
+/// `null` where it had finished first. Blocks.
+fn cancel(kind: Kind, points: u32, folder: &Path) -> String {
+    let backup = folder.join(match kind {
+        Kind::Import => "import.sqlite",
+        Kind::Restore => "restore.sqlite",
+    });
+    let read = |stamp, cancel: &AtomicBool| import::read(kind, folder, &backup, stamp, cancel);
+    let mut whole = Duration::ZERO;
+    // The first only brings the files into the system's cache, where the others find them.
+    for _ in 0..2 {
+        let start = Instant::now();
+        let staged = read(0, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{e}"));
+        whole = start.elapsed();
+        staged.discard();
+    }
+    let (mut at, mut late) = (Vec::new(), Vec::new());
+    for ix in 0..points {
+        let after = whole * ix / points;
+        let flag = AtomicBool::new(false);
+        let (read, ended, cancelled) = std::thread::scope(|scope| {
+            let cancelled = scope.spawn(|| {
+                std::thread::sleep(after);
+                flag.store(true, Ordering::SeqCst);
+                Instant::now()
+            });
+            let read = read(i64::from(ix) + 1, &flag);
+            (
+                read,
+                Instant::now(),
+                cancelled.join().expect("it only waits"),
+            )
+        });
+        at.push(after.as_micros().to_string());
+        late.push(match read {
+            Err(ImportError::Cancelled) => ended.duration_since(cancelled).as_micros().to_string(),
+            Err(e) => panic!("{e}"),
+            Ok(staged) => {
+                staged.discard();
+                "null".into()
+            }
+        });
+        assert!(!folder.join("work").exists(), "something was left behind");
+    }
+    format!(
+        r#","whole_us":{},"at_us":[{}],"late_us":[{}]"#,
+        whole.as_micros(),
+        at.join(","),
+        late.join(",")
+    )
+}
+
 /// Sends a wheel event at the start of each frame, as a trackpad does, and turns round every 200
 /// frames. `places` counts the frames on which the list had moved.
 fn turn_wheel(
@@ -369,7 +449,7 @@ fn list(report: &mut String, name: &str, times: impl Iterator<Item = Duration>) 
 #[cfg(test)]
 mod tests {
     // Not `*`: GPUI has a `test` of its own.
-    use super::Job;
+    use super::{Job, Kind};
 
     #[test]
     fn a_job_is_read_whole_or_refused() {
@@ -379,7 +459,22 @@ mod tests {
             step: 60.,
         };
         assert_eq!(Job::parse("scroll grid 60"), Some(grid));
-        for wrong in ["", "make 9", "scroll", "scroll sideways 6", "launch twice"] {
+        assert_eq!(
+            Job::parse("cancel restore 40"),
+            Some(Job::Cancel {
+                kind: Kind::Restore,
+                points: 40
+            })
+        );
+        for wrong in [
+            "",
+            "make 9",
+            "cancel",
+            "cancel launch 40",
+            "scroll",
+            "scroll sideways 6",
+            "launch twice",
+        ] {
             assert_eq!(Job::parse(wrong), None, "{wrong}");
         }
     }

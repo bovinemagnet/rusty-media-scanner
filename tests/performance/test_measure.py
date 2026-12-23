@@ -2,7 +2,7 @@
 
 import unittest
 
-from measure import FRAME_US, check_found, percentile, scroll_result, spread
+from measure import FRAME_US, cancel_result, check_found, percentile, scroll_result, spread
 
 
 class Figures(unittest.TestCase):
@@ -50,6 +50,21 @@ class Scrolling(unittest.TestCase):
     def test_frames_without_a_signal_time_are_not_passed_over(self):
         result = scroll_result(self.report(work_us=[4000] * 300))
         self.assertIn("work", result["void"][0])
+
+
+class Cancelling(unittest.TestCase):
+    def report(self, **changes):
+        return {"whole_us": 400_000, "at_us": [0, 100_000], "late_us": [20_000, 90_000]} | changes
+
+    def test_the_worst_time_counts_and_so_does_where_it_was(self):
+        self.assertEqual(
+            cancel_result(self.report()),
+            {"whole_ms": 400.0, "n": 2, "worst_ms": 90.0, "worst_at_percent": 25},
+        )
+
+    def test_a_job_that_mostly_finished_first_gives_no_result(self):
+        with self.assertRaises(AssertionError):
+            cancel_result(self.report(late_us=[20_000] + [None] * 39, at_us=[0] * 40))
 
 
 class Searches(unittest.TestCase):

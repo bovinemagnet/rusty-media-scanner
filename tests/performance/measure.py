@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Measures PRD N02-N05 in the real window of a release build (macOS desktop session).
+"""Measures PRD N02-N06 in the real window of a release build (macOS desktop session).
 
     python3 tests/performance/measure.py [--json FILE] [--any-load]
 
 It makes libraries of 10,000 and 100,000 made-up items in a temporary folder, opens the window on
 them and prints the figures. Leave the computer alone meanwhile, with the window in view. Nothing
 runs side by side, because that would change the times. The rules for reading the figures are in
-docs/decisions/0005-phase-2-collection.md, item 19.
+docs/decisions/0005-phase-2-collection.md, items 19 and 21.
 """
 
 import argparse
@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FRAME_US = 1_000_000 / 60
 LAUNCHES = 20
+CANCELLED = 40
 
 
 def percentile(samples, percent):
@@ -81,6 +82,21 @@ def check_found(report):
         assert good, f"{name}: {found} of {rows} rows"
 
 
+def cancel_result(report):
+    """N06: the longest that a reading went on once it was cancelled, and how far in that was."""
+    late = [(late, at) for late, at in zip(report["late_us"], report["at_us"], strict=True)
+            if late is not None]
+    # Near its end a reading may finish first; anywhere else that would leave a part untried.
+    assert len(late) >= 0.9 * len(report["at_us"]), f"only {len(late)} were cancelled"
+    worst, at = max(late)
+    return {
+        "whole_ms": round(report["whole_us"] / 1000, 1),
+        "n": len(late),
+        "worst_ms": round(worst / 1000, 1),
+        "worst_at_percent": round(100 * at / report["whole_us"]),
+    }
+
+
 def app(binary, folder, job):
     """Runs one job; its report, when it was started, its peak memory in MiB."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("RUSTY_MEDIA_")}
@@ -88,7 +104,7 @@ def app(binary, folder, job):
     started = time.time()
     done = subprocess.run(
         ["/usr/bin/time", "-l", binary, "--data-dir", folder],
-        env=env, capture_output=True, text=True, timeout=600,
+        env=env, capture_output=True, text=True, timeout=1800,
     )
     if done.returncode:
         # Without the figures that `time` adds at the end.
@@ -184,6 +200,9 @@ def measure(binary, folder, count):
     }
     result["typed_ms"] = spread(report["typed_us"])
     result["search_peak_mib"] = peak
+    for job in ("cancel import", "cancel restore"):
+        report, _, peak = app(binary, folder, f"{job} {CANCELLED}")
+        result[job] = cancel_result(report) | {"peak_mib": peak}
     return result
 
 
