@@ -17,6 +17,7 @@ cargo test -p scanner-domain                           # domain unit tests (no G
 cargo test -p scanner-storage                          # storage schema and migration tests (SQLite)
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests
 python3 tests/real-window/check.py                     # drive the real debug window (macOS desktop session)
+python3 tests/performance/measure.py                   # time the real release window (macOS desktop session)
 cargo clippy --workspace --all-targets                 # lint
 cargo deny check                                       # licences, advisories and sources
 python3 tests/fixtures/flutter-schema-26-populated/verify.py  # check the fixture snapshot
@@ -279,6 +280,55 @@ The script saves your clipboard text before the run and restores it afterwards.
 Only plain text is restored, so an image or file on the clipboard is lost when the script runs.
 
 In continuous integration, the script runs as a non-blocking step in the macOS job.
+
+=== Measuring performance
+
+The `tests/performance/measure.py` script times the real window in a release build.
+
+[source,sh]
+----
+python3 tests/performance/measure.py [--json FILE] [--any-load]
+----
+
+It builds the app with the desktop crate's `measure` feature, into `target/measure`, so the ordinary release build is left as it was.
+The build uses `--offline`, so fetch the dependencies first.
+It makes libraries of 10,000 and 100,000 made-up items in a temporary folder, and prints its figures as JSON.
+`--json FILE` also writes them to a file.
+
+At both sizes it measures:
+
+* Launch, to the first frame that shows the collection.
+* Search, filter and sort changes, each to the frame that shows the result.
+* A word typed at 80 ms a key.
+* Peak memory.
+
+At 10,000 items it also runs ten-second scrolls of the table and the grid.
+
+The launches are new processes, but the files are already in the system's cache. They are not launches from a cold disk.
+
+The script needs a macOS desktop session with the window in view, and takes about a minute and a half once the app is built.
+Leave the computer alone while it runs.
+The timed jobs run one at a time.
+It refuses to measure on a busy computer unless you give `--any-load`.
+
+Some runs do not count:
+
+* A scroll trace from a hidden or still window is reported as void, and the script exits with an error.
+* A search counts only if it found the right rows. Otherwise the script stops.
+
+The `measure` feature adds GPUI's frame profiler and the code that drives the window.
+Ordinary builds have none of it.
+
+The script has its own tests, for how it works out and checks the figures.
+
+[source,sh]
+----
+python3 tests/performance/test_measure.py
+----
+
+Continuous integration runs these tests and runs clippy on the `measure` configuration. It does not measure.
+
+The recorded figures, and the rules for reading them, are in `docs/decisions/0005-phase-2-collection.md`, item 19.
 
 === Running a single test
 

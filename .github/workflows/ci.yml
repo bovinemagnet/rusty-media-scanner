@@ -47,6 +47,10 @@ jobs:
       - name: Clippy (UI test configuration)
         run: cargo clippy -p rusty-media-scanner --features ui-tests --all-targets --locked -- -D warnings
 
+      # The measurements themselves need a quiet computer, so only the code is checked here.
+      - name: Clippy (measuring configuration)
+        run: cargo clippy -p rusty-media-scanner --features measure --all-targets --locked -- -D warnings
+
       - name: Domain tests
         run: cargo test -p scanner-domain --locked
 
@@ -103,6 +107,9 @@ jobs:
 
       - name: Check the audio golden fixtures
         run: python3 tests/fixtures/flutter-golden/audio/check.py
+
+      - name: Check what the performance script works out
+        run: python3 tests/performance/test_measure.py
 
   storage-other-platforms:
     # The storage crate has no GPUI dependency, so its tests run on Windows and Linux

@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Measures PRD N02-N05 in the real window of a release build (macOS desktop session).
+
+    python3 tests/performance/measure.py [--json FILE] [--any-load]
+
+It makes libraries of 10,000 and 100,000 made-up items in a temporary folder, opens the window on
+them and prints the figures. Leave the computer alone meanwhile, with the window in view. Nothing
+runs side by side, because that would change the times. The rules for reading the figures are in
+docs/decisions/0005-phase-2-collection.md, item 19.
+"""
+
+import argparse
+import json
+import math
+import os
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FRAME_US = 1_000_000 / 60
+LAUNCHES = 20
+
+
+def percentile(samples, percent):
+    """Nearest rank, so the answer is always a time that was measured."""
+    ordered = sorted(samples)
+    return ordered[max(math.ceil(len(ordered) * percent / 100), 1) - 1]
+
+
+def spread(times_us):
+    return {
+        "n": len(times_us),
+        "p50": round(percentile(times_us, 50) / 1000, 1),
+        "p95": round(percentile(times_us, 95) / 1000, 1),
+        "max": round(max(times_us) / 1000, 1),
+    }
+
+
+def scroll_result(report):
+    """N04: the share of frames whose work fits 1/60 s, and the share shown without a missed refresh."""
+    work, intervals = report["work_us"], report["interval_us"]
+    refresh = report["refresh_us"] or FRAME_US
+    frames = len(intervals) + 1
+    void = []
+    # Ten seconds of a visible, scrolling window; a hidden one draws little and would pass.
+    if frames < 0.8 * 10_000_000 / max(refresh, FRAME_US):
+        void.append(f"only {frames} frames in ten seconds")
+    if report["moves"] < 0.5 * frames:
+        void.append(f"the list moved on only {report['moves']} of {frames} frames")
+    if len(work) < 0.95 * frames:
+        void.append(f"only {len(work)} of {frames} frames have a work time")
+    share = lambda good, of: round(100 * sum(good) / max(len(of), 1), 1)
+    return {
+        "void": void,
+        "frames": frames,
+        "within_budget": share((us <= FRAME_US for us in work), work),
+        "on_time": share((us <= 1.5 * refresh for us in intervals), intervals),
+        "work_ms": spread(work),
+        "draw_ms": spread(report["draw_us"]),
+        "interval_ms": spread(intervals),
+    }
+
+
+def check_found(report):
+    """A fast wrong answer is no result: each change must have shown the rows it should."""
+    rows = report["rows"]
+    for name, found in zip(report["results"], report["found"], strict=True):
+        if name in ("every item", "cleared", "all types", "by title"):
+            good = found == rows
+        elif name == "nothing":
+            good = found == 0
+        else:
+            good = 0 < found < rows
+        assert good, f"{name}: {found} of {rows} rows"
+
+
+def app(binary, folder, job):
+    """Runs one job; its report, when it was started, its peak memory in MiB."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RUSTY_MEDIA_")}
+    env["RUSTY_MEDIA_MEASURE"] = job
+    started = time.time()
+    done = subprocess.run(
+        ["/usr/bin/time", "-l", binary, "--data-dir", folder],
+        env=env, capture_output=True, text=True, timeout=600,
+    )
+    if done.returncode:
+        # Without the figures that `time` adds at the end.
+        said = re.split(r"\n *[\d.]+ real ", done.stderr)[0]
+        sys.exit(f"{job}: exit {done.returncode}\n{said[-2000:]}")
+    peak = {
+        name: round(int(re.search(rf"(\d+)\s+{line}", done.stderr)[1]) / 2**20)
+        for name, line in (("rss", "maximum resident set size"), ("footprint", "peak memory footprint"))
+    }
+    return json.loads(done.stdout), started, peak
+
+
+def main():
+    options = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    options.add_argument("--json", type=Path, help="also write the figures here")
+    options.add_argument("--any-load", action="store_true", help="measure on a busy computer")
+    options = options.parse_args()
+
+    target = ROOT / "target"
+    # Its own folder: the ordinary release build stays as it was.
+    subprocess.run(
+        ["cargo", "build", "--release", "--offline", "-p", "rusty-media-scanner",
+         "--features", "measure", "--target-dir", target / "measure"],
+        cwd=ROOT, check=True,
+    )
+    subprocess.run(
+        ["cargo", "build", "--release", "--offline", "-p", "scanner-storage",
+         "--example", "make_library", "--target-dir", target / "measure"],
+        cwd=ROOT, check=True,
+    )
+    maker = target / "measure" / "release" / "examples" / "make_library"
+    binary = target / "measure" / "release" / "rusty-media-scanner"
+    said = lambda *command: subprocess.run(
+        command, cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    figures = {
+        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "commit": said("git", "rev-parse", "--short", "HEAD")
+        + (" with changes" if said("git", "status", "--porcelain") else ""),
+        "computer": said("sysctl", "-n", "machdep.cpu.brand_string"),
+        "macos": platform.mac_ver()[0],
+    }
+    with tempfile.TemporaryDirectory(prefix="rms-measure-") as tmp:
+        libraries = {count: Path(tmp) / str(count) for count in (10_000, 100_000)}
+        # Nothing is timed yet, so these two can run together.
+        with ThreadPoolExecutor() as pool:
+            list(pool.map(
+                lambda made: subprocess.run([maker, made[1], str(made[0])], check=True),
+                libraries.items()))
+        time.sleep(3)
+        # The second sample covers the two seconds since the first.
+        idle = float(re.findall(r"([\d.]+)% idle", said("top", "-l", "2", "-s", "2", "-n", "0"))[-1])
+        figures["idle_percent"] = idle
+        if idle < 75 and not options.any_load:
+            sys.exit(f"the computer is busy ({idle}% idle); try again later, or use --any-load")
+        for count, folder in libraries.items():
+            figures[str(count)] = measure(binary, folder, count)
+    print(json.dumps(figures, indent=2))
+    if options.json:
+        options.json.write_text(json.dumps(figures, indent=2) + "\n")
+    void = [f"{job}: {why}" for job, result in figures["10000"].items()
+            if job.startswith("scroll") for why in result["void"]]
+    if void:
+        sys.exit("not a valid run: " + "; ".join(void))
+
+
+def measure(binary, folder, count):
+    result = {}
+    launches, peaks = [], []
+    # The first launch reads the new files; it is not one of the sample.
+    for ix in range(LAUNCHES + 1 if count == 10_000 else 6):
+        report, started, peak = app(binary, folder, "launch")
+        assert report["rows"] == count, report
+        if ix:
+            launches.append((report["usable_at"] - started) * 1_000_000)
+            peaks.append(peak)
+    result["window"], result["active"] = report["window"], report["active"]
+    result["launch_ms"] = spread(launches)
+    result["launch_peak_mib"] = max(peaks, key=lambda peak: peak["rss"])
+    # 60 pixels a frame is a brisk scroll; 1,500 replaces most of the window every frame.
+    for job in ("scroll table 60", "scroll table 1500", "scroll grid 60", "scroll grid 1500"):
+        if count == 10_000:
+            report, _, peak = app(binary, folder, job)
+            result[job] = scroll_result(report) | {"peak_mib": peak}
+    report, _, peak = app(binary, folder, "search")
+    check_found(report)
+    every = [us for times in report["results"].values() for us in times]
+    result["search_ms"] = {"all": spread(every)} | {
+        name: spread(times) for name, times in report["results"].items()
+    }
+    result["typed_ms"] = spread(report["typed_us"])
+    result["search_peak_mib"] = peak
+    return result
+
+
+if __name__ == "__main__":
+    main()

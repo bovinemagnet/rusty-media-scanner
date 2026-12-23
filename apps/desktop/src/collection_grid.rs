@@ -156,6 +156,12 @@ impl CollectionGrid {
         }
     }
 
+    /// How far the grid is scrolled, in pixels.
+    #[cfg(feature = "measure")]
+    pub fn scrolled(&self) -> f32 {
+        self.scroll.0.borrow().base_handle.offset().y.into()
+    }
+
     /// Brings the selected card into view, or the first one, as the table does with its rows.
     pub fn reveal_selection(&mut self, cx: &mut Context<Self>) {
         self.reveal

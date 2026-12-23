@@ -21,5 +21,10 @@ uuid = { version = "1", features = ["v7"] }
 [dev-dependencies]
 tempfile = "3"
 
+# Made-up libraries for tests/performance/measure.py; its tests run with the crate's.
+[[example]]
+name = "make_library"
+test = true
+
 [lints]
 workspace = true

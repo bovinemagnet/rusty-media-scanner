@@ -5,6 +5,10 @@ use crate::{
     import::{self, Import, Kind, Step},
     item_form::{self, ItemForm},
 };
+#[cfg(feature = "measure")]
+#[path = "measure.rs"]
+pub mod measure;
+
 use gpui_kit::base::{TestSupportExt, actions as keys};
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon, IconName, Selectable, Sizable, Size, Theme, ThemeMode,
