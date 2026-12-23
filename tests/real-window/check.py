@@ -636,6 +636,26 @@ def check_covers():
         return count, failures
 
 
+def check_quitting():
+    """The keys for Quit end the app itself, not only its window. The driver's own `quit` and the end of its
+    input would end it too, so neither is used."""
+    with tempfile.TemporaryDirectory() as home:
+        app = subprocess.Popen([str(ROOT / "target/debug/rusty-media-scanner"), "--demo"], text=True,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               env=dict(os.environ, GPUI_KIT_DRIVER="stdin", HOME=home))
+        try:
+            app.stdin.write("wait 800\nfind id:collection-status\nkey secondary-q\n")
+            app.stdin.flush()
+            code = app.wait(timeout=30)
+            failures = [] if code == 0 else [f"Quit ended the app with {code}"]
+        except subprocess.TimeoutExpired:
+            app.kill()
+            failures = ["the app was still running 30 seconds after Quit"]
+        if '"ok":true' not in app.stdout.read().replace(" ", ""):
+            failures.append("the window wasn't there before Quit")
+        return 3, failures
+
+
 def check_demo():
     """The demo, and the system clipboard, which is put back afterwards."""
     pasted, copied = "pasted-from-macos-é", "copied-from-app-ö"
@@ -663,7 +683,7 @@ def main():
     # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
     # computer would make them unreliable.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import, check_backup, check_remembered, check_covers]))
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import, check_backup, check_remembered, check_covers, check_quitting]))
     failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))

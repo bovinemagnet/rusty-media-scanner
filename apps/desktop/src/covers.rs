@@ -870,10 +870,16 @@ pub mod tests {
                 .into_iter()
                 .map(|answer| {
                     let (mut stream, _) = listener.accept().unwrap();
-                    let mut request = vec![0; 4096];
-                    let read = stream.read(&mut request).unwrap();
+                    let mut request = Vec::new();
+                    // It can come in pieces; an empty line ends it.
+                    while !request.ends_with(b"\r\n\r\n") {
+                        let mut piece = [0; 4096];
+                        let read = stream.read(&mut piece).unwrap();
+                        assert_ne!(read, 0, "the request was cut short");
+                        request.extend(&piece[..read]);
+                    }
                     let _ = stream.write_all(&answer);
-                    String::from_utf8_lossy(&request[..read]).into_owned()
+                    String::from_utf8_lossy(&request).into_owned()
                 })
                 .collect()
         });
