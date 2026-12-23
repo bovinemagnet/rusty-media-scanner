@@ -41,7 +41,7 @@ const MOST_DECODING: u64 = 64 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// How soon a cover that couldn't be reached is tried again, if it is still on screen.
 const TRY_AGAIN: Duration = Duration::from_secs(60);
-/// Decoded covers kept in memory, besides those on screen.
+/// Decoded covers kept in memory. Those on screen count too, but are never let go of.
 const IN_MEMORY: usize = 64 * 1024 * 1024;
 /// Covers kept in the library's folder, as they came.
 const ON_DISK: u64 = 256 * 1024 * 1024;
@@ -94,7 +94,7 @@ pub struct Covers {
     again: Option<Task<()>>,
     seen: u64,
     in_memory: usize,
-    /// How much of it is allowed, besides what is on screen.
+    /// How much of it is allowed, unless what is on screen takes more.
     most_in_memory: usize,
     /// Set when covers are turned off, for the loads under way.
     stop: Arc<AtomicBool>,
@@ -506,7 +506,6 @@ pub fn from_the_internet() -> Fetch {
     })
 }
 
-/// Each hop has to be HTTPS too. The request says nothing of the app or of who is asking.
 /// Resolves names as `ureq` does, but only to public addresses. An address in an imported file could
 /// name a computer on the user's own network, or lead to one, and none of the services is there.
 #[derive(Debug, Default)]
@@ -562,6 +561,7 @@ fn is_public(address: IpAddr) -> bool {
     }
 }
 
+/// Each hop has to be HTTPS too. The request says nothing of the app or of who is asking.
 fn agent(https_only: bool, resolver: impl Resolver) -> ureq::Agent {
     let provider = rustls::crypto::aws_lc_rs::default_provider();
     let tls = TlsConfig::builder()

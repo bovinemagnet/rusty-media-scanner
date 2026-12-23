@@ -163,7 +163,7 @@ impl CatalogueApp {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let base_font_size = cx.theme().font_size;
         let text_scale = remembered.settings.text_scale_factor as f32;
-        // MyMediaScanner starts with the grid; here it waits until cards have covers.
+        // MyMediaScanner starts with the grid; here covers are off at first, so it is the table.
         let show_grid = remembered.settings.collection_view_mode.as_deref() == Some("grid");
         Theme::global_mut(cx).font_size = base_font_size * text_scale;
         // The demo has no covers to fetch, and nowhere to keep them.

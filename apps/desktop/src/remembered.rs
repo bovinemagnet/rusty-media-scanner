@@ -277,7 +277,7 @@ fn refusal(e: &StorageError) -> String {
         _ => "The window's settings (settings.json in the library's folder) can't be read",
     };
     format!(
-        "{why}, so the usual ones are used, and changes to the window, the view and the text size won't be kept. The file wasn't changed."
+        "{why}, so the usual ones are used, and changes to the window, the view, the text size and covers won't be kept. The file wasn't changed."
     )
 }
 
