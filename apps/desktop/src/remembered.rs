@@ -1,5 +1,5 @@
-//! What the window keeps between launches: its place and size, the view and the text size (decision
-//! record 0005, item 20). They are in the library folder's `settings.json`, as MyMediaScanner keeps
+//! What the window keeps between launches: its place and size, the view, the text size (decision
+//! record 0005, item 20) and whether covers are shown (item 23). They are in the library folder's `settings.json`, as MyMediaScanner keeps
 //! them in its preferences.
 //!
 //! Only a library that opened has settings saved: never the demo, the welcome screen, or a folder
@@ -57,6 +57,7 @@ struct Changes {
     place: Option<Place>,
     view: Option<&'static str>,
     text_scale: Option<f64>,
+    covers: Option<bool>,
 }
 
 impl Changes {
@@ -73,6 +74,9 @@ impl Changes {
         }
         if let Some(scale) = self.text_scale {
             settings.text_scale_factor = scale;
+        }
+        if let Some(show) = self.covers {
+            settings.show_covers = show;
         }
     }
 }
@@ -145,6 +149,11 @@ impl Remembered {
         // 1.1 as an `f32` isn't quite 1.1 as an `f64`.
         let scale = (f64::from(scale) * 100.).round() / 100.;
         self.change(|changes| changes.text_scale = Some(scale));
+        self.save_soon(cx);
+    }
+
+    pub fn keep_covers(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.change(|changes| changes.covers = Some(show));
         self.save_soon(cx);
     }
 

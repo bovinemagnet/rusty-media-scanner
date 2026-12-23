@@ -14,13 +14,23 @@ measure = ["gpui-kit/profiler"]
 
 [dependencies]
 gpui-kit.workspace = true
+# Covers (decision record 0005, item 23): decoded at the size they are drawn. Already in the build
+# through gpui.
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # Local dates for the Added column; already in the build through gpui-component.
 jiff = "1"
 scanner-domain.workspace = true
 scanner-storage.workspace = true
+# Names a kept cover's file. Already in the build through scanner-storage.
+sha2 = "0.10"
 # The log (decision record 0005, item 12). `tracing` is already in the build through gpui-component.
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "tracing-log"] }
+# Fetches covers over HTTPS with the system's own certificates (decision record 0001).
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["platform-verifier", "rustls-no-provider"] }
+# Already in the build through gpui.
+url = "2"
 
 [dev-dependencies]
 serde_json = "1"

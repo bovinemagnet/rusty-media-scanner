@@ -1,6 +1,6 @@
 //! The collection as a grid of cards: a second view over the table's rows, query and selection.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui_kit::base::{
     TestSupportExt,
@@ -10,17 +10,18 @@ use gpui_kit::base::{
     },
 };
 use gpui_kit::component::{
-    ActiveTheme, Icon, h_flex, scroll::ScrollableElement as _, table::TableState, v_flex,
+    ActiveTheme, h_flex, scroll::ScrollableElement as _, table::TableState, v_flex,
 };
 use gpui_kit::{
     App, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement, Render, Rgba, Role, ScrollStrategy, SharedString,
+    ObjectFit, ParentElement, Render, Rgba, Role, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle, Window, canvas,
     div, prelude::FluentBuilder as _, px, rems, rgb, uniform_list, white,
 };
 use scanner_domain::catalogue::{self, MediaSummary, MediaType};
 
 use crate::collection_table::CollectionRows;
+use crate::covers::{self, Covers, Viewer, Wanted};
 
 /// The key context of the grid's shortcuts (`app::bind_keys`).
 pub const CONTEXT: &str = "CollectionGrid";
@@ -124,6 +125,7 @@ fn media_colour(kind: MediaType) -> Rgba {
 
 pub struct CollectionGrid {
     table: Entity<TableState<CollectionRows>>,
+    covers: Entity<Covers>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     /// As last drawn; the keys move by it.
@@ -132,11 +134,15 @@ pub struct CollectionGrid {
     reveal: Rc<Cell<Option<usize>>>,
     /// The last query result shown, to notice a new one.
     finished: u64,
-    _table_updates: Subscription,
+    _updates: [Subscription; 2],
 }
 
 impl CollectionGrid {
-    pub fn new(table: Entity<TableState<CollectionRows>>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        table: Entity<TableState<CollectionRows>>,
+        covers: Entity<Covers>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let updates = cx.observe(&table, |this, table, cx| {
             let finished = table.read(cx).delegate().finished;
             if this.finished != finished {
@@ -145,14 +151,16 @@ impl CollectionGrid {
             }
             cx.notify();
         });
+        let cover_updates = cx.observe(&covers, |_, _, cx| cx.notify());
         Self {
             table,
+            covers,
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
             layout: Rc::default(),
             reveal: Rc::default(),
             finished: 0,
-            _table_updates: updates,
+            _updates: [updates, cover_updates],
         }
     }
 
@@ -201,6 +209,10 @@ impl CollectionGrid {
         let table = view.read(cx).table.read(cx);
         let item = &table.delegate().items[table.delegate().rows[ix]];
         let selected = table.selected_row() == Some(ix);
+        let cover = item
+            .cover_url
+            .as_ref()
+            .and_then(|address| view.read(cx).covers.read(cx).get(address));
         let theme = cx.theme();
         let badges = h_flex()
             .justify_between()
@@ -245,19 +257,19 @@ impl CollectionGrid {
             })
             .bg(theme.background)
             .hover(|card| card.bg(theme.secondary))
-            // No covers yet: MyMediaScanner's placeholder for a missing one.
-            .child(
-                v_flex()
+            .child({
+                // Inside the card's 2 px border, so its corners don't show past the card's.
+                let corners = theme.radius_lg - px(2.);
+                let shown = cover.is_some();
+                let picture = covers::picture(cover, ObjectFit::Cover, corners, cx)
                     .flex_1()
-                    .min_h_0()
-                    .items_center()
-                    .justify_center()
-                    // Inside the card's 2 px border, so its corners don't show past the card's.
-                    .rounded_t(theme.radius_lg - px(2.))
-                    .bg(theme.muted)
-                    .text_color(theme.muted_foreground)
-                    .child(Icon::new(gpui_kit::assets::IconName::ImageOff).size(px(48.))),
-            )
+                    .min_h_0();
+                if shown {
+                    picture.id(("cover", ix)).test_support().into_any_element()
+                } else {
+                    picture.into_any_element()
+                }
+            })
             .child(
                 v_flex()
                     .flex_shrink_0()
@@ -287,6 +299,31 @@ impl CollectionGrid {
             })
     }
 
+    /// Asks for the covers of the cards being drawn.
+    fn want_covers(
+        view: &Entity<Self>,
+        cards: Range<usize>,
+        layout: Layout,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        let grid = view.read(cx);
+        let covers = grid.covers.clone();
+        if !covers.read(cx).is_on() {
+            return;
+        }
+        let data = grid.table.read(cx).delegate();
+        // The whole card's height, so that a cover fills the space above the text without being
+        // enlarged: a card is about as much taller than wide as a cover is.
+        let height = (layout.card_height * window.scale_factor()) as u32;
+        let wanted = data.rows[cards]
+            .iter()
+            .filter_map(|&row| data.items[row].cover_url.clone())
+            .map(|address| Wanted { address, height })
+            .collect();
+        covers.update(cx, |covers, cx| covers.want(Viewer::Grid, wanted, cx));
+    }
+
     /// The cards, laid out for the space they get: the columns depend on it, so the list is built
     /// once the space is known. Only the rows in view are drawn.
     fn cards(&self, count: usize, cx: &mut Context<Self>) -> impl IntoElement {
@@ -312,8 +349,12 @@ impl CollectionGrid {
                         scroll.scroll_to_item(row, ScrollStrategy::Nearest);
                     }
                 }
-                let mut list =
-                    uniform_list("cards", count.div_ceil(now.columns), move |rows, _, cx| {
+                let mut list = uniform_list(
+                    "cards",
+                    count.div_ceil(now.columns),
+                    move |rows, window, cx| {
+                        let cards = rows.start * now.columns..(rows.end * now.columns).min(count);
+                        Self::want_covers(&view, cards, now, window, cx);
                         rows.map(|row| {
                             let first = row * now.columns;
                             let cards = (first..(first + now.columns).min(count))
@@ -326,11 +367,12 @@ impl CollectionGrid {
                                 .children(cards)
                         })
                         .collect()
-                    })
-                    .size_full()
-                    .p(px(PADDING))
-                    .track_scroll(&scroll)
-                    .into_any_element();
+                    },
+                )
+                .size_full()
+                .p(px(PADDING))
+                .track_scroll(&scroll)
+                .into_any_element();
                 list.prepaint_as_root(bounds.origin, bounds.size.map(Into::into), window, cx);
                 list
             },
