@@ -287,7 +287,7 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **The panel's width** is `detail_panel_width`, in pixels, a key MyMediaScanner doesn't have. MyMediaScanner keeps the list's share of the whole window (`master_detail_split_ratio`, 0.45). That key isn't used: every settings file saved so far holds its default, which nobody chose and which would have made every panel wider.
    - **Only a drag is saved.** The panel starts at 300 pixels and can be 240 to 600. It keeps its width when the window changes, and is narrower while the window is too small to leave the list 300 pixels.
    - **Limits.** A window test can't change the system's setting. That a launch follows it, and that choosing System goes back to it, was seen in a real window on a Mac set to dark, not checked by a script; so was the title bar, with Light and with Dark. A change of the system's setting while the app is open should be followed too, but hasn't been tried.
-   - **The launch hasn't been measured again** since the theme is set before the first frame; the computer was busy. The measuring window now follows the system's setting too.
+   - **The launch is no slower** (N02, measured again on 2026-12-24 at 90% idle; `tests/performance/results/2026-12-24-m4-pro-theme.json`). With 10,000 items: median 194 ms and p95 210 ms (193 ms and 208 ms before). With 100,000: median 396 ms (511 ms before, on a busier computer). The measuring window now follows the system's setting too, which was dark.
 
 ## Consequences and tests
 
