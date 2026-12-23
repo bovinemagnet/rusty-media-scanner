@@ -17,7 +17,7 @@ use gpui_kit::component::{
     WindowExt as _,
     button::{Button, ButtonVariants},
     h_flex, h_resizable,
-    input::{Input, InputEvent, InputState},
+    input::{self, Input, InputEvent, InputState},
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
     resizable_panel,
@@ -28,10 +28,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Action, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
-    InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, NoAction,
-    ObjectFit, ParentElement, PathPromptOptions, Rems, Render, Role, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, actions, assets, div, img,
-    prelude::FluentBuilder as _, px, uniform_list,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem,
+    NoAction, ObjectFit, OsAction, ParentElement, PathPromptOptions, Rems, Render, Role,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, actions, assets,
+    div, img, prelude::FluentBuilder as _, px, uniform_list,
 };
 use scanner_domain::{
     barcode::{self, BarcodeType},
@@ -49,7 +49,7 @@ use std::{
 
 actions!(
     catalogue,
-    [FocusSearch, ShowHelp, MoveToResults, DeleteItem]
+    [FocusSearch, ShowHelp, MoveToResults, DeleteItem, Quit]
 );
 
 const STRESS_ROWS: usize = 100_000;
@@ -98,6 +98,39 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
         })
         .collect();
     cx.bind_keys(bindings);
+    // Everywhere, dialogs too. The menu shows it beside Quit.
+    let quit = KeyBinding::load("secondary-q", Box::new(Quit), None, false, None, cx).unwrap();
+    cx.bind_keys([quit]);
+}
+
+/// The menu bar on macOS. Without one, nothing there can quit the app. Call it after `bind_keys`,
+/// because each command shows its keys.
+pub fn set_menus(cx: &mut gpui_kit::App) {
+    let edit = |name, action: Box<dyn Action>, os_action| MenuItem::Action {
+        name: SharedString::new_static(name),
+        action,
+        os_action: Some(os_action),
+        checked: false,
+        disabled: false,
+    };
+    cx.set_menus([
+        Menu::new("Rusty Media Scanner")
+            .items([MenuItem::action("Quit Rusty Media Scanner", Quit)]),
+        Menu::new("Edit").items([
+            edit("Undo", Box::new(input::Undo), OsAction::Undo),
+            edit("Redo", Box::new(input::Redo), OsAction::Redo),
+            MenuItem::separator(),
+            edit("Cut", Box::new(input::Cut), OsAction::Cut),
+            edit("Copy", Box::new(input::Copy), OsAction::Copy),
+            edit("Paste", Box::new(input::Paste), OsAction::Paste),
+            MenuItem::separator(),
+            edit(
+                "Select All",
+                Box::new(input::SelectAll),
+                OsAction::SelectAll,
+            ),
+        ]),
+    ]);
 }
 
 pub struct CatalogueApp {
@@ -132,6 +165,8 @@ pub struct CatalogueApp {
     import: Option<Import>,
     /// Saving a backup, and how the last one went while its dialog is open.
     backup: Option<Backup>,
+    /// The window is to close once the backup being saved has stopped.
+    leaving: bool,
     /// What the window keeps between launches.
     remembered: Entity<Remembered>,
     /// The in-app text scale, as Flutter's `text_scale_factor` (1.0–1.6).
@@ -228,6 +263,30 @@ impl CatalogueApp {
             app.follow_selection(window, cx);
             cx.notify();
         });
+        let (this, handle) = (cx.weak_entity(), window.window_handle());
+        window.on_window_should_close(cx, {
+            let this = this.clone();
+            move |window, cx| {
+                this.update(cx, |app, _| app.may_close(window))
+                    .unwrap_or(true)
+            }
+        });
+        // The app's own, not this view's: a dialog, or nothing at all, may have the focus.
+        gpui_kit::App::on_action(cx, move |_: &Quit, cx| {
+            let this = this.clone();
+            // The window is busy while it passes a key on.
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    // The app quits with its last window (`main`).
+                    if this
+                        .update(cx, |app, _| app.may_close(window))
+                        .unwrap_or(true)
+                    {
+                        window.remove_window();
+                    }
+                });
+            });
+        });
         let cover_updates = cx.observe(&covers, |_, _, cx| cx.notify());
         table.update(cx, |table, cx| table.delegate_mut().load(cx));
         let add_title = cx.new(|cx| InputState::new(window, cx));
@@ -259,6 +318,7 @@ impl CatalogueApp {
             opening: None,
             import: None,
             backup: None,
+            leaving: false,
             remembered,
             text_scale,
             base_font_size,
@@ -1342,6 +1402,14 @@ impl CatalogueApp {
         });
     }
 
+    /// Whether the window can close now. A backup being saved is cancelled first, so that no
+    /// unfinished file is left, and the window closes once that has stopped.
+    fn may_close(&mut self, window: &mut Window) -> bool {
+        self.leaving = matches!(self.backup, Some(Backup::Saving(_)));
+        self.cancel_backup(window);
+        !self.leaving
+    }
+
     fn set_backup(&mut self, backup: Option<Backup>, window: &mut Window) {
         self.backup = backup;
         // The dialog is drawn with the window, not with this view.
@@ -1392,7 +1460,12 @@ impl CatalogueApp {
                     Err(scanner_storage::StorageError::Cancelled) => Backup::Cancelled,
                     Err(e) => Backup::Failed(backup::failure(&e)),
                 };
+                // One that failed is still to be read.
+                let failed = matches!(state, Backup::Failed(_));
                 app.set_backup(Some(state), window);
+                if std::mem::take(&mut app.leaving) && !failed {
+                    window.remove_window();
+                }
             });
         })
         .detach();
@@ -7583,6 +7656,133 @@ mod tests {
         );
     }
 
+    /// Whether the window is still there.
+    fn is_open(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) -> bool {
+        cx.update_window(handle.into(), |_, _, _| {}).is_ok()
+    }
+
+    /// Presses the window's close button. The system closes the window only if this says yes.
+    fn may_close(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) -> bool {
+        gpui_kit::VisualTestContext::from_window(handle.into(), cx).simulate_close()
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_bar_has_quit_and_the_usual_edit_commands(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            super::bind_keys(cx);
+            super::set_menus(cx);
+            let menus = cx.get_menus().unwrap();
+            let named: Vec<_> = menus
+                .iter()
+                .map(|menu| {
+                    let items = menu.items.iter().filter_map(|item| match item {
+                        gpui_kit::OwnedMenuItem::Action { name, .. } => Some(name.to_string()),
+                        _ => None,
+                    });
+                    (menu.name.to_string(), items.collect::<Vec<_>>())
+                })
+                .collect();
+            let expected = [
+                ("Rusty Media Scanner", vec!["Quit Rusty Media Scanner"]),
+                (
+                    "Edit",
+                    vec!["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"],
+                ),
+            ];
+            assert_eq!(named.len(), expected.len(), "{named:?}");
+            for ((name, items), (wanted, wanted_items)) in named.iter().zip(&expected) {
+                assert_eq!((name.as_str(), items.len()), (*wanted, wanted_items.len()));
+                assert_eq!(items, wanted_items);
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn quit_closes_the_window_from_anywhere_in_it(cx: &mut TestAppContext) {
+        for dialog in [None, Some("open-backup"), Some("help")] {
+            let (_tmp, data, _) = own_library();
+            let (handle, _) = mount_source(cx, Source::Library(data));
+            cx.run_until_parked();
+            if let Some(dialog) = dialog {
+                turn(cx, handle, |window, cx| window.click(dialog, cx));
+            }
+            turn(cx, handle, |window, cx| window.press("secondary-q", cx));
+            assert!(!is_open(cx, handle), "{dialog:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn leaving_during_a_backup_cancels_it_and_waits_until_it_has_stopped(cx: &mut TestAppContext) {
+        for quit in [true, false] {
+            let (tmp, data, _) = own_library();
+            let (handle, app) = mount_source(cx, Source::Library(data));
+            cx.run_until_parked();
+            turn(cx, handle, |window, cx| window.click("open-backup", cx));
+            let folder = tmp.path().join("to");
+            std::fs::create_dir(&folder).unwrap();
+            let to = folder.join("b.sqlite");
+            cx.update_window(handle.into(), |_, window, cx| {
+                app.update(cx, |app, cx| app.save_backup(to, window, cx));
+                window.render_frame(cx);
+                let kept = app.update(cx, |app, _| !app.may_close(window));
+                assert!(kept, "the backup is still being saved");
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("backup-status").label(),
+                    Some("Stopping the backup…")
+                );
+                if quit {
+                    window.press("secondary-q", cx);
+                }
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert!(
+                !is_open(cx, handle),
+                "it closes once the backup has stopped"
+            );
+            assert!(names(&folder).is_empty(), "no unfinished file is left");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_close_button_closes_a_window_that_is_not_saving_a_backup(cx: &mut TestAppContext) {
+        let (tmp, data, _) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        assert!(may_close(cx, handle));
+        cx.update_window(handle.into(), |_, window, cx| {
+            let to = tmp.path().join("b.sqlite");
+            app.update(cx, |app, cx| app.save_backup(to, window, cx));
+        })
+        .unwrap();
+        assert!(!may_close(cx, handle));
+        cx.run_until_parked();
+        assert!(!is_open(cx, handle));
+    }
+
+    #[gpui_kit::test]
+    fn a_backup_that_fails_as_you_leave_keeps_the_window_to_say_so(cx: &mut TestAppContext) {
+        let (tmp, data, _) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        let taken = tmp.path().join("taken.sqlite");
+        std::fs::write(&taken, "mine").unwrap();
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| app.save_backup(taken, window, cx));
+            app.update(cx, |app, _| app.may_close(window));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("backup-error").is_some());
+        });
+        // It was told, so leaving again leaves.
+        assert!(may_close(cx, handle));
+    }
+
     #[gpui_kit::test]
     fn closing_the_window_loses_nothing(cx: &mut TestAppContext) {
         let library = imported_library();
@@ -7593,7 +7793,7 @@ mod tests {
             window.click("text-larger", cx);
             window.remove_window();
         });
-        // On macOS the app goes on without a window.
+        // The app quits with its last window, which saves at once. This is the timer's save.
         wait_for_settings(cx);
         assert_eq!(saved_settings(&data).unwrap()["text_scale_factor"], 1.1);
     }
