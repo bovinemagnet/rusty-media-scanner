@@ -8,6 +8,9 @@
 //! restore stop: `import.sqlite`, in MyMediaScanner's format, and `restore.sqlite`, this app's own at
 //! schema 1.
 //!
+//! Every item has a cover address, under a name that can never exist; the desktop app's `covers` job
+//! makes the pictures.
+//!
 //! The folder has to be named, and must not hold a library, so this never adds to a real one.
 
 use std::path::Path;

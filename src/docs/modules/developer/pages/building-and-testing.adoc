@@ -335,6 +335,10 @@ The backup is of the open library itself.
 For this, `make_library` leaves `import.sqlite` (MyMediaScanner's format) and `restore.sqlite` (schema 1) beside the library.
 
 At 10,000 items it also runs ten-second scrolls of the table and the grid.
+It scrolls the grid with cached and with missing covers too, at 60 and 1,500 pixels a frame.
+Everything else is measured with covers off.
+The cover pictures are made up and read from the temporary folder in place of the network, so no service is contacted.
+`--only covers` runs just the cover scrolls.
 
 The launches are new processes, but the files are already in the system's cache. They are not launches from a cold disk.
 
@@ -347,6 +351,7 @@ Some runs do not count:
 
 * A scroll trace from a hidden or still window is reported as void, and the script exits with an error.
 * A search counts only if it found the right rows. Otherwise the script stops.
+* A cover run that didn't show or load the covers it is about does not count, and the script exits with an error.
 
 The `measure` feature adds GPUI's frame profiler and the code that drives the window.
 Ordinary builds have none of it.
@@ -360,7 +365,7 @@ python3 tests/performance/test_measure.py
 
 Continuous integration runs these tests and runs clippy on the `measure` configuration. It does not measure.
 
-The recorded figures, and the rules for reading them, are in `docs/decisions/0005-phase-2-collection.md`, items 19 and 21. Item 22 has the rules for a cancelled backup.
+The recorded figures, and the rules for reading them, are in `docs/decisions/0005-phase-2-collection.md`, items 19 and 21. Item 22 has the rules for a cancelled backup, and item 24 those for covers.
 
 === Covers tests
 
