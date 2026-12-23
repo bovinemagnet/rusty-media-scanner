@@ -7919,6 +7919,43 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn leaving_the_grid_leaves_its_covers_and_the_panel_draws_its_own(cx: &mut TestAppContext) {
+        let library = long_library();
+        let data = with_covers(&library);
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        let asked = answer(cx, &app, |_| Ok(a_cover()));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.show_covers(true, cx);
+                app.show_as_grid(true, window, cx);
+            });
+            window.render_frame(cx);
+            app.update(cx, |app, cx| app.show_as_grid(false, window, cx));
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let first = asked_now(&asked);
+        assert!(first.len() <= 4, "only those under way: {}", first.len());
+        // The panel shows its cover when it comes, without anything else being drawn.
+        turn(cx, handle, |window, cx| {
+            window.press("end", cx);
+            app.update(cx, |app, cx| {
+                app.table
+                    .update(cx, |table, cx| table.set_selected_row(300, cx))
+            });
+        });
+        assert_eq!(asked_now(&asked).len(), 1);
+        let draws = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = draws.clone();
+        let _seen = cx.update(|cx| cx.observe(&app, move |_, _| count.set(count.get() + 1)));
+        app.update(cx, |app, cx| app.covers.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        assert!(draws.get() > 0);
+    }
+
+    #[gpui_kit::test]
     fn the_demo_and_the_welcome_screen_offer_no_covers(cx: &mut TestAppContext) {
         let (handle, _) = mount_view(cx);
         cx.run_until_parked();
