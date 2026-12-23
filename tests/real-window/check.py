@@ -356,6 +356,28 @@ PLACED_STEPS = [
     ("wait 800", None),
     ("quit", None),
 ]
+# Five of the six covers are kept in the folder already, so no service is asked for them. The sixth is
+# at a name that can never exist (RFC 2606), so its card keeps the placeholder.
+COVERS_STEPS = [
+    ("wait 1000", None),
+    ("click id:view-grid", None),
+    ("wait 500", None),
+    ("click id:open-covers", None),
+    ("wait 700", None),
+    ("find id:show-covers", {"role": "switch", "visible": True}),
+    ("screenshot {shots}/covers-dialog.png", None),
+    ("wait 700", None),
+    ("click id:show-covers", None),
+    ("click id:covers-done", None),
+    ("wait 1500", None),
+    ("key tab", None),
+    ("click text:Fixture Film One", None),
+    ("wait 700", None),
+    ("find id:detail-cover", {"visible": True}),
+    ("screenshot {shots}/covers.png", None),
+    ("wait 700", None),
+    ("quit", None),
+]
 RESTORE_DAMAGED_STEPS = [
     ("wait 1000", None),
     ("find id:collection-status", {"label": "Library unavailable"}),

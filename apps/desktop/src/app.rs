@@ -7827,6 +7827,19 @@ mod tests {
         let last = asked_now(&asked);
         assert!((1..40).contains(&last.len()), "{}", last.len());
         assert!(last.iter().all(|address| !first.contains(address)));
+        // Turned on far down the list, the first row isn't asked for, though the list measures it.
+        app.update(cx, |app, cx| {
+            app.show_covers(false, cx);
+            app.show_covers(true, cx);
+        });
+        cx.run_until_parked();
+        let first = app.read_with(cx, |app, cx| app.covers.read(cx).get(&first[0]));
+        assert!(first.is_none(), "the first cards are far away");
+        // Drawn again by itself.
+        cx.update_window(handle.into(), |_, window, _| {
+            assert!(window.try_find(("cover", total - 1)).is_some());
+        })
+        .unwrap();
         // Back to the table: only the selected item's.
         turn(cx, handle, |window, cx| {
             window.click("view-table", cx);
@@ -7870,11 +7883,10 @@ mod tests {
         assert!(!data.join("covers").exists());
         turn(cx, handle, |_, _| {});
         assert_eq!(asked_now(&asked).len(), 0, "not again at each draw");
-        // A minute later, the ones that may work now are tried again by themselves.
+        // A minute later, the ones that may work now are tried again, with nothing drawn meanwhile.
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(61));
         cx.run_until_parked();
-        turn(cx, handle, |_, _| {});
         let again = asked_now(&asked);
         assert_eq!(again.len(), 5, "{again:?}");
         assert!(!again.iter().any(|address| address.contains("med-book-1")));

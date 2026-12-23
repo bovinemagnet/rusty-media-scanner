@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::Cursor;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -21,6 +22,10 @@ use gpui_kit::{
 use image::ImageDecoder as _;
 use sha2::{Digest as _, Sha256};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::unversioned::{
+    resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+    transport::{DefaultConnector, NextTimeout},
+};
 
 /// Gets what is at a cover's address. It blocks, so it runs in the background.
 pub type Fetch = Arc<dyn Fn(&str) -> Result<Vec<u8>, Failure> + Send + Sync>;
@@ -31,7 +36,7 @@ const AT_ONCE: usize = 4;
 const MOST_BYTES: u64 = 10 * 1024 * 1024;
 /// The widest or tallest picture that is decoded, and how much memory that may take.
 const LARGEST_SIDE: u32 = 10_000;
-const MOST_DECODING: u64 = 256 * 1024 * 1024;
+const MOST_DECODING: u64 = 64 * 1024 * 1024;
 /// How long a service has to answer with the whole cover.
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// How soon a cover that couldn't be reached is tried again, if it is still on screen.
@@ -178,7 +183,7 @@ impl Covers {
 
     /// Loads what is on screen and isn't loaded yet, a few at a time.
     fn start(&mut self, cx: &mut Context<Self>) {
-        while self.on && self.loading.len() < AT_ONCE {
+        while self.loading.len() < AT_ONCE {
             let now = cx.background_executor().now();
             let next = [Viewer::Panel, Viewer::Grid]
                 .into_iter()
@@ -338,14 +343,15 @@ fn load(
 
 /// The address to ask. Plain HTTP becomes HTTPS, because Google Books' covers are stored with plain
 /// addresses and are there over HTTPS too. Anything else is `None`, and so is an address with a
-/// name and password in it.
+/// port, or a name and password, in it.
 fn https(stored: &str) -> Option<String> {
     let mut address = url::Url::parse(stored.trim()).ok()?;
-    if address.scheme() == "http" && address.port().is_none() {
+    if address.scheme() == "http" {
         address.set_scheme("https").ok()?;
     }
     let plain = address.username().is_empty() && address.password().is_none();
-    (address.scheme() == "https" && address.has_host() && plain).then(|| address.into())
+    let usual = plain && address.port().is_none();
+    (address.scheme() == "https" && address.has_host() && usual).then(|| address.into())
 }
 
 /// Decodes a cover, made smaller if it is taller than `height`.
@@ -356,8 +362,11 @@ fn decode(file: &[u8], height: u32) -> Result<RenderImage, Failure> {
         limits.max_image_width = Some(LARGEST_SIDE);
         limits.max_image_height = Some(LARGEST_SIDE);
         limits.max_alloc = Some(MOST_DECODING);
-        reader.limits(limits);
+        reader.limits(limits.clone());
         let mut decoder = reader.into_decoder()?;
+        // The decoder keeps to the limit for its own memory, but not for the picture it gives back.
+        limits.reserve(decoder.total_bytes())?;
+        decoder.set_limits(limits)?;
         let turned = decoder.orientation()?;
         let mut picture = image::DynamicImage::from_decoder(decoder)?;
         picture.apply_orientation(turned);
@@ -489,24 +498,81 @@ struct KeptFile {
 )]
 pub fn from_the_internet() -> Fetch {
     let shared = OnceLock::new();
-    Arc::new(move |address| get(shared.get_or_init(|| agent(true)), address))
+    Arc::new(move |address| {
+        get(
+            shared.get_or_init(|| agent(true, Public::default())),
+            address,
+        )
+    })
 }
 
 /// Each hop has to be HTTPS too. The request says nothing of the app or of who is asking.
-fn agent(https_only: bool) -> ureq::Agent {
+/// Resolves names as `ureq` does, but only to public addresses. An address in an imported file could
+/// name a computer on the user's own network, or lead to one, and none of the services is there.
+#[derive(Debug, Default)]
+struct Public(DefaultResolver);
+
+impl Resolver for Public {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let found = self.0.resolve(uri, config, timeout)?;
+        // The user's own proxy is asked for by name here too, and may well be on their network.
+        let proxy = config.proxy().map(|proxy| proxy.uri());
+        if proxy.is_some_and(|proxy| proxy.authority() == uri.authority()) {
+            return Ok(found);
+        }
+        let mut public = self.empty();
+        for address in found.iter().filter(|address| is_public(address.ip())) {
+            public.push(*address);
+        }
+        if public.is_empty() {
+            return Err(ureq::Error::HostNotFound);
+        }
+        Ok(public)
+    }
+}
+
+fn is_public(address: IpAddr) -> bool {
+    match address.to_canonical() {
+        IpAddr::V4(address) => {
+            let [first, second, ..] = address.octets();
+            !(first == 0
+                || address.is_loopback()
+                || address.is_private()
+                || address.is_link_local()
+                || address.is_multicast()
+                || address.is_broadcast()
+                // Shared by a provider's customers, and by private networks such as Tailscale's.
+                || (first == 100 && second & 0xc0 == 64))
+        }
+        IpAddr::V6(address) => match address.segments() {
+            // NAT64: the last part is the IPv4 address it leads to.
+            [0x64, 0xff9b, 0, 0, 0, 0, high, low] => is_public(IpAddr::V4(Ipv4Addr::from(
+                (u32::from(high) << 16) | u32::from(low),
+            ))),
+            [first, ..] => first & 0xe000 == 0x2000,
+        },
+    }
+}
+
+fn agent(https_only: bool, resolver: impl Resolver) -> ureq::Agent {
     let provider = rustls::crypto::aws_lc_rs::default_provider();
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::PlatformVerifier)
         .unversioned_rustls_crypto_provider(Arc::new(provider))
         .build();
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .https_only(https_only)
         .tls_config(tls)
         .max_redirects(5)
         .timeout_global(Some(TIMEOUT))
-        .build()
-        .new_agent()
+        .build();
+    ureq::Agent::with_parts(config, DefaultConnector::default(), resolver)
 }
 
 fn get(agent: &ureq::Agent, address: &str) -> Result<Vec<u8>, Failure> {
@@ -562,10 +628,8 @@ pub mod tests {
                 " HTTPS://Example.org/a.jpg ",
                 Some("https://example.org/a.jpg"),
             ),
-            (
-                "https://example.org:8443/a.jpg",
-                Some("https://example.org:8443/a.jpg"),
-            ),
+            // Every service is on the usual port.
+            ("https://example.org:8443/a.jpg", None),
             // HTTPS wouldn't be on the port that plain HTTP is.
             ("http://example.org:8080/a.jpg", None),
             ("https://user:secret@example.org/a.jpg", None),
@@ -594,6 +658,71 @@ pub mod tests {
         );
         let wide = decode(&picture(4000, 100, [0, 0, 0]), 64).unwrap().size(0);
         assert!(wide.width.0 <= 3 * 64, "{wide:?}");
+    }
+
+    #[test]
+    fn a_small_file_that_decodes_to_a_huge_picture_is_refused() {
+        let mut file = Cursor::new(Vec::new());
+        // Within the longest side, and 68 MB once decoded.
+        image::GrayImage::new(8250, 8250)
+            .write_to(&mut file, image::ImageFormat::Png)
+            .unwrap();
+        let file = file.into_inner();
+        assert!((file.len() as u64) < MOST_BYTES / 10, "{}", file.len());
+        assert_eq!(decode(&file, 640).err(), Some(Failure::NoCover));
+    }
+
+    #[test]
+    fn only_public_addresses_are_contacted() {
+        for (address, public) in [
+            ("104.16.61.155", true),
+            ("207.241.224.2", true),
+            ("127.0.0.1", false),
+            ("0.0.0.0", false),
+            ("10.0.0.5", false),
+            ("172.16.3.4", false),
+            ("192.168.1.1", false),
+            ("169.254.169.254", false),
+            ("100.64.1.1", false),
+            ("224.0.0.1", false),
+            ("255.255.255.255", false),
+            ("2606:4700::6810:3d9b", true),
+            ("::1", false),
+            ("::", false),
+            ("fe80::1", false),
+            ("fd00::1", false),
+            ("ff02::1", false),
+            ("::ffff:192.168.1.1", false),
+            ("::ffff:104.16.61.155", true),
+            // A network that reaches IPv4 through IPv6 (NAT64).
+            ("64:ff9b::6810:3d9b", true),
+            ("64:ff9b::c0a8:101", false),
+        ] {
+            assert_eq!(is_public(address.parse().unwrap()), public, "{address}");
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for host in ["127.0.0.1", "localhost"] {
+            let got = get(
+                &agent(false, Public::default()),
+                &format!("http://{host}:{port}/a.jpg"),
+            );
+            assert_eq!(got, Err(Failure::Unreachable), "{host}");
+        }
+        assert!(listener.accept().is_err(), "nothing connected");
+    }
+
+    #[test]
+    fn the_users_own_proxy_may_be_on_their_network() {
+        // It refuses, which is enough to see that it was asked.
+        let (port, serving) = server(vec![answer("403 Forbidden", "", b"")]);
+        let proxy = ureq::Proxy::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        let config = ureq::Agent::config_builder().proxy(Some(proxy)).build();
+        let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), Public::default());
+        assert!(get(&agent, "https://covers.example/a.jpg").is_err());
+        let asked = serving.join().unwrap().remove(0);
+        assert!(asked.starts_with("CONNECT covers.example"), "{asked}");
     }
 
     #[test]
@@ -745,7 +874,10 @@ pub mod tests {
             ),
         ] {
             let (port, serving) = server(vec![reply]);
-            let got = get(&agent(false), &format!("http://127.0.0.1:{port}/a.jpg"));
+            let got = get(
+                &agent(false, DefaultResolver::default()),
+                &format!("http://127.0.0.1:{port}/a.jpg"),
+            );
             assert_eq!(got, expected, "{what}");
             let request = serving.join().unwrap().remove(0).to_lowercase();
             assert!(
@@ -760,8 +892,14 @@ pub mod tests {
         let (port, serving) = server(vec![answer("200 OK", "", b"a cover")]);
         let address = format!("http://127.0.0.1:{port}/a.jpg");
         // The first hop is refused as a later one is: `ureq` checks each before it connects.
-        assert_eq!(get(&agent(true), &address), Err(Failure::NoCover));
-        assert_eq!(get(&agent(false), &address), Ok(b"a cover".to_vec()));
+        assert_eq!(
+            get(&agent(true, DefaultResolver::default()), &address),
+            Err(Failure::NoCover)
+        );
+        assert_eq!(
+            get(&agent(false, DefaultResolver::default()), &address),
+            Ok(b"a cover".to_vec())
+        );
         assert_eq!(serving.join().unwrap().len(), 1);
         let hop = |to: &str| {
             answer(
@@ -776,7 +914,10 @@ pub mod tests {
             answer("200 OK", "", b"c"),
         ]);
         // Cover Art Archive takes two.
-        let got = get(&agent(false), &format!("http://127.0.0.1:{port}/a.jpg"));
+        let got = get(
+            &agent(false, DefaultResolver::default()),
+            &format!("http://127.0.0.1:{port}/a.jpg"),
+        );
         assert_eq!(got, Ok(b"c".to_vec()));
         serving.join().unwrap();
     }
@@ -893,6 +1034,43 @@ pub mod tests {
             assert_eq!(
                 covers.read_with(cx, |covers, _| covers.in_memory),
                 400 * 600 * 4
+            );
+        }
+
+        #[gpui_kit::test]
+        fn covers_that_are_off_are_wanted_by_nobody_and_come_back_at_once_when_on(
+            cx: &mut TestAppContext,
+        ) {
+            let (covers, asked) = covers(cx, None);
+            let changes = Arc::new(AtomicUsize::new(0));
+            let count = changes.clone();
+            let _seen = cx.update(|cx| {
+                cx.observe(&covers, move |_, _| {
+                    count.fetch_add(1, Ordering::SeqCst);
+                })
+            });
+            covers.update(cx, |covers, cx| covers.turn(false, cx));
+            show(cx, &covers, &[0, 1], 128);
+            assert_eq!(asked.load(Ordering::SeqCst), 0);
+            covers.update(cx, |covers, cx| covers.turn(true, cx));
+            // Off and on again while the first is still loading.
+            let first = vec![Wanted {
+                address: address(0),
+                height: 128,
+            }];
+            covers.update(cx, |covers, cx| covers.want(Viewer::Grid, first, cx));
+            covers.update(cx, |covers, cx| {
+                assert_eq!(covers.under_way(), 1);
+                covers.turn(false, cx);
+                covers.turn(true, cx);
+            });
+            changes.store(0, Ordering::SeqCst);
+            show(cx, &covers, &[0], 128);
+            assert_eq!(ready(cx, &covers), [0], "not left as one that failed");
+            assert_eq!(
+                changes.load(Ordering::SeqCst),
+                1,
+                "whoever shows it is told"
             );
         }
 
