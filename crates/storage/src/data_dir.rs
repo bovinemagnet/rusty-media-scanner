@@ -67,10 +67,10 @@ pub fn backup_to_with(
     if partial.exists() {
         std::fs::remove_file(&partial)?;
     }
-    let written = write_backup(conn, &partial, options).and_then(|info| {
-        if options.cancel.is_set() {
-            return Err(StorageError::Cancelled);
-        }
+    let made = write_backup(conn, &partial, options);
+    // Asked before the rename: after it there is a file, whatever else goes wrong.
+    let made = options.cancel.or_stopped(made, StorageError::Cancelled);
+    let written = made.and_then(|info| {
         std::fs::rename(&partial, dest)?;
         sync_dir(dest)?;
         Ok(info)
@@ -80,14 +80,13 @@ pub fn backup_to_with(
             let _ = std::fs::remove_file(leftover);
         }
     }
-    let written = written.map_err(|e| {
+    written.map_err(|e| {
         if e.is_disk_full() {
             StorageError::DiskFull
         } else {
             e
         }
-    });
-    options.cancel.or_stopped(written, StorageError::Cancelled)
+    })
 }
 
 /// Copies the database to `partial` with SQLite's online backup, then validates and compares the copy.

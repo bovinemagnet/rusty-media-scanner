@@ -224,28 +224,36 @@ fn the_flag_is_looked_at_more_often_in_a_larger_library() {
         // restore checks twice and reads once more, which gives the check by itself.
         let library = data_of(&tmp).open().unwrap();
         let saved = tmp.path().join("saved.sqlite");
-        let (partial, whole) = (
-            tmp.path().join("saved.sqlite.partial"),
-            Arc::new(AtomicUsize::new(0)),
-        );
         let size = std::fs::metadata(data_of(&tmp).active()).unwrap().len();
-        let (copying, seen) = (Arc::new(AtomicUsize::new(0)), whole.clone());
-        let early = copying.clone();
-        let cancel = Cancel::when(move || {
-            let written = std::fs::metadata(&partial).is_ok_and(|m| m.len() == size);
-            let stage = if written { &seen } else { &early };
-            stage.fetch_add(1, Ordering::SeqCst);
-            false
-        });
-        backup(&library, &saved, &cancel).unwrap();
-        library.close().unwrap();
+        // The looks before the copy was written, and those after.
+        let count = |refused: bool| {
+            let partial = tmp.path().join("saved.sqlite.partial");
+            let looks = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+            let seen = looks.clone();
+            let cancel = Cancel::when(move || {
+                let written = std::fs::metadata(&partial).is_ok_and(|m| m.len() == size);
+                seen[usize::from(written)].fetch_add(1, Ordering::SeqCst);
+                false
+            });
+            assert_eq!(backup(&library, &saved, &cancel).is_err(), refused);
+            [0, 1].map(|ix| looks[ix].load(Ordering::SeqCst))
+        };
+        let [copying, checked_and_compared] = count(false);
         let checking = looks_of(&data, |cancel| {
             data.stage_restore_with(&saved, "job", cancel).unwrap();
         });
         let checking = (checking - size.div_ceil(256 * 1024) as usize) / 2;
+        // With another application's number the check refuses the copy once it has read it.
+        std::fs::remove_file(&saved).unwrap();
+        library
+            .call(|conn| conn.execute_batch("PRAGMA application_id = 7"))
+            .unwrap();
+        let [_, reading_the_copy] = count(true);
+        library.close().unwrap();
         [
-            ("copying a backup", copying.load(Ordering::SeqCst)),
-            ("comparing it", whole.load(Ordering::SeqCst) - checking),
+            ("copying a backup", copying),
+            ("reading the copy", reading_the_copy),
+            ("comparing it", checked_and_compared - checking),
             ("reading a file", reading),
             // The backup and its copy are read three times before the first table.
             ("inspecting", first - 3 * reading),
