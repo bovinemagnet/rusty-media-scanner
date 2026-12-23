@@ -81,11 +81,10 @@ def check_found(report):
         assert good, f"{name}: {found} of {rows} rows"
 
 
-def app(binary, folder, job=None):
+def app(binary, folder, job):
     """Runs one job; its report, when it was started, its peak memory in MiB."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("RUSTY_MEDIA_")}
-    if job:
-        env["RUSTY_MEDIA_MEASURE"] = job
+    env["RUSTY_MEDIA_MEASURE"] = job
     started = time.time()
     done = subprocess.run(
         ["/usr/bin/time", "-l", binary, "--data-dir", folder],
@@ -97,8 +96,7 @@ def app(binary, folder, job=None):
         name: round(int(re.search(rf"(\d+)\s+{line}", done.stderr)[1]) / 2**20)
         for name, line in (("rss", "maximum resident set size"), ("footprint", "peak memory footprint"))
     }
-    report = json.loads(done.stdout) if done.stdout.strip() else {}
-    return report, started, peak
+    return json.loads(done.stdout), started, peak
 
 
 def main():
@@ -114,6 +112,12 @@ def main():
          "--features", "measure", "--target-dir", target / "measure"],
         cwd=ROOT, check=True,
     )
+    subprocess.run(
+        ["cargo", "build", "--release", "--offline", "-p", "scanner-storage",
+         "--example", "make_library", "--target-dir", target / "measure"],
+        cwd=ROOT, check=True,
+    )
+    maker = target / "measure" / "release" / "examples" / "make_library"
     binary = target / "measure" / "release" / "rusty-media-scanner"
     said = lambda *command: subprocess.run(
         command, cwd=ROOT, capture_output=True, text=True).stdout.strip()
@@ -128,7 +132,9 @@ def main():
         libraries = {count: Path(tmp) / str(count) for count in (10_000, 100_000)}
         # Nothing is timed yet, so these two can run together.
         with ThreadPoolExecutor() as pool:
-            list(pool.map(lambda made: app(binary, made[1], f"make {made[0]}"), libraries.items()))
+            list(pool.map(
+                lambda made: subprocess.run([maker, made[1], str(made[0])], check=True),
+                libraries.items()))
         time.sleep(3)
         # The second sample covers the two seconds since the first.
         idle = float(re.findall(r"([\d.]+)% idle", said("top", "-l", "2", "-s", "2", "-n", "0"))[-1])

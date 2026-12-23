@@ -48,10 +48,13 @@ fn source(
 }
 
 fn main() {
-    let source = match source(
-        std::env::args().skip(1),
-        scanner_storage::default_data_dir(),
-    ) {
+    #[cfg(feature = "measure")]
+    let job = app::measure::Job::from_env();
+    let default = scanner_storage::default_data_dir();
+    // The library to measure has to be named: never your own by default.
+    #[cfg(feature = "measure")]
+    let default = default.filter(|_| job.is_none());
+    let source = match source(std::env::args().skip(1), default) {
         Ok(source) => source,
         Err(message) => {
             eprintln!("rusty-media-scanner: {message}");
@@ -61,12 +64,8 @@ fn main() {
     // The log file starts in the library's folder once a library opens (`logging::attach`).
     logging::init();
     #[cfg(feature = "measure")]
-    let job = app::measure::Job::from_env();
-    #[cfg(feature = "measure")]
-    match job {
-        Some(app::measure::Job::Make(count)) => return app::measure::make(count, &source),
-        Some(_) => app::measure::begin(),
-        None => {}
+    if job.is_some() {
+        app::measure::begin();
     }
     application().with_assets(icons::AppAssets).run(move |cx| {
         init(cx);

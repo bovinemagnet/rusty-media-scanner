@@ -10,7 +10,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui_kit::profiler::{FrameEvent, FrameTiming, FrameTimingCollector, set_trace_enabled};
 use gpui_kit::*;
 use scanner_domain::catalogue::{MediaType, SortField};
-use scanner_storage::{DataDir, media_items};
 
 use super::CatalogueApp;
 use crate::collection_table::{CollectionRows, Source};
@@ -18,8 +17,6 @@ use crate::collection_table::{CollectionRows, Source};
 /// What `RUSTY_MEDIA_MEASURE` asks for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Job {
-    /// Fills an empty folder with this many made-up items, without a window.
-    Make(usize),
     /// Stops at the first frame that shows the collection.
     Launch,
     /// Scrolls for ten seconds, by this many pixels a frame.
@@ -32,7 +29,6 @@ impl Job {
     fn parse(text: &str) -> Option<Job> {
         let mut words = text.split_whitespace();
         let job = match words.next()? {
-            "make" => Job::Make(words.next()?.parse().ok()?),
             "launch" => Job::Launch,
             "scroll" => Job::Scroll {
                 grid: match words.next()? {
@@ -52,124 +48,6 @@ impl Job {
         let text = std::env::var("RUSTY_MEDIA_MEASURE").ok()?;
         Some(Job::parse(&text).unwrap_or_else(|| panic!("RUSTY_MEDIA_MEASURE={text}?")))
     }
-}
-
-const ADJECTIVES: [&str; 20] = [
-    "Silent", "Golden", "Broken", "Distant", "Hidden", "Burning", "Quiet", "Electric", "Winter",
-    "Crimson", "Lost", "Endless", "Hollow", "Midnight", "Paper", "Glass", "Northern", "Restless",
-    "Velvet", "Échoing",
-];
-const NOUNS: [&str; 24] = [
-    "Harbour",
-    "River",
-    "Garden",
-    "Machine",
-    "Orchard",
-    "Signal",
-    "Mountain",
-    "Letter",
-    "Station",
-    "Mirror",
-    "Voyage",
-    "Shadow",
-    "Bridge",
-    "Island",
-    "Lantern",
-    "Forest",
-    "Clock",
-    "Harvest",
-    "Compass",
-    "Tower",
-    "Horizon",
-    "Engine",
-    "Archive",
-    "千の海",
-];
-const FIRST: [&str; 12] = [
-    "Ada", "Björk", "Carlos", "Dalia", "Edwin", "Farah", "Goran", "Hana", "Ines", "Jonas", "Kofi",
-    "Leila",
-];
-const LAST: [&str; 16] = [
-    "Almeida",
-    "Brandt",
-    "Costa",
-    "Dubois",
-    "Eriksen",
-    "Fischer",
-    "García",
-    "Hughes",
-    "Ito",
-    "Jensen",
-    "Kowalski",
-    "Lindqvist",
-    "Moreau",
-    "Novak",
-    "Okafor",
-    "Petrov",
-];
-
-/// Writes the library through the storage crate, so the index is filled as it is for a real one.
-pub fn make(count: usize, source: &Source) {
-    let Source::Library(folder) = source else {
-        panic!("make needs --data-dir");
-    };
-    let folder = DataDir::new(folder);
-    assert!(!folder.has_library(), "the folder has a library already");
-    let database = folder.open().expect("the library opens");
-    database
-        .call(move |conn| {
-            // Only for making the file: a crash here costs nothing.
-            conn.execute_batch("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY")?;
-            // A fixed sequence, so every run measures the same library.
-            let mut seed = 20_261_223_u64;
-            let mut pick = |from: usize| {
-                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                (seed >> 33) as usize % from
-            };
-            for ix in 0..count {
-                let kind = ["music", "film", "book", "game", "tv"][pick(5)];
-                let words: Vec<_> = (0..24)
-                    .map(|_| match pick(3) {
-                        0 => ADJECTIVES[pick(ADJECTIVES.len())],
-                        1 => NOUNS[pick(NOUNS.len())],
-                        _ => ["and", "the", "of", "a", "in", "with"][pick(6)],
-                    })
-                    .collect();
-                let item = media_items::NewMediaItem {
-                    barcode: format!("MEASURE{ix:07}"),
-                    barcode_type: "MANUAL".into(),
-                    media_type: kind.into(),
-                    title: format!(
-                        "{} {} {}",
-                        ADJECTIVES[pick(ADJECTIVES.len())],
-                        NOUNS[pick(NOUNS.len())],
-                        pick(900) + 1
-                    ),
-                    subtitle: Some(format!(
-                        "{} {}",
-                        FIRST[pick(FIRST.len())],
-                        LAST[pick(LAST.len())]
-                    )),
-                    year: Some(1950 + pick(76) as i64),
-                    description: Some(format!("Synthetic entry. {}.", words.join(" "))),
-                    publisher: Some("Synthetic Press".into()),
-                    format: Some(["CD", "Blu-ray", "Paperback", "Switch"][pick(4)].into()),
-                    ..Default::default()
-                };
-                let added = 1_796_083_200_000 - pick(1_000_000_000) as i64 * 60;
-                media_items::add(conn, &item, added)?;
-            }
-            conn.execute(
-                r#"UPDATE media_items SET
-                     user_rating = iif(rowid % 3 = 0, NULL, (rowid % 11) / 2.0),
-                     genres = CASE rowid % 5 WHEN 0 THEN '["Drama","Science fiction"]'
-                       WHEN 1 THEN '["Jazz"]' WHEN 2 THEN '["Fantasy","Adventure"]'
-                       WHEN 3 THEN '["Electronic","Ambient"]' ELSE '[]' END"#,
-                [],
-            )
-        })
-        .expect("the items are written");
-    database.close().expect("the library closes");
 }
 
 /// Call first: the launch's frames are recorded too.
@@ -256,7 +134,7 @@ impl Run {
             f32::from(size.height),
         );
         match job {
-            Job::Make(_) | Job::Launch => {}
+            Job::Launch => {}
             Job::Scroll { grid, step } => report += &self.scroll(grid, step, cx).await,
             Job::Search => report += &self.search(cx).await,
         }
@@ -488,37 +366,18 @@ fn list(report: &mut String, name: &str, times: impl Iterator<Item = Duration>) 
 #[cfg(test)]
 mod tests {
     // Not `*`: GPUI has a `test` of its own.
-    use super::{DataDir, Job, Source, make, media_items};
+    use super::Job;
 
     #[test]
     fn a_job_is_read_whole_or_refused() {
-        assert_eq!(Job::parse("make 10000"), Some(Job::Make(10_000)));
         assert_eq!(Job::parse("launch"), Some(Job::Launch));
         let grid = Job::Scroll {
             grid: true,
             step: 60.,
         };
         assert_eq!(Job::parse("scroll grid 60"), Some(grid));
-        for wrong in ["", "make", "scroll", "scroll sideways 6", "launch twice"] {
+        for wrong in ["", "make 9", "scroll", "scroll sideways 6", "launch twice"] {
             assert_eq!(Job::parse(wrong), None, "{wrong}");
         }
-    }
-
-    #[test]
-    fn a_made_library_is_searchable_and_the_same_each_time() {
-        let titles = || {
-            let tmp = tempfile::tempdir().unwrap();
-            let source = Source::Library(tmp.path().join("made"));
-            make(50, &source);
-            let database = DataDir::new(tmp.path().join("made")).open().unwrap();
-            let all = database
-                .call(|conn| media_items::search_ids(conn, "synthetic"))
-                .unwrap();
-            assert_eq!(all.len(), 50);
-            let items = database.call(|conn| media_items::summaries(conn)).unwrap();
-            assert!(items.iter().any(|item| !item.genres.is_empty()));
-            items.into_iter().map(|item| item.title).collect::<Vec<_>>()
-        };
-        assert_eq!(titles(), titles());
     }
 }
