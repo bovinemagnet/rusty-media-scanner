@@ -107,7 +107,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 11. **Settings and secrets (P1.6).**
     - **Settings.** Non-secret settings live in `settings.json` in the data directory, outside the database, so a restore leaves them alone, as MyMediaScanner's does.
       - The file is versioned. A newer or unreadable file is refused and never overwritten. Writes are atomic: temporary file, sync, rename.
-      - `Settings` uses MyMediaScanner's keys and defaults (SOURCE_AUDIT §2).
+      - `Settings` uses MyMediaScanner's keys and defaults (SOURCE_AUDIT §2), except that no collection view is chosen until you choose one, and `window_display` is new (both in P2.5, record 0005 item 20).
       - Values are normalised on read as well as write: text scale 1.0–1.6, speed 0.5–2.0 and preamp ±6 dB are clamped, unknown choices reset, and an empty GnuDB user means the default.
       - The split ratio and the theme family stay unchecked, as in MyMediaScanner.
       - `serde` and `serde_json` join the storage crate's runtime dependencies (MIT/Apache).
