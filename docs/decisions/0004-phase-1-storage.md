@@ -120,7 +120,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
     | MyMediaScanner data | In Rusty Media Scanner |
     | --- | --- |
     | Database (19 tables) | Imported from a Backup-screen file (P1.4) |
-    | 31 preference keys | Same keys and defaults in `settings.json`; carried over only by a future explicit export and import from MyMediaScanner, otherwise set again |
+    | 31 preference keys | Same keys and defaults in `settings.json` (the collection view has no default since P2.5); carried over only by a future explicit export and import from MyMediaScanner, otherwise set again |
     | `rip_library_bookmark` | Not migratable: security-scoped bookmarks belong to the app that made them. The user reselects the folder |
     | `sync_pull_cursor_txid` | Not copied. Sync starts with the source-compatible inclusive pull (ARCHITECTURE §6) |
     | Postgres host, port, database, user and TLS flags; `flac_binary_path`; `click_detection_sensitivity`; TMDB account ID, username and list ID | Moved out of secure storage into settings |

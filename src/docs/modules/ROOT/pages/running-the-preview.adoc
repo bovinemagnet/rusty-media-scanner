@@ -289,7 +289,7 @@ If the display is there but the title bar couldn't be reached at the saved place
 
 These are not remembered:
 
-* full screen or a maximised window: the window comes back as it was before;
+* full screen: the window comes back as it was before. A window you zoomed on macOS comes back at its zoomed size;
 * the column widths and order;
 * the sort, the search and the filters.
 
