@@ -69,6 +69,10 @@ The `cfg_aliases` crate has a `NOTICES.md` crediting MIT-licensed code. It is a 
 Consequences:
 - **Packaging (P9):** generate a third-party notices file from `deny.toml`'s graph (for example with `cargo about`, or from `cargo deny list` plus each crate's licence files). It must include `LICENSE-LUCIDE` and the MPL source pointers. Ship it with every package.
 - **Added since the inventory:** `tracing-subscriber`, `tracing-log`, `sharded-slab`, `thread_local` and `valuable` (2026-12-19, for the log; record 0005, item 12). All are MIT (some also Apache-2.0), and `cargo deny check` passes.
+- **HTTP client (2026-12-23, for covers; record 0005, item 23):** `ureq` 3.6.0 with `rustls`, its `aws-lc-rs` provider and the operating system's certificates. `cargo deny check` passes with no new licence.
+  - `reqwest` 0.12 was the first candidate (ARCHITECTURE §4). It passes the licence check too, but adds 28–33 crates and an async runtime that nothing else uses yet, against 15–18 for `ureq`. Covers are fetched one function call at a time from background tasks, so a blocking client is enough. The client is behind one function (`covers::from_the_internet`), so Phase 3's providers can choose again.
+  - The bundled certificate list that `ureq` uses by default (`webpki-roots`) is CDLA-Permissive-2.0, which isn't on the allow-list. The system's own certificates need no new licence and follow the user's settings.
+  - `rustls` has deprecated its `ring` provider, so the build uses `aws-lc-rs`, which compiles a C library.
 - **New licences:** adding a dependency with a licence not on the allow-list, or another MPL or copyleft crate, needs a decision recorded here, not just an edit to `deny.toml`.
 
 ## Findings that affect later work

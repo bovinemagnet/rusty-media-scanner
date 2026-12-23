@@ -90,6 +90,8 @@ pub struct MediaSummary {
     pub user_rating: Option<f64>,
     /// `media_items.genres`, as MyMediaScanner reads them.
     pub genres: Vec<String>,
+    /// `media_items.cover_url`: where the cover is, as the service gave it.
+    pub cover_url: Option<String>,
     search_text: String,
     sort_title: String,
     sort_creator: String,
@@ -110,6 +112,7 @@ impl MediaSummary {
             date_added: 0,
             user_rating: None,
             genres: Vec::new(),
+            cover_url: None,
             search_text: String::new(),
             sort_title: String::new(),
             sort_creator: String::new(),

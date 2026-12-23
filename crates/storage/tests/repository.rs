@@ -333,10 +333,19 @@ fn summaries_are_the_owned_live_items_read_for_the_collection_view() {
     conn.execute_batch(
         r#"UPDATE media_items SET genres = '["Rock", 3, null, "Pop", "Rock"]' WHERE id = 'med-game-1';
            UPDATE media_items SET genres = '{"genre": "Jazz"}' WHERE id = 'med-book-1';
-           UPDATE media_items SET genres = 'not json' WHERE id = 'med-dvd-legacy';"#,
+           UPDATE media_items SET genres = 'not json' WHERE id = 'med-dvd-legacy';
+           UPDATE media_items SET cover_url = 'https://covers.example/1.jpg' WHERE id = 'med-game-1';
+           UPDATE media_items SET cover_url = '' WHERE id = 'med-book-1';"#,
     )
     .unwrap();
     let items = media_items::summaries(&conn).unwrap();
+    let cover = |id: &str| {
+        let item = items.iter().find(|item| item.id == id).unwrap();
+        item.cover_url.as_deref()
+    };
+    assert_eq!(cover("med-game-1"), Some("https://covers.example/1.jpg"));
+    assert_eq!(cover("med-book-1"), None, "an empty address is no cover");
+    assert_eq!(cover("med-dvd-legacy"), None);
     let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(ids.len(), 6, "the fixture's 6 owned live items: {ids:?}");
     assert!(

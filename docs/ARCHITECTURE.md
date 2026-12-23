@@ -94,7 +94,7 @@ The following are candidate choices, not tested compatibility claims or fixed ve
 | Responsibility | Starting candidate / approach | Decision test |
 | --- | --- | --- |
 | SQLite | `rusqlite` with bundled SQLite/FTS5, behind a worker | Import schema-26 and schema-27 fixtures, FTS triggers, WAL backup and rollback |
-| Async/network | Tokio and `reqwest` with an explicit TLS backend | Cancellation, timeouts, provider fixtures, OS builds |
+| Async/network | Covers use `ureq` with `rustls` (record 0001). For providers and sync: Tokio and `reqwest` with an explicit TLS backend, or `ureq` again | Cancellation, timeouts, provider fixtures, OS builds |
 | PostgreSQL | `tokio-postgres` plus a validated TLS connector | Existing migrations 001–008 and Flutter interoperability |
 | Serialisation/IDs/errors | Serde/JSON, UUID, explicit time conversions and typed errors | Exact wire/DB fixtures, including null and unknown fields |
 | Secrets | OS keychain adapter, evaluate `keyring` | Packaged app access, denied/unavailable vault, credential deletion |

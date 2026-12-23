@@ -9,13 +9,16 @@ clipboard and VoiceOver stay manual checks.
 
 Usage: python3 tests/real-window/check.py [screenshot directory]
 """
+import hashlib
 import json
 import os
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -356,6 +359,27 @@ PLACED_STEPS = [
     ("wait 800", None),
     ("quit", None),
 ]
+# Five of the six covers are kept in the folder already, so no service is asked for them. The sixth is
+# at a name that can never exist (RFC 2606), so its card keeps the placeholder.
+COVERS_STEPS = [
+    ("wait 1000", None),
+    ("click id:view-grid", None),
+    ("wait 500", None),
+    ("click id:open-covers", None),
+    ("wait 700", None),
+    ("find id:show-covers", {"role": "switch", "visible": True}),
+    ("screenshot {shots}/covers-dialog.png", None),
+    ("wait 700", None),
+    ("click id:show-covers", None),
+    ("click id:covers-done", None),
+    ("wait 1500", None),
+    ("click label:\"Fixture Game, Game\"", None),
+    ("wait 700", None),
+    ("find id:detail-cover", {"visible": True}),
+    ("screenshot {shots}/covers.png", None),
+    ("wait 700", None),
+    ("quit", None),
+]
 RESTORE_DAMAGED_STEPS = [
     ("wait 1000", None),
     ("find id:collection-status", {"label": "Library unavailable"}),
@@ -575,6 +599,43 @@ def check_remembered():
         return count + steps, failures + failed
 
 
+def picture(colour):
+    """A 300 × 450 PNG of one colour."""
+    def chunk(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+    rows = (b"\0" + bytes(colour) * 300) * 450
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 300, 450, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def check_covers():
+    """Covers appear once they are turned on, and the setting is kept. Asks nobody for anything."""
+    with tempfile.TemporaryDirectory() as home:
+        source, data = Path(home) / "backup.db", Path(home) / "data"
+        shutil.copy(ROOT / "tests/fixtures/flutter-schema-27-populated/snapshot.sqlite", source)
+        storage = ["cargo", "run", "--locked", "-q", "-p", "scanner-storage", "--bin", "rms-storage", "--"]
+        subprocess.run([*storage, "--data-dir", str(data), "import", str(source)], cwd=ROOT, check=True, capture_output=True)
+        db = sqlite3.connect(data / "library.sqlite")
+        db.execute("UPDATE media_items SET cover_url = 'https://covers.invalid/' || id || '.png'")
+        db.commit()
+        ids = [row[0] for row in db.execute("SELECT id FROM media_items WHERE id <> 'med-dvd-legacy' ORDER BY id")]
+        db.close()
+        kept = data / "covers"
+        kept.mkdir()
+        for n, item in enumerate(ids):
+            name = hashlib.sha256(f"https://covers.invalid/{item}.png".encode()).hexdigest()
+            (kept / name).write_bytes(picture((40 + 30 * n, 90, 220 - 25 * n)))
+        count, failures = drive(COVERS_STEPS, "--data-dir", str(data), home=home)
+        if json.loads((data / "settings.json").read_text())["settings"].get("show_covers") is not True:
+            failures.append("showing covers wasn't kept")
+        if len(list(kept.iterdir())) != len(ids):
+            failures.append("a cover was kept that nobody could have sent")
+        text = (data / "logs" / "rusty-media-scanner.log").read_text()
+        if text.count("a cover couldn't be loaded") != 1:
+            failures.append(f"the log should say once that a cover couldn't be loaded: {text}")
+        failures += [f"the covers log holds {private!r}" for private in ("covers.invalid", "Fixture", "med-", home) if private in text]
+        return count, failures
+
+
 def check_demo():
     """The demo, and the system clipboard, which is put back afterwards."""
     pasted, copied = "pasted-from-macos-é", "copied-from-app-ö"
@@ -602,7 +663,7 @@ def main():
     # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
     # computer would make them unreliable.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import, check_backup, check_remembered]))
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import, check_backup, check_remembered, check_covers]))
     failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))
