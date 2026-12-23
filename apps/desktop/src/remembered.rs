@@ -187,8 +187,16 @@ impl Remembered {
         }));
     }
 
+    /// Saves what is waiting before it returns, for quitting: GPUI gives a task only 200 ms then, and
+    /// a slow disk may take longer.
+    pub fn save_now(&self) {
+        if let Some(file) = self.file.as_deref().filter(|_| self.opened) {
+            save(file, &self.changes, &self.saving);
+        }
+    }
+
     /// Saves at once what is waiting, off the UI thread.
-    pub fn save(&self, cx: &App) -> Task<()> {
+    fn save(&self, cx: &App) -> Task<()> {
         let Some(file) = self.file.clone().filter(|_| self.opened) else {
             return Task::ready(());
         };

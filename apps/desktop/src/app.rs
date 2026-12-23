@@ -254,7 +254,11 @@ impl CatalogueApp {
             cx.observe_window_display(window, |app, window, cx| app.keep_place(window, cx));
         // The app's own, not this view's: closing the window mustn't lose what is still to save.
         let kept = remembered.clone();
-        gpui_kit::App::on_app_quit(cx, move |cx| kept.read(cx).save(cx)).detach();
+        gpui_kit::App::on_app_quit(cx, move |cx| {
+            kept.read(cx).save_now();
+            async {}
+        })
+        .detach();
         let table_updates = cx.observe_in(&table, window, |app, table, window, cx| {
             if table.read(cx).delegate().can_add() && !app.remembered.read(cx).is_opened() {
                 app.remembered
