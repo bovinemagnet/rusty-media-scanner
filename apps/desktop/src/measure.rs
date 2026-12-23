@@ -4,19 +4,23 @@
 
 use std::cell::Cell;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::profiler::{FrameEvent, FrameTiming, FrameTimingCollector, set_trace_enabled};
 use gpui_kit::*;
 use scanner_domain::catalogue::{MediaType, SortField};
-use scanner_storage::{BackupOptions, Cancel, Database, ImportError, StorageError, backup_to_with};
+use scanner_storage::{
+    BackupOptions, Cancel, DataDir, Database, ImportError, StorageError, backup_to_with,
+    media_items,
+};
 
 use super::CatalogueApp;
 use crate::collection_table::{CollectionRows, Source};
+use crate::covers::{self, Failure, Fetch};
 use crate::import::{self, Kind};
 use crate::remembered::Remembered;
 
@@ -31,6 +35,8 @@ pub enum Job {
     Search,
     /// Does this again and again, cancelled a little later each time, at this many points.
     Cancel { work: Work, points: u32 },
+    /// Makes the covers for the other jobs. No window is opened.
+    Covers,
 }
 
 /// A long job that can be cancelled.
@@ -56,6 +62,7 @@ impl Job {
                 step: words.next()?.parse().ok()?,
             },
             "search" => Job::Search,
+            "covers" => Job::Covers,
             "cancel" => Job::Cancel {
                 work: match words.next()? {
                     "import" => Work::Read(Kind::Import),
@@ -81,6 +88,80 @@ pub fn begin() {
     set_trace_enabled(true);
 }
 
+/// How many different pictures there are. The covers are copies of these.
+const PICTURES: usize = 25;
+
+fn picture_file(folder: &Path, number: usize) -> PathBuf {
+    folder
+        .join("pictures")
+        .join(format!("{}.jpg", number % PICTURES))
+}
+
+/// The number that `make_library` ends a cover's address with.
+fn number(address: &str) -> usize {
+    let number = address.rsplit('/').next().and_then(|end| end.parse().ok());
+    number.expect("a cover of a made-up library")
+}
+
+/// A JPEG the size of a service's cover, with about as much detail as a photograph.
+fn draw_picture(seed: u32) -> Vec<u8> {
+    let mut noise = seed + 1;
+    let picture = image::RgbImage::from_fn(500, 750, |x, y| {
+        noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let grain = (noise >> 28) as f32;
+        let wave =
+            |every: f32| ((x as f32 + seed as f32 * 9.) / every).sin() * (y as f32 / every).cos();
+        image::Rgb([31., 47., 73.].map(|every| (112. + 90. * wave(every) + grain) as u8))
+    });
+    let mut file = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 85)
+        .encode_image(&picture)
+        .expect("it is encoded");
+    file
+}
+
+/// Makes the pictures in `pictures/`, and keeps one for every cover address in the library.
+pub fn make_covers(source: &Source) {
+    let Source::Library(folder) = source else {
+        panic!("only for a library");
+    };
+    std::fs::create_dir(folder.join("pictures")).expect("they aren't there yet");
+    let pictures: Vec<_> = (0..PICTURES)
+        .map(|ix| {
+            let picture = draw_picture(ix as u32);
+            std::fs::write(picture_file(folder, ix), &picture).expect("it is written");
+            picture
+        })
+        .collect();
+    let database = DataDir::new(folder).open().expect("the library opens");
+    let items = database.call(|conn| media_items::summaries(conn));
+    database.close().expect("the library closes");
+    let addresses: std::collections::BTreeSet<_> = items
+        .expect("the items are read")
+        .into_iter()
+        .filter_map(|item| item.cover_url)
+        .collect();
+    let covers = addresses
+        .iter()
+        .map(|address| (&**address, &*pictures[number(address) % PICTURES]));
+    let kept = covers::keep_all(folder.join("covers"), covers);
+    assert_eq!(kept, addresses.len(), "some didn't fit");
+    println!("{{\"covers\":{kept}}}");
+}
+
+/// Takes the place of the network, so that a measuring run asks nobody. One in ten isn't found.
+fn from_files(folder: PathBuf, asked: Arc<AtomicUsize>) -> Fetch {
+    Arc::new(move |address| {
+        asked.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(100));
+        let number = number(address);
+        if number.is_multiple_of(10) {
+            return Err(Failure::NoCover);
+        }
+        Ok(std::fs::read(picture_file(&folder, number)).expect("the pictures were made"))
+    })
+}
+
 /// Opens the window, does the job and quits.
 pub fn start(job: Job, source: Source, cx: &mut App) {
     let frames = FrameTimingCollector::new();
@@ -93,10 +174,19 @@ pub fn start(job: Job, source: Source, cx: &mut App) {
         inactive_frame_interval: None,
         ..remembered.window_options(cx)
     };
+    let folder = match &source {
+        Source::Library(folder) => folder.clone(),
+        Source::Demo { .. } => PathBuf::new(),
+    };
+    let fetched = Arc::<AtomicUsize>::default();
+    let fetch = from_files(folder, fetched.clone());
     let opened = open_window(options, cx, {
         let applied = applied.clone();
         move |window, cx| {
             let app = cx.new(|cx| CatalogueApp::new(source, remembered, window, cx));
+            // Before anything is drawn, so before a cover is wanted.
+            let covers = app.read(cx).covers.clone();
+            covers.update(cx, |covers, _| covers.answer_with(fetch));
             let table = app.read(cx).table.clone();
             cx.observe(&table, move |table, cx| {
                 let data = table.read(cx).delegate();
@@ -116,6 +206,7 @@ pub fn start(job: Job, source: Source, cx: &mut App) {
             applied,
             frames,
             pending: None,
+            fetched,
         };
         let report = run.job(job, cx).await;
         println!("{{{report}}}");
@@ -137,6 +228,21 @@ struct Run {
     applied: Rc<Cell<Option<Instant>>>,
     frames: FrameTimingCollector,
     pending: Option<FrameTiming>,
+    /// How many covers were asked for.
+    fetched: Arc<AtomicUsize>,
+}
+
+/// What was seen at the start of each frame of a scroll.
+#[derive(Clone, Copy)]
+struct Seen {
+    place: f32,
+    /// The frames on which the list had moved.
+    moves: usize,
+    /// The cards that wanted a cover, and those that had it, added up over the frames.
+    cards: usize,
+    covered: usize,
+    /// The most that decoded covers took.
+    covers_peak: usize,
 }
 
 impl Run {
@@ -162,6 +268,7 @@ impl Run {
         );
         match job {
             Job::Launch => {}
+            Job::Covers => unreachable!("it needs no window"),
             Job::Scroll { grid, step } => report += &self.scroll(grid, step, cx).await,
             Job::Search => report += &self.search(cx).await,
             Job::Cancel { work, points } => {
@@ -253,18 +360,32 @@ impl Run {
         cx.background_executor().timer(Duration::from_secs(1)).await;
         self.shown();
         let stop = Rc::new(Cell::new(false));
-        let places = Rc::new(Cell::new((0_usize, f32::NAN)));
+        let seen = Rc::new(Cell::new(Seen {
+            place: f32::NAN,
+            moves: 0,
+            cards: 0,
+            covered: 0,
+            covers_peak: 0,
+        }));
         let app = self.app.clone();
         self.update(cx, {
-            let (stop, places) = (stop.clone(), places.clone());
-            move |_, window, _| turn_wheel(app, grid, step, 0, stop, places, window)
+            let (stop, seen) = (stop.clone(), seen.clone());
+            move |_, window, _| turn_wheel(app, grid, step, 0, stop, seen, window)
         });
         cx.background_executor()
             .timer(Duration::from_secs(10))
             .await;
         stop.set(true);
         let frames = self.shown();
-        let mut report = format!(r#","moves":{}"#, places.get().0);
+        let seen = seen.get();
+        let mut report = format!(
+            r#","moves":{},"cards":{},"covered":{},"covers_peak_bytes":{},"fetched":{}"#,
+            seen.moves,
+            seen.cards,
+            seen.covered,
+            seen.covers_peak,
+            self.fetched.load(Ordering::SeqCst),
+        );
         let refresh = frames
             .iter()
             .find_map(|frame| frame.draw.refresh_interval)
@@ -457,14 +578,14 @@ fn cancel(points: u32, job: impl Fn(i64, &Cancel) -> Tidy) -> String {
 }
 
 /// Sends a wheel event at the start of each frame, as a trackpad does, and turns round every 200
-/// frames. `places` counts the frames on which the list had moved.
+/// frames.
 fn turn_wheel(
     app: Entity<CatalogueApp>,
     grid: bool,
     step: f32,
     frame: usize,
     stop: Rc<Cell<bool>>,
-    places: Rc<Cell<(usize, f32)>>,
+    seen: Rc<Cell<Seen>>,
     window: &mut Window,
 ) {
     window.on_next_frame(move |window, cx| {
@@ -476,8 +597,15 @@ fn turn_wheel(
         } else {
             app.read(cx).table.read(cx).visible_range().rows().start as f32
         };
-        let (moves, last) = places.get();
-        places.set((moves + usize::from(place != last), place));
+        let (cards, covered, in_memory) = app.read(cx).covers.read(cx).on_show();
+        let last = seen.get();
+        seen.set(Seen {
+            place,
+            moves: last.moves + usize::from(place != last.place),
+            cards: last.cards + cards,
+            covered: last.covered + covered,
+            covers_peak: last.covers_peak.max(in_memory),
+        });
         let size = window.viewport_size();
         let down = (frame / 200).is_multiple_of(2);
         window.dispatch_event(
@@ -488,7 +616,7 @@ fn turn_wheel(
             }),
             cx,
         );
-        turn_wheel(app, grid, step, frame + 1, stop, places, window);
+        turn_wheel(app, grid, step, frame + 1, stop, seen, window);
     });
 }
 
@@ -524,7 +652,9 @@ mod tests {
                 points: 40
             })
         );
+        assert_eq!(Job::parse("covers"), Some(Job::Covers));
         for wrong in [
+            "covers 9",
             "",
             "make 9",
             "cancel",

@@ -8,6 +8,9 @@
 //! restore stop: `import.sqlite`, in MyMediaScanner's format, and `restore.sqlite`, this app's own at
 //! schema 1.
 //!
+//! Every item has a cover address, under a name that can never exist; the desktop app's `covers` job
+//! makes the pictures.
+//!
 //! The folder has to be named, and must not hold a library, so this never adds to a real one.
 
 use std::path::Path;
@@ -134,7 +137,8 @@ pub fn make(count: usize, folder: &Path) {
                      user_rating = iif(rowid % 3 = 0, NULL, (rowid % 11) / 2.0),
                      genres = CASE rowid % 5 WHEN 0 THEN '["Drama","Science fiction"]'
                        WHEN 1 THEN '["Jazz"]' WHEN 2 THEN '["Fantasy","Adventure"]'
-                       WHEN 3 THEN '["Electronic","Ambient"]' ELSE '[]' END"#,
+                       WHEN 3 THEN '["Electronic","Ambient"]' ELSE '[]' END,
+                     cover_url = 'https://covers.invalid/' || (rowid % 2500)"#,
                 [],
             )
         })
@@ -183,6 +187,7 @@ mod tests {
             assert_eq!(all.len(), 50);
             let items = database.call(|conn| media_items::summaries(conn)).unwrap();
             assert!(items.iter().any(|item| !item.genres.is_empty()));
+            assert!(items.iter().all(|item| item.cover_url.is_some()));
             database.close().unwrap();
             items.into_iter().map(|item| item.title).collect::<Vec<_>>()
         };

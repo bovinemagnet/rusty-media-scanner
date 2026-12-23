@@ -63,6 +63,10 @@ fn main() {
             std::process::exit(2);
         }
     };
+    #[cfg(feature = "measure")]
+    if job == Some(app::measure::Job::Covers) {
+        return app::measure::make_covers(&source);
+    }
     // The log file starts in the library's folder once a library opens (`logging::attach`).
     logging::init();
     #[cfg(feature = "measure")]
