@@ -4,6 +4,7 @@ use crate::{
     collection_table::{Change, CollectionRows, Failure, Source, trashed_label},
     import::{self, Import, Kind, Step},
     item_form::{self, ItemForm},
+    remembered::Remembered,
 };
 #[cfg(feature = "measure")]
 #[path = "measure.rs"]
@@ -122,14 +123,21 @@ pub struct CatalogueApp {
     import: Option<Import>,
     /// Saving a backup, and how the last one went while its dialog is open.
     backup: Option<Backup>,
-    /// The in-app text scale, as Flutter's `text_scale_factor` (1.0–1.6). Session only for now.
+    /// What the window keeps between launches.
+    remembered: Entity<Remembered>,
+    /// The in-app text scale, as Flutter's `text_scale_factor` (1.0–1.6).
     text_scale: f32,
     base_font_size: gpui_kit::Pixels,
     _subscriptions: Vec<Subscription>,
 }
 
 impl CatalogueApp {
-    pub fn new(source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        source: Source,
+        remembered: Remembered,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let demo_rows = match source {
             Source::Demo { count } => count,
             Source::Library(_) => 0,
@@ -144,7 +152,17 @@ impl CatalogueApp {
             "Search collection…"
         };
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
-        let table = cx.new(|cx| TableState::new(CollectionRows::new(source), window, cx));
+        let base_font_size = cx.theme().font_size;
+        let text_scale = remembered.settings.text_scale_factor as f32;
+        // MyMediaScanner starts with the grid; here it waits until cards have covers.
+        let show_grid = remembered.settings.collection_view_mode.as_deref() == Some("grid");
+        Theme::global_mut(cx).font_size = base_font_size * text_scale;
+        let mut rows = CollectionRows::new(source);
+        rows.notice = remembered.refused.clone();
+        let table = cx.new(|cx| TableState::new(rows, window, cx));
+        table.update(cx, |table, cx| {
+            CollectionRows::set_text_scale(table, text_scale, cx)
+        });
         let grid = cx.new(|cx| CollectionGrid::new(table.clone(), cx));
         let search_events = cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -170,7 +188,23 @@ impl CatalogueApp {
                 this.change_facets(cx, |facets| facets.max_year = year);
             }
         });
-        let table_updates = cx.observe_in(&table, window, |app, _, window, cx| {
+        let remembered = cx.new(|cx| {
+            let mut remembered = remembered;
+            remembered.opened_at(window, cx);
+            remembered
+        });
+        let moves = cx.observe_window_bounds(window, |app, window, cx| app.keep_place(window, cx));
+        // The system may name the new display after it has moved the window.
+        let displays =
+            cx.observe_window_display(window, |app, window, cx| app.keep_place(window, cx));
+        // The app's own, not this view's: closing the window mustn't lose what is still to save.
+        let kept = remembered.clone();
+        gpui_kit::App::on_app_quit(cx, move |cx| kept.read(cx).save(cx)).detach();
+        let table_updates = cx.observe_in(&table, window, |app, table, window, cx| {
+            if table.read(cx).delegate().can_add() && !app.remembered.read(cx).is_opened() {
+                app.remembered
+                    .update(cx, |remembered, cx| remembered.library_opened(cx));
+            }
             app.follow_selection(window, cx);
             cx.notify();
         });
@@ -184,8 +218,7 @@ impl CatalogueApp {
             search,
             table,
             grid,
-            // MyMediaScanner starts with the grid; here it waits until cards have covers.
-            show_grid: false,
+            show_grid,
             demo_cover: Arc::new(Image::from_bytes(
                 ImageFormat::Svg,
                 include_bytes!("../assets/demo-cover.svg").to_vec(),
@@ -204,10 +237,23 @@ impl CatalogueApp {
             opening: None,
             import: None,
             backup: None,
-            text_scale: 1.0,
-            base_font_size: cx.theme().font_size,
-            _subscriptions: vec![search_events, from_events, to_events, table_updates],
+            remembered,
+            text_scale,
+            base_font_size,
+            _subscriptions: vec![
+                search_events,
+                from_events,
+                to_events,
+                table_updates,
+                moves,
+                displays,
+            ],
         }
+    }
+
+    fn keep_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remembered
+            .update(cx, |remembered, cx| remembered.keep_place(window, cx));
     }
 
     fn filter(&mut self, kind: Option<MediaType>, cx: &mut Context<Self>) {
@@ -521,6 +567,8 @@ impl CatalogueApp {
     fn show_as_grid(&mut self, show_grid: bool, window: &mut Window, cx: &mut Context<Self>) {
         let had_focus = self.results_focus(cx).contains_focused(window, cx);
         self.show_grid = show_grid;
+        self.remembered
+            .update(cx, |remembered, cx| remembered.keep_view(show_grid, cx));
         if had_focus {
             window.focus(&self.results_focus(cx), cx);
         }
@@ -569,6 +617,8 @@ impl CatalogueApp {
         self.text_scale = ((self.text_scale + delta) * 10.).round().clamp(10., 16.) / 10.;
         Theme::global_mut(cx).font_size = self.base_font_size * self.text_scale;
         let scale = self.text_scale;
+        self.remembered
+            .update(cx, |remembered, cx| remembered.keep_text_scale(scale, cx));
         self.table.update(cx, |table, cx| {
             CollectionRows::set_text_scale(table, scale, cx)
         });
@@ -2300,6 +2350,7 @@ impl Render for CatalogueApp {
 mod tests {
     use super::CatalogueApp;
     use crate::collection_table::{Change, Source};
+    use crate::remembered::Remembered;
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
     use gpui_kit::{
         AppContext, Entity, ScrollDelta, TestAppContext, WindowHandle, base, point, px, size,
@@ -2324,8 +2375,9 @@ mod tests {
             super::bind_keys(cx);
         });
         let mut content = None;
+        let remembered = Remembered::load(&source);
         let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
-            let view = cx.new(|cx| CatalogueApp::new(source, window, cx));
+            let view = cx.new(|cx| CatalogueApp::new(source, remembered, window, cx));
             content = Some(view.clone());
             base::Root::new(view, window, cx)
         });
@@ -7039,6 +7091,298 @@ mod tests {
             });
             cx.simulate_path_prompt_response(|_| None);
             cx.run_until_parked();
+        }
+    }
+
+    /// The library's settings file as JSON, without its version; `None` if there is none.
+    fn saved_settings(data: &std::path::Path) -> Option<serde_json::Value> {
+        let text = std::fs::read_to_string(data.join("settings.json")).ok()?;
+        let mut file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        Some(file["settings"].take())
+    }
+
+    /// Long enough for a change to have been saved.
+    fn wait_for_settings(cx: &mut TestAppContext) {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn the_view_the_text_size_and_the_window_are_as_you_left_them(cx: &mut TestAppContext) {
+        let library = imported_library();
+        let data = library.path().join("data");
+        let source = Source::Library(data.clone());
+        let (handle, _) = mount_source(cx, source.clone());
+        cx.run_until_parked();
+        // The system reports a window's bounds without a change too.
+        cx.simulate_window_resize(handle.into(), size(px(1200.), px(800.)));
+        wait_for_settings(cx);
+        assert_eq!(
+            saved_settings(&data),
+            None,
+            "opening a library saves nothing"
+        );
+        let mut title_width = px(0.);
+        turn(cx, handle, |window, cx| {
+            title_width = window.find(("col-header", 0usize)).bounds().size.width;
+            window.click("view-grid", cx);
+            window.click("text-larger", cx);
+            window.click("text-larger", cx);
+        });
+        cx.simulate_window_resize(handle.into(), size(px(1000.), px(700.)));
+        wait_for_settings(cx);
+        let saved = saved_settings(&data).expect("the settings are saved");
+        assert_eq!(saved["collection_view_mode"], "grid");
+        assert_eq!(saved["text_scale_factor"], 1.2, "not 1.2000000476837158");
+        assert_eq!(
+            (&saved["window_width"], &saved["window_height"]),
+            (&1000.0.into(), &700.0.into())
+        );
+        let options = cx.update(|cx| Remembered::load(&source).window_options(cx));
+        // Test windows open in the corner of a display without a menu bar.
+        assert_eq!(
+            options.window_bounds.map(|bounds| bounds.get_bounds()),
+            Some(gpui_kit::Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1000.), px(700.))
+            ))
+        );
+        assert_eq!(options.window_min_size, Some(size(px(800.), px(600.))));
+        // The next launch, as another app.
+        let mut again = cx.new_app();
+        let (handle, _) = mount_source(&mut again, source);
+        again.run_until_parked();
+        turn(&mut again, handle, |window, cx| {
+            assert_eq!(window.find("text-size").label(), Some("Text size 120%"));
+            assert_eq!(window.rem_size(), px(19.2));
+            assert!(window.try_find("table").is_none(), "the grid is shown");
+            assert!(!card_label(window, 0).is_empty());
+            window.click("view-table", cx);
+        });
+        turn(&mut again, handle, |window, _| {
+            let width = window.find(("col-header", 0usize)).bounds().size.width;
+            assert!(
+                (width - title_width * 1.2).abs() < px(0.01),
+                "the columns fit the text: {title_width:?}, then {width:?}"
+            );
+        });
+        turn(&mut again, handle, |window, cx| {
+            // The steps go on from there.
+            window.click("text-smaller", cx);
+        });
+        turn(&mut again, handle, |window, _| {
+            assert_eq!(window.find("text-size").label(), Some("Text size 110%"));
+            assert_eq!(window.rem_size(), px(17.6));
+        });
+        again.quit();
+    }
+
+    #[gpui_kit::test]
+    fn saving_one_thing_chooses_no_view_and_keeps_the_other_settings(cx: &mut TestAppContext) {
+        let library = imported_library();
+        let data = library.path().join("data");
+        std::fs::write(
+            data.join("settings.json"),
+            r#"{"version":1,"settings":{"theme_brightness":"dark","playback_speed":1.5}}"#,
+        )
+        .unwrap();
+        let source = Source::Library(data.clone());
+        let (handle, _) = mount_source(cx, source.clone());
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("table").is_some());
+        });
+        cx.simulate_window_resize(handle.into(), size(px(1000.), px(700.)));
+        wait_for_settings(cx);
+        let saved = saved_settings(&data).unwrap();
+        assert_eq!(saved["window_width"], 1000.0);
+        assert_eq!(
+            saved["collection_view_mode"],
+            serde_json::Value::Null,
+            "no view was chosen"
+        );
+        assert_eq!(saved["theme_brightness"], "dark");
+        assert_eq!(saved["playback_speed"], 1.5);
+        assert_eq!(
+            Remembered::load(&source).settings.collection_view_mode,
+            None
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_window_opens_on_the_display_it_was_on_or_in_the_middle_of_the_main_one(
+        cx: &mut TestAppContext,
+    ) {
+        let library = imported_library();
+        let data = library.path().join("data");
+        let second = gpui_kit::DisplayId::new(7);
+        cx.simulate_display_added(second, None);
+        let uuid = cx.update(|cx| {
+            let display = cx.displays().into_iter().find(|d| d.id() == second);
+            display.unwrap().uuid().unwrap().to_string()
+        });
+        let text = serde_json::json!({"version": 1, "settings": {
+            "window_display": uuid, "window_x": 140.0, "window_y": 120.0,
+            "window_width": 1000.0, "window_height": 700.0,
+        }});
+        std::fs::write(data.join("settings.json"), text.to_string()).unwrap();
+        let source = Source::Library(data);
+        let opens = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let options = Remembered::load(&source).window_options(cx);
+                let bounds = options.window_bounds.unwrap().get_bounds();
+                (options.display_id, bounds.origin, bounds.size)
+            })
+        };
+        let kept = size(px(1000.), px(700.));
+        assert_eq!(opens(cx), (Some(second), point(px(140.), px(120.)), kept));
+        cx.simulate_display_removed(second);
+        let main = cx.update(|cx| cx.primary_display().map(|display| display.id()));
+        assert_ne!(main, Some(second));
+        assert_eq!(opens(cx), (main, point(px(460.), px(190.)), kept));
+    }
+
+    #[gpui_kit::test]
+    fn resizing_is_saved_once_it_stops_and_full_screen_is_not(cx: &mut TestAppContext) {
+        let library = imported_library();
+        let data = library.path().join("data");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        for width in [900., 950., 1000., 1050.] {
+            cx.simulate_window_resize(handle.into(), size(px(width), px(700.)));
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(300));
+            cx.run_until_parked();
+            assert_eq!(saved_settings(&data), None, "still resizing at {width}");
+        }
+        wait_for_settings(cx);
+        assert_eq!(saved_settings(&data).unwrap()["window_width"], 1050.0);
+        turn(cx, handle, |window, _| window.toggle_fullscreen());
+        cx.simulate_window_resize(handle.into(), size(px(1920.), px(1080.)));
+        wait_for_settings(cx);
+        assert_eq!(
+            saved_settings(&data).unwrap()["window_width"],
+            1050.0,
+            "the window comes back as it was before full screen"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn quitting_saves_what_was_just_changed(cx: &mut TestAppContext) {
+        let library = imported_library();
+        let data = library.path().join("data");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("view-grid", cx));
+        assert_eq!(saved_settings(&data), None, "not yet");
+        cx.update(|cx| cx.shutdown());
+        assert_eq!(
+            saved_settings(&data).unwrap()["collection_view_mode"],
+            "grid"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn closing_the_window_loses_nothing(cx: &mut TestAppContext) {
+        let library = imported_library();
+        let data = library.path().join("data");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("text-larger", cx);
+            window.remove_window();
+        });
+        // On macOS the app goes on without a window.
+        wait_for_settings(cx);
+        assert_eq!(saved_settings(&data).unwrap()["text_scale_factor"], 1.1);
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_and_the_welcome_screen_save_nothing(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        cx.simulate_window_resize(handle.into(), size(px(1000.), px(700.)));
+        wait_for_settings(cx);
+        assert!(!data.exists(), "the welcome screen creates nothing");
+        // Once there is a library, it keeps what you had set.
+        turn(cx, handle, |window, cx| window.click("start-empty", cx));
+        cx.run_until_parked();
+        wait_for_settings(cx);
+        let saved = saved_settings(&data).unwrap();
+        assert_eq!(
+            (&saved["text_scale_factor"], &saved["window_width"]),
+            (&1.1.into(), &1000.0.into())
+        );
+
+        let mut demo = cx.new_app();
+        let handle = mount(&mut demo);
+        demo.run_until_parked();
+        turn(&mut demo, handle, |window, cx| {
+            assert_eq!(window.find("text-size").label(), Some("Text size 100%"));
+            window.click("view-grid", cx);
+        });
+        wait_for_settings(&mut demo);
+        demo.quit();
+        assert_eq!(names(tmp.path()), ["data"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_library_that_did_not_open_gets_no_settings(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("library.sqlite"), b"not a database").unwrap();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().into()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        wait_for_settings(cx);
+        cx.update(|cx| cx.shutdown());
+        assert_eq!(names(tmp.path()), ["library.sqlite"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_settings_file_it_cannot_read_is_left_alone_and_the_window_says_so(
+        cx: &mut TestAppContext,
+    ) {
+        for (text, says) in [
+            (
+                r#"{"version":2,"settings":{"collection_view_mode":"grid"}}"#,
+                "newer version",
+            ),
+            ("{ not json", "can't be read"),
+        ] {
+            let library = imported_library();
+            let data = library.path().join("data");
+            std::fs::write(data.join("settings.json"), text).unwrap();
+            let (log, _guard) = crate::logging::tests::capture();
+            let mut cx = cx.new_app();
+            let (handle, _) = mount_source(&mut cx, Source::Library(data.clone()));
+            cx.run_until_parked();
+            turn(&mut cx, handle, |window, cx| {
+                let notice = window.find("library-notice").label().unwrap().to_string();
+                assert!(notice.contains(says), "{notice}");
+                assert!(notice.contains("settings.json"), "{notice}");
+                assert_eq!(
+                    window.find("collection-status").label(),
+                    Some("6 items"),
+                    "the library opens all the same"
+                );
+                assert!(window.try_find("table").is_some());
+                window.click("view-grid", cx);
+                window.click("dismiss-notice", cx);
+            });
+            wait_for_settings(&mut cx);
+            cx.quit();
+            assert_eq!(
+                std::fs::read_to_string(data.join("settings.json")).unwrap(),
+                text
+            );
+            let lines = log.own_lines();
+            let said = lines.iter().filter(|line| line.contains("settings"));
+            assert_eq!(said.count(), 1, "said once, and no save tried: {lines:?}");
+            assert!(!log.text().contains(&*library.path().to_string_lossy()));
         }
     }
 }

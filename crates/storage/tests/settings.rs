@@ -20,11 +20,12 @@ fn a_missing_file_gives_mymediascanners_defaults() {
     );
     assert_eq!(
         (
-            s.collection_view_mode.as_str(),
+            s.collection_view_mode.as_deref(),
             s.rip_view_mode.as_str(),
             s.master_detail_split_ratio
         ),
-        ("grid", "grid", 0.45)
+        (None, "grid", 0.45),
+        "no view is chosen yet, so the app decides (MyMediaScanner starts with the grid)"
     );
     assert_eq!(
         (
@@ -68,6 +69,8 @@ fn settings_round_trip_and_carry_their_version() {
     std::fs::create_dir_all(tmp.path()).unwrap();
     let s = Settings {
         window_x: Some(40.0),
+        window_display: Some("37D8832A-2D66-02CA-B9F7-8F30A301B230".into()),
+        collection_view_mode: Some("table".into()),
         text_scale_factor: 1.3,
         postgres: Some(PostgresSettings {
             host: "db.example.com".into(),
@@ -111,10 +114,10 @@ fn values_are_normalised_on_read_as_flutter_clamps_them() {
     assert_eq!(
         (
             s.replay_gain_mode.as_str(),
-            s.collection_view_mode.as_str(),
+            s.collection_view_mode.as_deref(),
             s.click_detection_sensitivity.as_str()
         ),
-        ("off", "grid", "medium")
+        ("off", None, "medium")
     );
     assert_eq!(
         s.gnudb_username, "mymediascanner",

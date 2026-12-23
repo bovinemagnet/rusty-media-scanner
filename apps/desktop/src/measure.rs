@@ -13,6 +13,7 @@ use scanner_domain::catalogue::{MediaType, SortField};
 
 use super::CatalogueApp;
 use crate::collection_table::{CollectionRows, Source};
+use crate::remembered::Remembered;
 
 /// What `RUSTY_MEDIA_MEASURE` asks for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -62,14 +63,15 @@ pub fn start(job: Job, source: Source, cx: &mut App) {
     let applied = Rc::new(Cell::new(None));
     // An inactive window is held to 30 frames a second, and another application may well have the
     // focus. Nothing else differs from the app's own window.
+    let remembered = Remembered::load(&source);
     let options = WindowOptions {
         inactive_frame_interval: None,
-        ..Default::default()
+        ..remembered.window_options(cx)
     };
     let opened = open_window(options, cx, {
         let applied = applied.clone();
         move |window, cx| {
-            let app = cx.new(|cx| CatalogueApp::new(source, window, cx));
+            let app = cx.new(|cx| CatalogueApp::new(source, remembered, window, cx));
             let table = app.read(cx).table.clone();
             cx.observe(&table, move |table, cx| {
                 let data = table.read(cx).delegate();

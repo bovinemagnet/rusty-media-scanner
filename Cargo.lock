@@ -6450,6 +6450,7 @@ dependencies = [
  "jiff 1.1.1",
  "scanner-domain",
  "scanner-storage",
+ "serde_json",
  "tempfile",
  "tracing",
  "tracing-subscriber",

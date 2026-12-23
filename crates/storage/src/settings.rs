@@ -28,10 +28,15 @@ pub struct Settings {
     pub window_y: Option<f64>,
     pub window_width: f64,
     pub window_height: f64,
+    /// The display `window_x` and `window_y` are measured on, by its lasting ID. Not one of
+    /// MyMediaScanner's keys: GPUI gives a window's place relative to its display.
+    pub window_display: Option<String>,
     pub theme_family: String,
     pub theme_brightness: String,
     pub text_scale_factor: f64,
-    pub collection_view_mode: String,
+    /// `grid` or `table`; unset until one is chosen, so that saving something else chooses neither.
+    /// MyMediaScanner starts with the grid; what an unset view means is the app's to say.
+    pub collection_view_mode: Option<String>,
     pub rip_view_mode: String,
     pub master_detail_split_ratio: f64,
     pub saved_searches: Vec<serde_json::Value>,
@@ -65,10 +70,11 @@ impl Default for Settings {
             window_y: None,
             window_width: 1200.0,
             window_height: 800.0,
+            window_display: None,
             theme_family: "classic".into(),
             theme_brightness: "system".into(),
             text_scale_factor: 1.0,
-            collection_view_mode: "grid".into(),
+            collection_view_mode: None,
             rip_view_mode: "grid".into(),
             master_detail_split_ratio: 0.45,
             saved_searches: Vec::new(),
@@ -128,11 +134,9 @@ impl Settings {
             &["system", "light", "dark"],
             &defaults.theme_brightness,
         );
-        choose(
-            &mut self.collection_view_mode,
-            &["grid", "table"],
-            &defaults.collection_view_mode,
-        );
+        self.collection_view_mode = self
+            .collection_view_mode
+            .filter(|view| ["grid", "table"].contains(&view.as_str()));
         choose(
             &mut self.rip_view_mode,
             &["grid", "table"],

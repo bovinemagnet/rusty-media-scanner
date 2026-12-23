@@ -266,12 +266,14 @@ The database stays on the rollback journal, so a cleanly closed database is one 
 Non-secret settings live in `settings.json` in the data directory (`DataDir::settings()`), outside the database, so restoring a backup leaves them alone, as in MyMediaScanner.
 The file is versioned (`{"version": 1, "settings": {...}}`).
 A newer version or an unreadable file is refused and never overwritten, and a missing file gives the defaults.
-`Settings` carries MyMediaScanner's preference keys with its defaults: window 1200 × 800, theme `classic` and `system`, grid views, split ratio 0.45, playback speed 1.0, ReplayGain off, GnuDB user `mymediascanner`, Postgres port 5432 with TLS and certificate checks on, TMDB conflict policy `preferLatestTimestamp`, and so on.
+`Settings` carries MyMediaScanner's preference keys with its defaults: window 1200 × 800, theme `classic` and `system`, rip view `grid`, split ratio 0.45, playback speed 1.0, ReplayGain off, GnuDB user `mymediascanner`, Postgres port 5432 with TLS and certificate checks on, TMDB conflict policy `preferLatestTimestamp`, and so on.
+`collection_view_mode` is unset (`null`) until a view is chosen; what an unset view means is for the app to say, and today it is the table.
+`window_display` is the one key that MyMediaScanner doesn't have: the lasting ID of the display that `window_x` and `window_y` are measured on, because GPUI gives a window's place relative to its display.
 It also carries the values MyMediaScanner kept in secure storage that are not secret: the Postgres host, database and user, the `flac` path, click-detection sensitivity, and the TMDB account ID, username and list ID.
 Values are normalised on read as well as on write:
 
 * Text scale is clamped to 1.0 to 1.6, playback speed to 0.5 to 2.0 and the ReplayGain preamp to ±6 dB.
-* Unknown choices fall back to their defaults.
+* Unknown choices fall back to their defaults. An unknown collection view becomes unset.
 * An empty GnuDB user means the default.
 
 Writes are atomic: a temporary file, synced, then renamed.
@@ -310,7 +312,8 @@ The arrow keys, Home, End, Page Up, Page Down and Esc are handled in the `Collec
 `icons.rs` holds `AppAssets`, which adds the icons the app needs (`ImageOff`, `LayoutGrid` and `Rows3`) to GPUI Kit's default bundle. An icon that is not bundled draws as nothing and gives no error in the window, so a unit test checks each icon the app draws.
 `demo.rs` generates synthetic data.
 `measure.rs` drives the real window and reports raw times for `tests/performance/measure.py`. It is compiled only with the `measure` feature, which adds GPUI's frame profiler.
-`main.rs` chooses the `Source`: `--demo` gives the demo, `--data-dir DIR` that folder's library, and no argument the default folder (`default_data_dir()`). Anything else is an error on standard error.
+`main.rs` chooses the `Source`: `--demo` gives the demo, `--data-dir DIR` that folder's library, and no argument the default folder (`default_data_dir()`). Anything else is an error on standard error. It reads the settings before the window opens, because they give the `WindowOptions`.
+`remembered.rs` keeps the window's place and size, the view and the text size. `Remembered::load` reads `settings.json`; the demo has no file, and a file that can't be read gives the defaults, a notice and no saving. `window_options` puts the window on its saved display, or the main one, sets the 800 × 600 minimum, and centres it if it was on another display or its title bar couldn't be reached. `keep_view`, `keep_text_scale` and `keep_place` note a change and restart a 500 ms timer, and `on_app_quit` saves what is waiting. The window's bounds and display observers call `keep_place`, which ignores a full-screen or maximised window and a report without a change. Nothing is saved until `library_opened`. A save runs on the background executor under a lock: it reads the file again, applies only what changed and writes it with `save_settings`. On macOS the saved size is the viewport's, without the title bar, so the window does not grow at each launch. A failed save is logged and not shown in the window.
 `CollectionRows::load` checks `DataDir::has_library` first. A folder without a library gives `first_run`, and the welcome screen (`CatalogueApp::welcome`) offers "Import from MyMediaScanner…", "Restore a backup…" and "Start an empty library", which calls `start_empty`. Nothing is kept until you start an empty library or confirm an import or restore.
 `open_failure` turns a `StorageError` into a `Failure` with a heading and what to do, which the window draws in place of the list (`refused`); it never falls back to demo rows. When `StorageError::is_damaged` says the file is damaged, `Failure.restore` is set and the screen offers "Restore a backup…". A failed "Start an empty library" clears `first_run`, so its reason replaces the welcome screen. When recovery finished or undid an interrupted activation, a `notice` is shown above the list until dismissed.
 `apps/desktop` now depends on `scanner-storage`, and `scanner-storage` depends on `scanner-domain` for `MediaSummary`.

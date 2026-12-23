@@ -137,6 +137,10 @@ def main():
             list(pool.map(
                 lambda made: subprocess.run([maker, made[1], str(made[0])], check=True),
                 libraries.items()))
+        # Launches read the settings too. The size is the one the first figures were taken at.
+        settings = {"version": 1, "settings": {"window_width": 1536, "window_height": 1096}}
+        for folder in libraries.values():
+            (folder / "settings.json").write_text(json.dumps(settings))
         time.sleep(3)
         # The second sample covers the two seconds since the first.
         idle = float(re.findall(r"([\d.]+)% idle", said("top", "-l", "2", "-s", "2", "-n", "0"))[-1])

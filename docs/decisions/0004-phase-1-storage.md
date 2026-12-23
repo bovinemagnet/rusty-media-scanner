@@ -107,7 +107,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 11. **Settings and secrets (P1.6).**
     - **Settings.** Non-secret settings live in `settings.json` in the data directory, outside the database, so a restore leaves them alone, as MyMediaScanner's does.
       - The file is versioned. A newer or unreadable file is refused and never overwritten. Writes are atomic: temporary file, sync, rename.
-      - `Settings` uses MyMediaScanner's keys and defaults (SOURCE_AUDIT §2).
+      - `Settings` uses MyMediaScanner's keys and defaults (SOURCE_AUDIT §2), except that no collection view is chosen until you choose one, and `window_display` is new (both in P2.5, record 0005 item 20).
       - Values are normalised on read as well as write: text scale 1.0–1.6, speed 0.5–2.0 and preamp ±6 dB are clamped, unknown choices reset, and an empty GnuDB user means the default.
       - The split ratio and the theme family stay unchecked, as in MyMediaScanner.
       - `serde` and `serde_json` join the storage crate's runtime dependencies (MIT/Apache).
@@ -120,7 +120,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
     | MyMediaScanner data | In Rusty Media Scanner |
     | --- | --- |
     | Database (19 tables) | Imported from a Backup-screen file (P1.4) |
-    | 31 preference keys | Same keys and defaults in `settings.json`; carried over only by a future explicit export and import from MyMediaScanner, otherwise set again |
+    | 31 preference keys | Same keys and defaults in `settings.json` (the collection view has no default since P2.5); carried over only by a future explicit export and import from MyMediaScanner, otherwise set again |
     | `rip_library_bookmark` | Not migratable: security-scoped bookmarks belong to the app that made them. The user reselects the folder |
     | `sync_pull_cursor_txid` | Not copied. Sync starts with the source-compatible inclusive pull (ARCHITECTURE §6) |
     | Postgres host, port, database, user and TLS flags; `flac_binary_path`; `click_detection_sensitivity`; TMDB account ID, username and list ID | Moved out of secure storage into settings |
