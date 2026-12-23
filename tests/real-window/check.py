@@ -329,20 +329,19 @@ RESTORE_FIRST_STEPS = [
     ("find id:library-notice", {"label": "Restored 6 items from a backup."}),
     ("quit", None),
 ]
-# Quits at once: what was just changed is saved all the same.
+# Quits at once: what was just changed is saved all the same. The sizes fit CI's 1024 × 768 display.
 REMEMBER_STEPS = [
     ("wait 1000", None),
     ("click id:start-empty", None),
     ("wait 1000", None),
-    ("windows", {"width": 1200, "height": 800}),
-    ("resize 1000 700", None),
+    ("resize 900 620", None),
     ("click id:view-grid", None),
     ("click id:text-larger", None),
     ("quit", None),
 ]
 REMEMBERED_STEPS = [
     ("wait 1000", None),
-    ("windows", {"width": 1000, "height": 700}),
+    ("windows", {"width": 900, "height": 620}),
     ("find id:text-size", {"label": "Text size 110%"}),
     ("find id:grid", {"visible": True}),
     ("screenshot {shots}/remembered.png", None),
@@ -352,8 +351,8 @@ REMEMBERED_STEPS = [
 # A resize, so that the place is saved as the window now reports it.
 PLACED_STEPS = [
     ("wait 1000", None),
-    ("windows", {"width": 1000, "height": 700}),
-    ("resize 1010 700", None),
+    ("windows", {"width": 900, "height": 620}),
+    ("resize 910 620", None),
     ("wait 800", None),
     ("quit", None),
 ]
@@ -557,7 +556,7 @@ def check_remembered():
 
         count, failures = drive(REMEMBER_STEPS, "--data-dir", str(data), home=home)
         first = saved()
-        chosen = {"window_width": 1000, "window_height": 700, "collection_view_mode": "grid", "text_scale_factor": 1.1}
+        chosen = {"window_width": 900, "window_height": 620, "collection_view_mode": "grid", "text_scale_factor": 1.1}
         if {key: first[key] for key in chosen} != chosen:
             return count, failures + [f"settings after the first run: expected {chosen}, got {first}"]
         before = file.read_bytes()
@@ -567,10 +566,10 @@ def check_remembered():
             failures.append(f"a launch that changed nothing changed the settings to {saved()}")
         # The driver can't move a window, so it is told where it was.
         written = json.loads(before)
-        written["settings"].update(window_x=140, window_y=120)
+        written["settings"].update(window_x=40, window_y=45)
         file.write_text(json.dumps(written))
         steps, failed = drive(PLACED_STEPS, "--data-dir", str(data), home=home)
-        placed, expected = saved(), dict(first, window_x=140, window_y=120, window_width=1010)
+        placed, expected = saved(), dict(first, window_x=40, window_y=45, window_width=910)
         if placed != expected:
             failed.append(f"the window's place: expected {expected}, got {placed}")
         return count + steps, failures + failed
