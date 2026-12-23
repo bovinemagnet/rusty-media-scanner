@@ -125,9 +125,22 @@ impl Covers {
         self.loading.len()
     }
 
-    #[cfg(all(test, feature = "ui-tests"))]
+    /// Puts `fetch` in the place of the network.
+    #[cfg(any(feature = "measure", all(test, feature = "ui-tests")))]
     pub fn answer_with(&mut self, fetch: Fetch) {
         self.fetch = fetch;
+    }
+
+    /// How many covers the grid wants, how many of those are there, and the bytes all of them take.
+    #[cfg(feature = "measure")]
+    pub fn on_show(&self) -> (usize, usize, usize) {
+        let cards = self.wanted.get(&Viewer::Grid).map_or(&[][..], |all| all);
+        let there = |wanted: &&Wanted| self.ready.contains_key(&wanted.address);
+        (
+            cards.len(),
+            cards.iter().filter(there).count(),
+            self.in_memory,
+        )
     }
 
     pub fn is_on(&self) -> bool {
@@ -483,6 +496,16 @@ impl Kept {
             })
             .collect()
     }
+}
+
+/// Keeps these as if they had been fetched. Says how many files there are then.
+#[cfg(feature = "measure")]
+pub fn keep_all<'a>(folder: PathBuf, covers: impl Iterator<Item = (&'a str, &'a [u8])>) -> usize {
+    let kept = Kept::new(folder, ON_DISK);
+    for (address, file) in covers {
+        kept.keep(&https(address).expect("it can be asked"), file);
+    }
+    kept.files().len()
 }
 
 struct KeptFile {
