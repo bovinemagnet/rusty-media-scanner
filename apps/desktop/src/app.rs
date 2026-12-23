@@ -7121,7 +7121,9 @@ mod tests {
             None,
             "opening a library saves nothing"
         );
+        let mut title_width = px(0.);
         turn(cx, handle, |window, cx| {
+            title_width = window.find(("col-header", 0usize)).bounds().size.width;
             window.click("view-grid", cx);
             window.click("text-larger", cx);
             window.click("text-larger", cx);
@@ -7154,6 +7156,16 @@ mod tests {
             assert_eq!(window.rem_size(), px(19.2));
             assert!(window.try_find("table").is_none(), "the grid is shown");
             assert!(!card_label(window, 0).is_empty());
+            window.click("view-table", cx);
+        });
+        turn(&mut again, handle, |window, _| {
+            let width = window.find(("col-header", 0usize)).bounds().size.width;
+            assert!(
+                (width - title_width * 1.2).abs() < px(0.01),
+                "the columns fit the text: {title_width:?}, then {width:?}"
+            );
+        });
+        turn(&mut again, handle, |window, cx| {
             // The steps go on from there.
             window.click("text-smaller", cx);
         });
@@ -7194,6 +7206,39 @@ mod tests {
             Remembered::load(&source).settings.collection_view_mode,
             None
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_window_opens_on_the_display_it_was_on_or_in_the_middle_of_the_main_one(
+        cx: &mut TestAppContext,
+    ) {
+        let library = imported_library();
+        let data = library.path().join("data");
+        let second = gpui_kit::DisplayId::new(7);
+        cx.simulate_display_added(second, None);
+        let uuid = cx.update(|cx| {
+            let display = cx.displays().into_iter().find(|d| d.id() == second);
+            display.unwrap().uuid().unwrap().to_string()
+        });
+        let text = serde_json::json!({"version": 1, "settings": {
+            "window_display": uuid, "window_x": 140.0, "window_y": 120.0,
+            "window_width": 1000.0, "window_height": 700.0,
+        }});
+        std::fs::write(data.join("settings.json"), text.to_string()).unwrap();
+        let source = Source::Library(data);
+        let opens = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let options = Remembered::load(&source).window_options(cx);
+                let bounds = options.window_bounds.unwrap().get_bounds();
+                (options.display_id, bounds.origin, bounds.size)
+            })
+        };
+        let kept = size(px(1000.), px(700.));
+        assert_eq!(opens(cx), (Some(second), point(px(140.), px(120.)), kept));
+        cx.simulate_display_removed(second);
+        let main = cx.update(|cx| cx.primary_display().map(|display| display.id()));
+        assert_ne!(main, Some(second));
+        assert_eq!(opens(cx), (main, point(px(460.), px(190.)), kept));
     }
 
     #[gpui_kit::test]

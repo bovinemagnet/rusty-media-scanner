@@ -577,15 +577,21 @@ def check_remembered():
 
 def check_demo():
     """The demo, and the system clipboard, which is put back afterwards."""
-    saved = subprocess.run(["pbpaste"], capture_output=True).stdout
+    pasted, copied = "pasted-from-macos-é", "copied-from-app-ö"
+    clipboard = lambda: subprocess.run(["pbpaste"], capture_output=True).stdout
+    saved = clipboard()
     try:
-        subprocess.run(["pbcopy"], input="pasted-from-macos-é".encode(), check=True)
+        subprocess.run(["pbcopy"], input=pasted.encode(), check=True)
         count, failures = drive(STEPS, "--demo")
-        copied = subprocess.run(["pbpaste"], capture_output=True).stdout.decode()
+        found = clipboard().decode(errors="replace")
     finally:
-        subprocess.run(["pbcopy"], input=saved)  # restores plain text only; images or files on the clipboard are lost
-    if copied != "copied-from-app-ö":
-        failures.append(f"system clipboard after secondary-c: expected 'copied-from-app-ö', got {copied!r}")
+        # Whatever you copied meanwhile is yours to keep.
+        if clipboard().decode(errors="replace") in (pasted, copied):
+            subprocess.run(["pbcopy"], input=saved)  # restores plain text only; images or files on the clipboard are lost
+    if found not in (pasted, copied):
+        failures.append("something else was copied during the check; leave the clipboard alone and run it again")
+    elif found != copied:
+        failures.append(f"system clipboard after secondary-c: expected {copied!r}, got {found!r}")
     return count, failures
 
 
