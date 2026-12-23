@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui_kit::profiler::{FrameEvent, FrameTiming, FrameTimingCollector, set_trace_enabled};
 use gpui_kit::*;
 use scanner_domain::catalogue::{MediaType, SortField};
-use scanner_storage::ImportError;
+use scanner_storage::{Cancel, ImportError};
 
 use super::CatalogueApp;
 use crate::collection_table::{CollectionRows, Source};
@@ -361,12 +361,12 @@ fn cancel(kind: Kind, points: u32, folder: &Path) -> String {
         Kind::Import => "import.sqlite",
         Kind::Restore => "restore.sqlite",
     });
-    let read = |stamp, cancel: &Arc<AtomicBool>| import::read(kind, folder, &backup, stamp, cancel);
+    let read = |stamp, cancel: &Cancel| import::read(kind, folder, &backup, stamp, cancel);
     let mut whole = Duration::ZERO;
     // The first only brings the files into the system's cache, where the others find them.
     for _ in 0..2 {
         let start = Instant::now();
-        let staged = read(0, &Arc::default()).unwrap_or_else(|e| panic!("{e}"));
+        let staged = read(0, &Cancel::default()).unwrap_or_else(|e| panic!("{e}"));
         whole = start.elapsed();
         staged.discard();
     }
@@ -380,7 +380,7 @@ fn cancel(kind: Kind, points: u32, folder: &Path) -> String {
                 flag.store(true, Ordering::SeqCst);
                 Instant::now()
             });
-            let read = read(i64::from(ix) + 1, &flag);
+            let read = read(i64::from(ix) + 1, &flag.clone().into());
             (
                 read,
                 Instant::now(),

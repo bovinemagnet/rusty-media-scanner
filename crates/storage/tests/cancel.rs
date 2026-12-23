@@ -84,38 +84,105 @@ fn a_restore_stops_wherever_it_is_and_never_calls_the_backup_damaged() {
     assert!(before == std::fs::read(&backup).unwrap(), "it was written");
 }
 
-/// Four times the items take four times the work, so the looks have to grow too, or the wait for the
-/// next one would.
 #[test]
-fn a_larger_library_is_looked_up_from_more_often() {
-    let looks = |items| {
+fn a_preview_stops_between_one_ripped_file_and_the_next() {
+    let tmp = tempfile::tempdir().unwrap();
+    let backup = tmp.path().join("backup.sqlite");
+    let fixture = "../../tests/fixtures/flutter-schema-27-populated/snapshot.sqlite";
+    std::fs::copy(fixture, &backup).unwrap();
+    let data = DataDir::new(tmp.path().join("data"));
+    let staging = data.import(&backup, "job").unwrap().staging;
+    let (never, looks) = stop_after(usize::MAX);
+    preview_import_with(&staging, None, &never).unwrap();
+    let looks = looks.load(Ordering::SeqCst);
+    assert!(looks > 1, "the fixture has several ripped files");
+    let (last, _) = stop_after(looks - 1);
+    assert!(matches!(
+        preview_import_with(&staging, None, &last),
+        Err(StorageError::Cancelled)
+    ));
+}
+
+/// The looks taken by `job`, whatever comes of it.
+fn looks_of(data: &DataDir, job: impl FnOnce(&Cancel)) -> usize {
+    let (never, looks) = stop_after(usize::MAX);
+    job(&never);
+    data.discard("job").unwrap();
+    looks.load(Ordering::SeqCst)
+}
+
+#[test]
+fn a_restore_checks_its_own_copy_under_the_same_flag() {
+    let tmp = tempfile::tempdir().unwrap();
+    make_library::make(50, tmp.path());
+    let backup = tmp.path().join("restore.sqlite");
+    let size = std::fs::metadata(&backup).unwrap().len();
+    let data = DataDir::new(tmp.path().join("data"));
+    let copy = data.workspace("job").join("restore.sqlite");
+    // Asked to stop once the copy is whole, one look later: the copying itself takes the first.
+    let whole = AtomicUsize::new(0);
+    let cancel = Cancel::when(move || {
+        std::fs::metadata(&copy).is_ok_and(|m| m.len() == size)
+            && whole.fetch_add(1, Ordering::SeqCst) > 0
+    });
+    assert!(matches!(
+        data.stage_restore_with(&backup, "job", &cancel),
+        Err(StorageError::Cancelled)
+    ));
+}
+
+/// Four times the items take four times the work, so the looks have to grow too, or the wait for the
+/// next one would. Each stage counts by itself: a sum would hide one that never looks.
+#[test]
+fn the_flag_is_looked_at_more_often_in_a_larger_library() {
+    let stages = |items| {
         let tmp = tempfile::tempdir().unwrap();
         make_library::make(items, tmp.path());
         let data = DataDir::new(tmp.path().join("data"));
-        let count = |job: &dyn Fn(&Cancel)| {
-            let (never, looks) = stop_after(usize::MAX);
-            job(&never);
-            data.discard("job").unwrap();
-            looks.load(Ordering::SeqCst)
-        };
-        let (flutter, own) = (
+        let (flutter, own, junk) = (
             tmp.path().join("import.sqlite"),
             tmp.path().join("restore.sqlite"),
+            tmp.path().join("junk"),
         );
+        // Not a database, so it is read through once and then refused.
+        let size = std::fs::metadata(&flutter).unwrap().len();
+        std::fs::write(&junk, vec![0; size as usize]).unwrap();
+        let reading = looks_of(&data, |cancel| {
+            assert!(import(&data, &junk, cancel).is_err())
+        });
+
+        let (cancel, looks) = stop_after(usize::MAX);
+        let after = std::cell::RefCell::new(Vec::new());
+        let progress = |_, _| after.borrow_mut().push(looks.load(Ordering::SeqCst));
+        let options = ImportOptions {
+            cancel,
+            progress: Some(&progress),
+            ..Default::default()
+        };
+        let staging = data.import_with(&flutter, "job", &options).unwrap().staging;
+        let imported = looks.load(Ordering::SeqCst);
+        let after = after.into_inner();
+        let (first, last) = (after[0], after[after.len() - 1]);
+        let (cancel, looks) = stop_after(usize::MAX);
+        preview_import_with(&staging, None, &cancel).unwrap();
+        data.discard("job").unwrap();
         [
-            count(&|cancel| drop(import(&data, &flutter, cancel).unwrap())),
-            count(&|cancel| {
-                data.stage_restore_with(&own, "job", cancel).unwrap();
-            }),
-            // Bringing schema 1 up to date refills the full-text index.
-            count(&|cancel| {
-                let staged = data.stage_restore(&own, "job").unwrap();
-                preview_restore_with(&staged, cancel).unwrap();
-            }),
+            ("reading a file", reading),
+            // The backup and its copy are read three times before the first table.
+            ("inspecting", first - 3 * reading),
+            ("copying the tables", last - first),
+            ("comparing them", imported - last - reading),
+            ("previewing", looks.load(Ordering::SeqCst)),
+            (
+                "bringing schema 1 up to date",
+                looks_of(&data, |cancel| {
+                    let staged = data.stage_restore(&own, "job").unwrap();
+                    preview_restore_with(&staged, cancel).unwrap();
+                }),
+            ),
         ]
     };
-    let (small, large) = (looks(200), looks(800));
-    for ix in 0..small.len() {
-        assert!(large[ix] >= 2 * small[ix].max(1), "{small:?} {large:?}");
+    for ((stage, small), (_, large)) in stages(200).into_iter().zip(stages(800)) {
+        assert!(large >= 2 * small.max(1), "{stage}: {small}, then {large}");
     }
 }

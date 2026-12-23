@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use scanner_storage::{
     Attention, Cancel, DataDir, ImportError, ImportOptions, ImportPreview, ImportReport,
@@ -135,7 +135,7 @@ pub fn read(
     folder: &Path,
     backup: &Path,
     stamp: i64,
-    cancel: &Arc<AtomicBool>,
+    cancel: &Cancel,
 ) -> Result<Staged, ImportError> {
     let dir = DataDir::new(folder);
     for kind in [Kind::Import, Kind::Restore] {
@@ -150,11 +150,12 @@ pub fn read(
     };
     let staged = match kind {
         Kind::Import => read_import(&dir, backup, &workspace, cancel),
-        Kind::Restore => read_restore(&dir, backup, &workspace, &cancel.clone().into())
-            .map_err(ImportError::Storage),
+        Kind::Restore => {
+            read_restore(&dir, backup, &workspace, cancel).map_err(ImportError::Storage)
+        }
     };
     // Whether it stopped, failed or had just finished.
-    let staged = match cancel.load(Ordering::SeqCst) {
+    let staged = match cancel.is_set() {
         true => Err(ImportError::Cancelled),
         false => staged,
     };
@@ -168,10 +169,10 @@ fn read_import(
     dir: &DataDir,
     backup: &Path,
     workspace: &Workspace,
-    cancel: &Arc<AtomicBool>,
+    cancel: &Cancel,
 ) -> Result<Staged, ImportError> {
     let options = ImportOptions {
-        cancel: cancel.clone().into(),
+        cancel: cancel.clone(),
         ..Default::default()
     };
     let report = dir.import_with(backup, &workspace.name, &options)?;
@@ -448,6 +449,8 @@ fn notes(report: &ImportReport, preview: &ImportPreview) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     fn backup(tmp: &Path) -> PathBuf {
@@ -499,8 +502,8 @@ mod tests {
         );
     }
 
-    fn flag(set: bool) -> Arc<AtomicBool> {
-        Arc::new(AtomicBool::new(set))
+    fn flag(set: bool) -> Cancel {
+        Cancel::when(move || set)
     }
 
     #[test]
@@ -550,13 +553,23 @@ mod tests {
         ));
         assert!(!data.exists());
         assert!(read(Kind::Restore, &data, &backup, 2, &flag(false)).is_ok());
-        // It stops before it has judged the file, not after.
-        std::fs::write(&backup, "not a database").unwrap();
+    }
+
+    #[test]
+    fn a_large_file_is_let_go_of_while_it_is_read_not_after() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, large) = (tmp.path().join("data"), tmp.path().join("large"));
+        std::fs::write(&large, vec![0; 4 << 20]).unwrap();
         for kind in [Kind::Import, Kind::Restore] {
-            assert!(matches!(
-                read(kind, &data, &backup, 3, &flag(true)),
-                Err(ImportError::Cancelled)
-            ));
+            let looks = Arc::new(AtomicUsize::new(0));
+            let seen = looks.clone();
+            let count = Cancel::when(move || {
+                seen.fetch_add(1, Ordering::SeqCst);
+                false
+            });
+            assert!(read(kind, &data, &large, 1, &count).is_err());
+            let looks = looks.load(Ordering::SeqCst);
+            assert!(looks > 4, "{kind:?}: {looks} looks at the flag");
         }
     }
 
