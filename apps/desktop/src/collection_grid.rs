@@ -259,18 +259,14 @@ impl CollectionGrid {
             .child({
                 // Inside the card's 2 px border, so its corners don't show past the card's.
                 let corners = theme.radius_lg - px(2.);
-                let shown = cover.is_some();
-                let picture = covers::picture(cover, ObjectFit::Cover, corners, cx)
+                covers::picture(("cover", ix), cover, ObjectFit::Cover, corners, cx)
                     .flex_1()
-                    .min_h_0();
-                if shown {
-                    picture.id(("cover", ix)).test_support().into_any_element()
-                } else {
-                    picture.into_any_element()
-                }
+                    .min_h_0()
             })
             .child(
                 v_flex()
+                    .id(("card-text", ix))
+                    .test_support()
                     .flex_shrink_0()
                     .p(px(10.))
                     .child(badges)
