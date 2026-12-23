@@ -7115,6 +7115,8 @@ mod tests {
         let source = Source::Library(data.clone());
         let (handle, _) = mount_source(cx, source.clone());
         cx.run_until_parked();
+        // The system reports a window's bounds without a change too.
+        cx.simulate_window_resize(handle.into(), size(px(1200.), px(800.)));
         wait_for_settings(cx);
         assert_eq!(
             saved_settings(&data),
@@ -7378,10 +7380,8 @@ mod tests {
                 text
             );
             let lines = log.own_lines();
-            assert!(
-                lines.iter().any(|line| line.contains("settings")),
-                "{lines:?}"
-            );
+            let said = lines.iter().filter(|line| line.contains("settings"));
+            assert_eq!(said.count(), 1, "said once, and no save tried: {lines:?}");
             assert!(!log.text().contains(&*library.path().to_string_lossy()));
         }
     }
