@@ -19,8 +19,8 @@ use scanner_domain::catalogue::{
     self, CollectionQuery, Facets, MediaSummary, MediaType, SortField, TextMatch,
 };
 use scanner_storage::{
-    DataDir, Database, ItemDetails, ItemMetadata, MediaItemRow, Recovery, SharedClose,
-    StorageError, backup_to, media_items,
+    BackupOptions, Cancel, DataDir, Database, ItemDetails, ItemMetadata, MediaItemRow, Recovery,
+    SharedClose, StorageError, backup_to_with, media_items,
 };
 
 /// Where the rows come from. Demo data and a library are never mixed (decision record 0005).
@@ -195,7 +195,7 @@ pub struct CollectionRows {
     /// The widths on screen when the sort last changed outside the header, so that rebuilding the
     /// columns keeps the ones you dragged.
     widths: Vec<(CollectionColumn, Pixels)>,
-    database: Option<Arc<Database>>,
+    pub database: Option<Arc<Database>>,
     /// Another library is being swapped in: nothing may open or read one until that is done.
     replacing: bool,
     loaded: bool,
@@ -547,20 +547,30 @@ impl CollectionRows {
         })
     }
 
-    /// Saves a copy of the open library as a new file. Changes made meanwhile wait for it.
+    /// Saves a copy of the open library as a new file, unless `cancel` says stop first. Changes made
+    /// meanwhile wait for it.
     pub fn back_up(
         &self,
         to: PathBuf,
+        cancel: Cancel,
         cx: &mut Context<TableState<Self>>,
     ) -> Task<Result<(), StorageError>> {
         let Some(database) = self.database.clone() else {
             return Task::ready(Err(StorageError::Worker("no library is open".into())));
         };
         cx.background_executor().spawn(async move {
-            match database.call(move |conn| backup_to(conn, &to)) {
+            let options = BackupOptions {
+                cancel,
+                ..Default::default()
+            };
+            match database.call(move |conn| backup_to_with(conn, &to, &options)) {
                 Ok(info) => {
                     tracing::info!(rows = info.media_items, "backup saved");
                     Ok(())
+                }
+                Err(StorageError::Cancelled) => {
+                    tracing::info!("the backup was cancelled");
+                    Err(StorageError::Cancelled)
                 }
                 Err(e) => {
                     tracing::error!(error = %e.for_log(), "the backup couldn't be saved");

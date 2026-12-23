@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use std::io::Write;
 
+use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, MAIN_DB, OpenFlags};
 
 use crate::import::{REPORT, STAGING};
@@ -45,6 +46,8 @@ pub enum Recovery {
 pub struct BackupOptions {
     /// Test hook: SQLite's `max_page_count` for the destination, to make a full disk happen on demand.
     pub page_limit: Option<u32>,
+    /// Looked at throughout. Once it says stop, the backup ends with `StorageError::Cancelled`.
+    pub cancel: Cancel,
 }
 
 pub fn backup_to(conn: &Connection, dest: &Path) -> Result<BackupInfo, StorageError> {
@@ -64,7 +67,10 @@ pub fn backup_to_with(
     if partial.exists() {
         std::fs::remove_file(&partial)?;
     }
-    let written = write_backup(conn, &partial, options).and_then(|info| {
+    let made = write_backup(conn, &partial, options);
+    // Asked before the rename: after it there is a file, whatever else goes wrong.
+    let made = options.cancel.or_stopped(made, StorageError::Cancelled);
+    let written = made.and_then(|info| {
         std::fs::rename(&partial, dest)?;
         sync_dir(dest)?;
         Ok(info)
@@ -96,14 +102,23 @@ fn write_backup(
                 r.get(0)
             })?;
         }
-        rusqlite::backup::Backup::new_with_names(conn, MAIN_DB, &mut dst, MAIN_DB)?
-            .run_to_completion(100, std::time::Duration::ZERO, None)?;
+        let copy = Backup::new_with_names(conn, MAIN_DB, &mut dst, MAIN_DB)?;
+        while copy.step(100)? != StepResult::Done {
+            if options.cancel.is_set() {
+                return Err(StorageError::Cancelled);
+            }
+        }
     }
-    let info = validate_backup(partial)?;
-    conn.execute("ATTACH DATABASE ?1 AS bak", [immutable_uri(partial)])?;
-    let compared = compare_with(conn, "bak");
-    conn.execute("DETACH DATABASE bak", [])?;
-    compared?;
+    let info = validate_backup_with(partial, &options.cancel)?;
+    // A connection of its own, because the library's must never be interrupted. The app can't change
+    // the library meanwhile, and a change from elsewhere would only fail the comparison.
+    let mut both = Connection::open_with_flags(
+        conn.path().unwrap_or_default(),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    options.cancel.watch(&mut both)?;
+    both.execute("ATTACH DATABASE ?1 AS bak", [immutable_uri(partial)])?;
+    compare_with(&both, "bak")?;
     Ok(info)
 }
 

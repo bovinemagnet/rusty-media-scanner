@@ -158,8 +158,8 @@ The demo, a first run and a library that couldn't be opened have no "Backup…" 
 
 . Press "Create backup…".
 . Choose where to save it in the system's save panel. The panel starts in your home folder and suggests a dated name in local time, `rusty-media-scanner-backup-YYYY-MM-DD-HHMMSS.sqlite`.
-. Wait while the app saves and checks the backup. The dialog can't be closed until it is done.
-. The dialog then says where the backup was saved.
+. Wait while the app saves and checks the backup. To stop it, press "Cancel", kbd:[Esc] or the close button. The dialog says "Stopping the backup…" and stays open until the work has stopped.
+. The dialog then says where the backup was saved. After a cancel it says "The backup was cancelled. Nothing was saved.", and no file is left. If the cancel came too late, it says where the backup was saved, and the file is kept.
 
 A backup is one file with the whole library.
 It is checked against the open library before it is kept.
@@ -319,6 +319,7 @@ The log records:
 * each item added or edited, each delete and each restore, by item ID;
 * each import, with the backup's schema and counts only;
 * each backup saved and each backup restored, with counts only;
+* each backup cancelled;
 * failures to open, read, search, add, edit, delete, restore, import or back up;
 * where a panic happened (file and line);
 * settings that couldn't be read or saved;
@@ -385,7 +386,8 @@ Addresses are not yet scrubbed of tokens or credentials; that comes with the HTT
 |Close the help dialog, the add-item or edit form, the Backup & restore dialog, or the import or restore dialog.
 In the add-item or edit form, nothing is saved.
 In the import or restore dialog, the library isn't changed; it can't be closed during the swap.
-The Backup & restore dialog can't be closed while a backup is being chosen or saved.
+The Backup & restore dialog can't be closed while a backup is being chosen.
+While a backup is being saved, it cancels the backup, and the dialog stays open until the work has stopped.
 |===
 
 The help dialog also lists Ctrl+F for search.

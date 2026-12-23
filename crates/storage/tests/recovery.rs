@@ -375,6 +375,7 @@ fn a_full_disk_stops_a_backup_and_leaves_nothing_behind() {
             &d,
             &BackupOptions {
                 page_limit: Some(5),
+                ..Default::default()
             },
         )
     });

@@ -63,6 +63,7 @@ The library-mode tests cover these cases:
 * A first run can restore, and creates nothing if you cancel.
 * A file that cannot be restored says what to do, and the library carries on.
 * A backup that cannot be saved says why and overwrites nothing, and the dialog waits for a backup under way.
+* A backup can be cancelled with "Cancel", the close button or Esc, also from the keyboard alone, and leaves no file. A cancel that comes too late says that the backup was saved.
 * A damaged library can be replaced by a backup, and is kept.
 * A restore that is stopped or fails leaves the library as it was, and no workspace.
 * Backup and restore work from the keyboard in a small window at large text, and the welcome and refusal screens' restore buttons can be reached.
@@ -221,9 +222,11 @@ The `secrets` module of `scanner-domain` has unit tests for the key names, empty
 The domain test `search_takes_mymediascanners_three_paths` covers the three search paths: full-text for two or more characters, a title match for one character, and the demo's word search.
 Four more domain tests cover the filters: `facets_filter_as_mymediascanner_does`, `facet_genres_are_those_of_the_type_in_darts_order`, `facet_labels_read_as_mymediascanners` and `years_are_read_as_dart_reads_an_int`.
 
-`crates/storage/tests/cancel.rs` tests stopping an import and a restore.
+`crates/storage/tests/cancel.rs` tests stopping an import, a restore and a backup.
 Each is stopped at twenty points spread over the times the flag is looked at.
-It must say Cancelled every time and never call the backup damaged, and it must leave the backup unchanged and a workspace that can be discarded.
+It must say Cancelled every time.
+An import or a restore must never call the backup damaged, and must leave the backup unchanged and a workspace that can be discarded.
+A backup is also stopped at the last look, must leave no file, and the library must then take a change and a new backup.
 At each stage, a library four times the size must have the flag looked at at least twice as often, so the wait does not grow with the library.
 The import preview must also stop between one ripped file and the next.
 Nothing is timed there.
@@ -309,7 +312,7 @@ The `tests/performance/measure.py` script times the real window in a release bui
 
 [source,sh]
 ----
-python3 tests/performance/measure.py [--json FILE] [--any-load]
+python3 tests/performance/measure.py [--json FILE] [--any-load] [--only JOB]
 ----
 
 It builds the app with the desktop crate's `measure` feature, into `target/measure`, so the ordinary release build is left as it was.
@@ -317,6 +320,7 @@ The build uses `--offline`, so fetch the dependencies first.
 It makes libraries of 10,000 and 100,000 made-up items in a temporary folder, and prints its figures as JSON.
 Each library gets a `settings.json` with a 1536 × 1096 window, so a measured launch includes reading the settings.
 `--json FILE` also writes them to a file.
+`--only JOB` runs just the jobs with that text in their name, for example `--only "cancel backup"`.
 
 At both sizes it measures:
 
@@ -325,14 +329,15 @@ At both sizes it measures:
 * A word typed at 80 ms a key.
 * Peak memory.
 
-At both sizes it also measures how long an import and a restore go on after they are cancelled (PRD N06), at forty points spread over each, and the worst counts.
+At both sizes it also measures how long an import, a restore and a backup go on after they are cancelled (PRD N06), at forty points spread over each, and the worst counts.
+The backup is of the open library itself.
 For this, `make_library` leaves `import.sqlite` (MyMediaScanner's format) and `restore.sqlite` (schema 1) beside the library.
 
 At 10,000 items it also runs ten-second scrolls of the table and the grid.
 
 The launches are new processes, but the files are already in the system's cache. They are not launches from a cold disk.
 
-The script needs a macOS desktop session with the window in view, and takes about five minutes once the app is built.
+The script needs a macOS desktop session with the window in view, and takes several minutes once the app is built.
 Leave the computer alone while it runs.
 The timed jobs run one at a time.
 It refuses to measure on a busy computer unless you give `--any-load`.
@@ -354,7 +359,7 @@ python3 tests/performance/test_measure.py
 
 Continuous integration runs these tests and runs clippy on the `measure` configuration. It does not measure.
 
-The recorded figures, and the rules for reading them, are in `docs/decisions/0005-phase-2-collection.md`, items 19 and 21.
+The recorded figures, and the rules for reading them, are in `docs/decisions/0005-phase-2-collection.md`, items 19 and 21. Item 22 has the rules for a cancelled backup.
 
 === Running a single test
 

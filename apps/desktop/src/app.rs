@@ -39,7 +39,10 @@ use scanner_storage::{ItemDetails, ItemMetadata};
 use std::{
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 actions!(
@@ -1106,7 +1109,13 @@ impl CatalogueApp {
             let state = &view.read(cx).backup;
             let busy = state.as_ref().is_some_and(Backup::busy);
             let status = match state {
-                Some(Backup::Saving) => Some("Saving and checking the backup…".to_string()),
+                Some(Backup::Saving(cancel)) if cancel.load(Ordering::SeqCst) => {
+                    Some("Stopping the backup…".to_string())
+                }
+                Some(Backup::Saving(_)) => Some("Saving and checking the backup…".to_string()),
+                Some(Backup::Cancelled) => {
+                    Some("The backup was cancelled. Nothing was saved.".to_string())
+                }
                 Some(Backup::Saved(path)) => Some(format!("Backup saved at {path}")),
                 _ => None,
             };
@@ -1114,7 +1123,13 @@ impl CatalogueApp {
                 Some(Backup::Failed(failure)) => Some(refusal("backup-error", failure, cx)),
                 _ => None,
             };
+            // While a backup is saved, whether it was asked to stop.
+            let stopping = match state {
+                Some(Backup::Saving(cancel)) => Some(cancel.load(Ordering::SeqCst)),
+                _ => None,
+            };
             let (create, restore, escape) = (view.clone(), view.clone(), view.clone());
+            let cancel = view.clone();
             dialog
                 .overlay_closable(false)
                 .w(window.rem_size() * 30.)
@@ -1170,16 +1185,28 @@ impl CatalogueApp {
                         .children(failure),
                 )
                 .footer(
-                    h_flex().key_context(DIALOG_BUTTONS).justify_end().child(
-                        Button::new("backup-done")
-                            .label("Done")
-                            .disabled(busy)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    ),
+                    h_flex()
+                        .key_context(DIALOG_BUTTONS)
+                        .justify_end()
+                        .child(match stopping {
+                            Some(stopping) => Button::new("backup-cancel")
+                                .label("Cancel")
+                                .disabled(stopping)
+                                .on_click(move |_, window, cx| {
+                                    cancel.update(cx, |app, _| app.cancel_backup(window))
+                                }),
+                            None => Button::new("backup-done")
+                                .label("Done")
+                                .disabled(busy)
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        }),
                 )
                 .on_ok(|_, _, _| false)
-                .on_cancel(move |_, _, cx| {
-                    !escape.read(cx).backup.as_ref().is_some_and(Backup::busy)
+                .on_cancel(move |_, window, cx| {
+                    escape.update(cx, |app, _| {
+                        app.cancel_backup(window);
+                        !app.backup.as_ref().is_some_and(Backup::busy)
+                    })
                 })
         });
     }
@@ -1188,6 +1215,15 @@ impl CatalogueApp {
         self.backup = backup;
         // The dialog is drawn with the window, not with this view.
         window.refresh();
+    }
+
+    /// Asks a backup being saved to stop. The dialog waits until it has, because the library is in use
+    /// until then.
+    fn cancel_backup(&self, window: &mut Window) {
+        if let Some(Backup::Saving(cancel)) = &self.backup {
+            cancel.store(true, Ordering::SeqCst);
+            window.refresh();
+        }
     }
 
     /// Asks where to save a backup, then saves it. Closing the panel changes nothing.
@@ -1210,16 +1246,19 @@ impl CatalogueApp {
     }
 
     fn save_backup(&mut self, to: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_backup(Some(Backup::Saving), window);
+        let cancel = Arc::<AtomicBool>::default();
+        self.set_backup(Some(Backup::Saving(cancel.clone())), window);
         let place = crate::logging::shorten_home(&to.display().to_string());
-        let saving = self
-            .table
-            .update(cx, |table, cx| table.delegate().back_up(to, cx));
+        let saving = self.table.update(cx, |table, cx| {
+            table.delegate().back_up(to, cancel.into(), cx)
+        });
         cx.spawn_in(window, async move |this, cx| {
             let saved = saving.await;
             let _ = this.update_in(cx, |app, window, _| {
                 let state = match saved {
+                    // A cancel that came too late: the file is there, so say so.
                     Ok(()) => Backup::Saved(place),
+                    Err(scanner_storage::StorageError::Cancelled) => Backup::Cancelled,
                     Err(e) => Backup::Failed(backup::failure(&e)),
                 };
                 app.set_backup(Some(state), window);
@@ -6822,10 +6861,10 @@ mod tests {
                 window.find("backup-status").label(),
                 Some("Saving and checking the backup…")
             );
-            for id in ["backup-create", "backup-restore", "backup-done", "close"] {
+            assert!(window.try_find("backup-done").is_none());
+            for id in ["backup-create", "backup-restore"] {
                 window.click(id, cx);
             }
-            window.press("escape", cx);
             window.render_frame(cx);
             assert!(window.try_find("backup-title").is_some());
             assert!(app.read(cx).import.is_none(), "no restore meanwhile");
@@ -6841,6 +6880,89 @@ mod tests {
         turn(cx, handle, |window, _| {
             assert!(window.try_find("backup-title").is_none());
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_backup_can_be_cancelled_and_leaves_no_file(cx: &mut TestAppContext) {
+        let (tmp, data, _) = own_library();
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        let folder = tmp.path().join("to");
+        std::fs::create_dir(&folder).unwrap();
+        let to = folder.join("b.sqlite");
+        for way in ["backup-cancel", "close", "escape"] {
+            cx.update_window(handle.into(), |_, window, cx| {
+                app.update(cx, |app, cx| app.save_backup(to.clone(), window, cx));
+                window.render_frame(cx);
+                match way {
+                    "escape" => window.press(way, cx),
+                    id => window.click(id, cx),
+                }
+                window.render_frame(cx);
+                // The library is still in use, so nothing else can start yet.
+                assert_eq!(
+                    window.find("backup-status").label(),
+                    Some("Stopping the backup…"),
+                    "{way}"
+                );
+                for id in ["backup-create", "backup-restore", "backup-cancel"] {
+                    assert_eq!(window.find(id).disabled(), Some(true), "{way}: {id}");
+                }
+            })
+            .unwrap();
+            cx.run_until_parked();
+            turn(cx, handle, |window, _| {
+                assert_eq!(
+                    window.find("backup-status").label(),
+                    Some("The backup was cancelled. Nothing was saved."),
+                    "{way}"
+                );
+                assert!(window.try_find("backup-error").is_none());
+            });
+            assert!(names(&folder).is_empty(), "{way}");
+        }
+        assert!(log.own_lines().contains(
+            &"INFO rusty_media_scanner::collection_table: the backup was cancelled".into()
+        ));
+        assert!(!log.text().contains("ERROR"), "{}", log.text());
+        // The next one isn't stopped by the last one's flag.
+        back_up(cx, handle, Some(&to));
+        turn(cx, handle, |window, cx| {
+            let said = window.find("backup-status").label().unwrap().to_string();
+            assert!(said.starts_with("Backup saved at "), "{said}");
+            window.click("backup-done", cx);
+        });
+        assert_eq!(names(&folder), ["b.sqlite"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_cancel_that_comes_too_late_says_that_the_backup_was_saved(cx: &mut TestAppContext) {
+        let (tmp, data, _) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        let to = tmp.path().join("b.sqlite");
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| app.save_backup(to.clone(), window, cx));
+        })
+        .unwrap();
+        // The saving runs, but the window hasn't heard yet.
+        while !to.exists() {
+            assert!(cx.executor().tick(), "it never saved");
+        }
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("backup-cancel", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            let said = window.find("backup-status").label().unwrap().to_string();
+            assert!(said.starts_with("Backup saved at "), "{said}");
+        });
+        assert!(to.exists());
     }
 
     #[gpui_kit::test]
@@ -7043,6 +7165,51 @@ mod tests {
         });
         turn(cx, handle, |window, _| {
             assert!(window.try_find("detail-title").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_backup_is_cancelled_from_the_keyboard_and_the_dialog_still_takes_keys(
+        cx: &mut TestAppContext,
+    ) {
+        let (tmp, data, _) = own_library();
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-backup", cx));
+        let to = tmp.path().join("b.sqlite");
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| app.save_backup(to.clone(), window, cx));
+            window.render_frame(cx);
+            tab_to(window, "backup-cancel", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!to.exists());
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                window.find("backup-status").label(),
+                Some("The backup was cancelled. Nothing was saved.")
+            );
+            tab_to(window, "backup-done", cx);
+            window.press("escape", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("backup-title").is_none());
+            window.click("open-backup", cx);
+        });
+        // And with no Tab in between.
+        cx.update_window(handle.into(), |_, window, cx| {
+            app.update(cx, |app, cx| app.save_backup(to.clone(), window, cx));
+            window.render_frame(cx);
+            tab_to(window, "backup-cancel", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.press("escape", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("backup-title").is_none());
         });
     }
 
