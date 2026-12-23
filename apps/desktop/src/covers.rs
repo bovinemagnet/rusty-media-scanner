@@ -342,8 +342,8 @@ fn load(
 }
 
 /// The address to ask. Plain HTTP becomes HTTPS, because Google Books' covers are stored with plain
-/// addresses and are there over HTTPS too. Anything else is `None`, and so is an address with a
-/// port, or a name and password, in it.
+/// addresses and are there over HTTPS too. Anything else is `None`, and so is an address that gives a
+/// number in place of a name, or that has a port, or a name and password, in it.
 fn https(stored: &str) -> Option<String> {
     let mut address = url::Url::parse(stored.trim()).ok()?;
     if address.scheme() == "http" {
@@ -351,7 +351,7 @@ fn https(stored: &str) -> Option<String> {
     }
     let plain = address.username().is_empty() && address.password().is_none();
     let usual = plain && address.port().is_none();
-    (address.scheme() == "https" && address.has_host() && usual).then(|| address.into())
+    (address.scheme() == "https" && address.domain().is_some() && usual).then(|| address.into())
 }
 
 /// Decodes a cover, made smaller if it is taller than `height`.
@@ -539,21 +539,24 @@ impl Resolver for Public {
 fn is_public(address: IpAddr) -> bool {
     match address.to_canonical() {
         IpAddr::V4(address) => {
-            let [first, second, ..] = address.octets();
-            !(first == 0
-                || address.is_loopback()
+            !(address.is_loopback()
                 || address.is_private()
                 || address.is_link_local()
-                || address.is_multicast()
-                || address.is_broadcast()
-                // Shared by a provider's customers, and by private networks such as Tailscale's.
-                || (first == 100 && second & 0xc0 == 64))
+                || match address.octets() {
+                    // "This network", protocol assignments, multicast and reserved.
+                    [0 | 224.., ..] | [192, 0, 0, _] => true,
+                    // Shared by a provider's customers, and by private networks such as Tailscale's.
+                    [100, second, ..] => second & 0xc0 == 64,
+                    _ => false,
+                })
         }
         IpAddr::V6(address) => match address.segments() {
             // NAT64: the last part is the IPv4 address it leads to.
             [0x64, 0xff9b, 0, 0, 0, 0, high, low] => is_public(IpAddr::V4(Ipv4Addr::from(
                 (u32::from(high) << 16) | u32::from(low),
             ))),
+            // Teredo and 6to4 lead to an IPv4 address too, and nobody's cover service uses them.
+            [0x2001, 0, ..] | [0x2002, ..] => false,
             [first, ..] => first & 0xe000 == 0x2000,
         },
     }
@@ -628,7 +631,9 @@ pub mod tests {
                 " HTTPS://Example.org/a.jpg ",
                 Some("https://example.org/a.jpg"),
             ),
-            // Every service is on the usual port.
+            // Every service has a name, and is on the usual port.
+            ("https://93.184.216.34/a.jpg", None),
+            ("http://[2606:4700::1]/a.jpg", None),
             ("https://example.org:8443/a.jpg", None),
             // HTTPS wouldn't be on the port that plain HTTP is.
             ("http://example.org:8080/a.jpg", None),
@@ -692,6 +697,14 @@ pub mod tests {
             ("fe80::1", false),
             ("fd00::1", false),
             ("ff02::1", false),
+            ("192.0.0.8", false),
+            ("240.0.0.1", false),
+            // Some VPN tools answer for every name with one of these.
+            ("198.18.0.7", true),
+            // IPv4 addresses inside others: 6to4 and Teredo.
+            ("2002:c0a8:101::1", false),
+            ("2001:0:4136:e378::1", false),
+            ("2001:4860:4860::8888", true),
             ("::ffff:192.168.1.1", false),
             ("::ffff:104.16.61.155", true),
             // A network that reaches IPv4 through IPv6 (NAT64).
