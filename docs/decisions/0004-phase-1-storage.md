@@ -150,7 +150,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
 
 13. **Import controls, a full disk and logging (P1.3, P1.5, P1.1).**
     - **Controls.** `import_snapshot_with` takes `ImportOptions`:
-      - `cancel` is checked after each table;
+      - `cancel` is checked after each table (since 2026-12-23 throughout, and by a restore too: record 0005 item 21);
       - `progress` is called once per table (19 calls, so it's bounded);
       - `page_limit` is a test hook that sets `max_page_count`, giving a real `SQLITE_FULL`.
     - **Failures.** A full disk becomes `ImportError::DiskFull`. Any failure after the staging file exists removes the partial file and its journal, so the workspace can be reused. That includes the last steps: the second checksum check and the report are done before the rename to `staging.sqlite`, and each has its own test. Removing the cleanup makes five tests fail.
