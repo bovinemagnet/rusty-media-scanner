@@ -18,6 +18,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -351,6 +353,11 @@ REMEMBERED_STEPS = [
     ("wait 700", None),
     ("quit", None),
 ]
+SLOW_SAVE_STEPS = [
+    ("wait 1500", None),
+    ("click id:view-grid", None),
+    ("quit", None),
+]
 # A resize, so that the place is saved as the window now reports it.
 PLACED_STEPS = [
     ("wait 1000", None),
@@ -403,6 +410,8 @@ def drive(steps, *args, home=None, choose=None, save=None):
     run = subprocess.run([str(ROOT / "target/debug/rusty-media-scanner"), *args], input=script, capture_output=True, text=True, env=env, timeout=180)
     replies = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
     failures = []
+    if "timed out waiting on app_will_quit" in run.stderr:
+        failures.append("the app quit before it had finished: GPUI waits only 200 ms")
     for index, (command, expected) in enumerate(steps):
         reply = replies[index] if index < len(replies) else None
         if reply is None or not reply.get("ok"):
@@ -582,7 +591,8 @@ def check_remembered():
         first = saved()
         chosen = {"window_width": 900, "window_height": 620, "collection_view_mode": "grid", "text_scale_factor": 1.1}
         if {key: first[key] for key in chosen} != chosen:
-            return count, failures + [f"settings after the first run: expected {chosen}, got {first}"]
+            log = data / "logs" / "rusty-media-scanner.log"
+            return count, failures + [f"settings after the first run: expected {chosen}, got {first}; the log: {log.read_text() if log.exists() else None}"]
         before = file.read_bytes()
         steps, failed = drive(REMEMBERED_STEPS, "--data-dir", str(data), home=home)
         count, failures = count + steps, failures + failed
@@ -595,8 +605,51 @@ def check_remembered():
         steps, failed = drive(PLACED_STEPS, "--data-dir", str(data), home=home)
         placed, expected = saved(), dict(first, window_x=40, window_y=45, window_width=910)
         if placed != expected:
-            failed.append(f"the window's place: expected {expected}, got {placed}")
+            failed.append(f"the window's place (GPUI finds no display while they are all asleep): expected {expected}, got {placed}")
         return count + steps, failures + failed
+
+
+def check_slow_save():
+    """Quitting waits for the settings, however slow the disk is."""
+    with tempfile.TemporaryDirectory() as home:
+        data = Path(home) / "data"
+        file, log = data / "settings.json", data / "logs" / "rusty-media-scanner.log"
+        storage = ["cargo", "run", "--locked", "-q", "-p", "scanner-storage", "--bin", "rms-storage", "--"]
+        subprocess.run([*storage, "--data-dir", str(data), "add", "book", "Fixture"], cwd=ROOT, check=True, capture_output=True)
+
+        def slow_disk():
+            """A pipe in the settings' place, once they have been read at the start. Saving reads them
+            again, which takes half a second."""
+            end = time.monotonic() + 30
+            while not (log.exists() and "library opened" in log.read_text()):
+                if time.monotonic() > end:
+                    return
+                time.sleep(0.02)
+            os.mkfifo(file)
+            while time.monotonic() < end:
+                try:
+                    pipe = os.open(file, os.O_WRONLY | os.O_NONBLOCK)
+                except OSError:  # Nobody is reading yet.
+                    time.sleep(0.02)
+                    continue
+                time.sleep(0.5)
+                try:
+                    os.write(pipe, b'{"version": 1, "settings": {}}')
+                except BrokenPipeError:  # The app has gone.
+                    pass
+                os.close(pipe)
+                return
+
+        disk = threading.Thread(target=slow_disk)
+        disk.start()
+        count, failures = drive(SLOW_SAVE_STEPS, "--data-dir", str(data), home=home)
+        disk.join()
+        if not file.is_file():
+            return count, failures + ["quitting lost the view that was chosen just before"]
+        view = json.loads(file.read_text())["settings"].get("collection_view_mode")
+        if view != "grid":
+            failures.append(f"the view after a slow save: expected grid, got {view}")
+        return count, failures
 
 
 def picture(colour):
@@ -683,7 +736,7 @@ def main():
     # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
     # computer would make them unreliable.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import, check_backup, check_remembered, check_covers, check_quitting]))
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_quitting]))
     failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))
