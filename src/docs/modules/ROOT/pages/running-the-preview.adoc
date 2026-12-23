@@ -57,10 +57,14 @@ On macOS, the menu bar also has "Quit Rusty Media Scanner" in the application me
 ** The grid and the table share the same rows, search, filters, sort and selected item. Switching views or resizing the window keeps the selected item selected and in view.
 ** An empty result, or a library that cannot be opened, shows the same message in the grid as in the table.
 * *Detail panel:* the details of the selected item, including its description and demo artwork.
+Drag the line between the panel and the list to make the panel wider or narrower, from 240 to 600 pixels. It starts at 300, and a library <<remembered,remembers the width>>.
+When you resize the window, the panel keeps its width and the list takes the difference. In a small window the panel becomes narrower, so that the list keeps at least 300 pixels, and it gets its width back when there is room again.
 * *Status bar:* the number of matching items and how long the last query took.
 * *Help dialog:* opened by the "Help" button or F1. It repeats the demo-data notice and the shortcuts.
 * *Add-item dialog:* opened by the "Add item" button in the header, next to "Help". The dialog is titled "Add an item to the demo collection" and has Title and Barcode fields, with "Cancel" and "Add to demo collection" buttons. Focus starts in Title. If the title is empty, or the barcode is not an EAN-13, UPC-A, ISBN-13 or ISBN-10 by shape, the dialog shows an error and keeps what you typed. Spaces and hyphens in the barcode are ignored, an 11-digit UPC gets a leading zero, and check digits are not validated. A valid entry is added to the collection and selected, so the detail panel shows it. Any search or filter that would hide it is cleared. An ISBN is typed as Book and any other barcode as Unknown.
-* *Theme toggle:* the "Light / dark" button switches the colour theme.
+* *Theme menu:* the header button, labelled "Theme: System", "Theme: Light" or "Theme: Dark", opens a menu with System, Light and Dark, the same choices as MyMediaScanner.
+System is the default. It follows the computer's light or dark setting.
+On macOS the title bar matches. A library <<remembered,remembers the choice>>. The menu works in the demo too, but the demo remembers nothing.
 * *Text size:* a control in the sidebar, above "Demo workspace". It has a "Text size 100%" read-out and two buttons, "Smaller text" and "Larger text". Each press changes the size by 10%, between 100% and 160%, which is the same range as the Flutter app's text-scale setting. Text, table rows and dialogs grow with it. Changing the theme keeps the size. A library <<remembered,remembers the size>>. The demo starts at 100% each time.
 
 The window opens with 10,000 synthetic items.
@@ -300,12 +304,14 @@ Turning covers off keeps these files, so turning them on again doesn't ask for t
 [#remembered]
 == What is remembered
 
-A library keeps five things between launches:
+A library keeps seven things between launches:
 
 * the window's place;
 * the window's size;
 * the view, table or grid;
 * the text size;
+* the theme (`theme_brightness`: `system`, `light` or `dark`);
+* the detail panel's width (`detail_panel_width`, in pixels; unset until you drag the panel);
 * whether <<covers,covers>> are shown (`show_covers`).
 
 They are saved in `settings.json` in the library's folder, half a second after the last change, or at once when you quit.
@@ -333,7 +339,7 @@ The demo saves nothing, and neither does a library that couldn't be opened.
 Nothing is saved on the welcome screen either, but what you changed there is saved once you start, import or restore a library.
 
 If `settings.json` is from a newer version or can't be read, the library opens with the usual settings.
-A notice above the list says so, for example "The window's settings (settings.json in the library's folder) can't be read, so the usual ones are used, and changes to the window, the view, the text size and covers won't be kept. The file wasn't changed."
+A notice above the list says so, for example "The window's settings (settings.json in the library's folder) can't be read, so the usual ones are used, and changes to the window, the view, the text size, the theme, the detail panel's width and covers won't be kept. The file wasn't changed."
 Nothing is saved in that run.
 
 A <<backup,backup>> doesn't hold the settings, so restoring one leaves them alone.
@@ -440,6 +446,6 @@ Every item is generated on the fly and is clearly synthetic.
 Edits last only for the current session, and nothing is written to disk.
 This includes items added through the add-item dialog.
 Such an item shows "Added in this session (demo)" as its creator, and it is gone when you close the app.
-The demo also keeps nothing about the window: its place and size, the view and the text size <<remembered,are not saved>>.
+The demo also keeps nothing about the window: its place and size, the view, the text size, the theme and the detail panel's width <<remembered,are not saved>>.
 It opens at 1200 × 800, centred, at 100% text with the table.
 The demo never reads a MyMediaScanner database.
