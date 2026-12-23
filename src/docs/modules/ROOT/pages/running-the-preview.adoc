@@ -48,7 +48,7 @@ The first build downloads and compiles the dependencies, so it takes a while.
 ** A dragged column keeps its cells and its sort. Column widths grow with the text size, and changing the text size resets widths you dragged.
 ** MyMediaScanner sorts its own "Artist / Director" and "Format" headers by date added. Rusty Media Scanner sorts them by their own text.
 ** In the demo, items get synthetic dates, newest first in their generated order, and synthetic ratings.
-* *Grid:* two buttons beside the sort control, "Show as a grid" and "Show as a table", switch between a grid of cards and the table. The window starts with the table. MyMediaScanner starts with the grid, and the choice is not saved between sessions yet.
+* *Grid:* two buttons beside the sort control, "Show as a grid" and "Show as a table", switch between a grid of cards and the table. The table is shown until you press one of the two buttons, and a library <<remembered,remembers your choice>>. MyMediaScanner starts with the grid; here that waits for covers.
 ** A card shows a placeholder icon where the cover will go, the media type, the rating, the title (two lines at most) and the year. Covers are not shown yet.
 ** Cards are up to 200 px wide, and as many columns fit as the window allows, as in MyMediaScanner.
 ** The grid and the table share the same rows, search, filters, sort and selected item. Switching views or resizing the window keeps the selected item selected and in view.
@@ -58,7 +58,7 @@ The first build downloads and compiles the dependencies, so it takes a while.
 * *Help dialog:* opened by the "Help" button or F1. It repeats the demo-data notice and the shortcuts.
 * *Add-item dialog:* opened by the "Add item" button in the header, next to "Help". The dialog is titled "Add an item to the demo collection" and has Title and Barcode fields, with "Cancel" and "Add to demo collection" buttons. Focus starts in Title. If the title is empty, or the barcode is not an EAN-13, UPC-A, ISBN-13 or ISBN-10 by shape, the dialog shows an error and keeps what you typed. Spaces and hyphens in the barcode are ignored, an 11-digit UPC gets a leading zero, and check digits are not validated. A valid entry is added to the collection and selected, so the detail panel shows it. Any search or filter that would hide it is cleared. An ISBN is typed as Book and any other barcode as Unknown.
 * *Theme toggle:* the "Light / dark" button switches the colour theme.
-* *Text size:* a control in the sidebar, above "Demo workspace". It has a "Text size 100%" read-out and two buttons, "Smaller text" and "Larger text". Each press changes the size by 10%, between 100% and 160%, which is the same range as the Flutter app's text-scale setting. Text, table rows and dialogs grow with it. Changing the theme keeps the size. The size is not saved, so it returns to 100% when you restart the app.
+* *Text size:* a control in the sidebar, above "Demo workspace". It has a "Text size 100%" read-out and two buttons, "Smaller text" and "Larger text". Each press changes the size by 10%, between 100% and 160%, which is the same range as the Flutter app's text-scale setting. Text, table rows and dialogs grow with it. Changing the theme keeps the size. A library <<remembered,remembers the size>>. The demo starts at 100% each time.
 
 The window opens with 10,000 synthetic items.
 
@@ -262,6 +262,46 @@ It says this only while a library is open; on a first run or for a refused libra
 * If the library cannot be opened, the window shows the reason as an alert and the status bar says "Library unavailable".
 Demo rows are never shown in its place.
 
+[#remembered]
+== What is remembered
+
+A library keeps four things between launches:
+
+* the window's place;
+* the window's size;
+* the view, table or grid;
+* the text size.
+
+They are saved in `settings.json` in the library's folder, half a second after the last change, or at once when you quit.
+The other settings in that file keep their values.
+Just opening a library saves nothing.
+
+Resizing the window does not choose a view.
+Until you press "Show as a grid" or "Show as a table", no view is saved, and the table is shown.
+
+The first launch opens a 1200 × 800 window in the middle of the display, as MyMediaScanner does.
+The window can't be made smaller than 800 × 600, which is also MyMediaScanner's smallest.
+A saved size is limited to the display, but never below that minimum.
+
+The place is saved with the display it was on.
+If that display is not connected, the window opens centred on the main display at its saved size.
+If the display is there but the title bar couldn't be reached at the saved place, the window is centred on that display.
+
+These are not remembered:
+
+* full screen or a maximised window: the window comes back as it was before;
+* the column widths and order;
+* the sort, the search and the filters.
+
+The demo saves nothing, and neither does a library that couldn't be opened.
+Nothing is saved on the welcome screen either, but what you changed there is saved once you start, import or restore a library.
+
+If `settings.json` is from a newer version or can't be read, the library opens with the usual settings.
+A notice above the list says so, for example "The window's settings (settings.json in the library's folder) can't be read, so the usual ones are used, and changes to the window, the view and the text size won't be kept. The file wasn't changed."
+Nothing is saved in that run.
+
+A <<backup,backup>> doesn't hold the settings, so restoring one leaves them alone.
+
 == The log
 
 The app writes a log to standard error, which is the terminal you ran `cargo run` from.
@@ -281,6 +321,7 @@ The log records:
 * each backup saved and each backup restored, with counts only;
 * failures to open, read, search, add, edit, delete, restore, import or back up;
 * where a panic happened (file and line);
+* settings that couldn't be read or saved;
 * warnings and errors from GPUI and GPUI Kit.
 
 The log does not hold titles, barcodes, search text or other values from your library, secrets, or an error's full message.
@@ -356,6 +397,6 @@ Every item is generated on the fly and is clearly synthetic.
 Edits last only for the current session, and nothing is written to disk.
 This includes items added through the add-item dialog.
 Such an item shows "Added in this session (demo)" as its creator, and it is gone when you close the app.
-The text size is also a session setting.
-It is not saved.
+The demo also keeps nothing about the window: its place and size, the view and the text size <<remembered,are not saved>>.
+It opens at 1200 × 800, centred, at 100% text with the table.
 The demo never reads a MyMediaScanner database.

@@ -344,6 +344,7 @@ REMEMBERED_STEPS = [
     ("wait 1000", None),
     ("windows", {"width": 1000, "height": 700}),
     ("find id:text-size", {"label": "Text size 110%"}),
+    ("find id:grid", {"visible": True}),
     ("screenshot {shots}/remembered.png", None),
     ("wait 700", None),
     ("quit", None),

@@ -90,6 +90,19 @@ The library-mode tests cover these cases:
 * `a_library_that_cannot_be_opened_is_logged_without_its_folder` checks that the log says the library could not be opened, and does not name the folder.
 * `deleting_far_down_a_long_list_keeps_your_place` checks that a delete keeps the list where it was, in both views, and that a new search starts at the top.
 
+These tests cover what the window keeps between launches:
+
+* `the_view_the_text_size_and_the_window_are_as_you_left_them` checks that opening saves nothing, and that the view, the text size and the window size are saved and used by the next launch, with the column widths fitting the text.
+* `saving_one_thing_chooses_no_view_and_keeps_the_other_settings` checks that a resize saves no view and keeps the other settings' values.
+* `the_window_opens_on_the_display_it_was_on_or_in_the_middle_of_the_main_one` checks a second display, and the same display once it is gone.
+* `resizing_is_saved_once_it_stops_and_full_screen_is_not` checks the save delay and full screen.
+* `quitting_saves_what_was_just_changed` and `closing_the_window_loses_nothing` check that a recent change is not lost.
+* `the_demo_and_the_welcome_screen_save_nothing` checks that neither writes anything, and that starting a library then saves what was set on the welcome screen.
+* `a_library_that_did_not_open_gets_no_settings` checks that nothing is written beside a damaged library.
+* `a_settings_file_it_cannot_read_is_left_alone_and_the_window_says_so` checks a newer and a damaged file: the notice, the file unchanged and one log line.
+
+The unit tests in `remembered.rs` check where a window opens on a display, and that a saved size fits the display and the 800 × 600 minimum.
+
 The UI tests capture the log of their own thread with `logging::tests::capture()`.
 The unit tests in `logging.rs` check that the app logs from `info` and everything else from `warn`, that an event stays on one line and hides the home folder and a `Secret`, that a panic is logged by its place only, that the file is kept between runs and its size is limited, and that a log that can't be written is given up quietly.
 
@@ -242,7 +255,7 @@ It builds the debug app with the desktop crate's `driver` feature, which forward
 It then runs the app with the environment variable `GPUI_KIT_DRIVER=stdin` and sends one line-protocol command per step: find, key, type, click, wait, screenshot and quit.
 It checks each JSON reply against the expected accessibility facts: role, label, value and focused state.
 
-The script makes five runs, two at a time, because the steps wait for fixed times. They cover these behaviours:
+The script makes six runs, two at a time, because the steps wait for fixed times. They cover these behaviours:
 
 * Switching to the grid, moving in it with the arrow keys, scrolling it with the wheel, and switching back to the table with the selection kept.
 * ⌘F focuses the search input.
@@ -257,6 +270,7 @@ The script makes five runs, two at a time, because the steps wait for fixed time
 * The demo runs with `--demo`. A plain launch runs twice with `HOME` pointed at a temporary folder: the welcome screen, "Start an empty library", the files and log it makes, and then a second launch straight into the library.
 * A first run imports a backup: cancelled once, then done, then done again over the library it made. The script checks that the backup is unchanged, that `previous/` holds one library, that `work/` holds only the two reports, and what the log says.
 * A library is backed up from the window, changed and restored. The same backup is then restored on a first run and over a damaged library. The script checks that a second backup to the same name is refused, that the backup is unchanged by restoring, that `previous/` keeps the replaced and the damaged libraries, and what the log says.
+* The window is relaunched on the same folder, so that its size and place don't creep. The first launch starts an empty library, resizes to 1000 × 700, chooses the grid and larger text, and quits at once; the script checks the saved settings. The second launch checks the window size, the grid and the 110% text, and the script checks that the file is byte for byte unchanged. The script then writes a new position into the file, and the third launch resizes the window; the saved position must be kept with the new width.
 * The system clipboard works in both directions.
 The script puts a marker on the macOS pasteboard, and pasting it with ⌘V shows it in the search field.
 It then copies text from the search field with ⌘C, and the macOS pasteboard holds that text.
@@ -276,7 +290,8 @@ It does not take focus or move the pointer.
 It runs the real window and renderer in the background, but dispatches input through GPUI itself, not through macOS events.
 Input goes through GPUI, so the script does not exercise macOS keyboard delivery, the OS input method or VoiceOver, and those remain manual checks, as do the system file panels.
 The system clipboard is real, because the app reads and writes the macOS pasteboard even under the driver.
-The script saves your clipboard text before the run and restores it afterwards.
+The script saves your clipboard text before the run and restores it afterwards, if the clipboard still holds one of the script's own two texts.
+If you copied something else meanwhile, it is left alone, and the check fails and asks you to run it again.
 Only plain text is restored, so an image or file on the clipboard is lost when the script runs.
 
 In continuous integration, the script runs as a non-blocking step in the macOS job.
@@ -293,6 +308,7 @@ python3 tests/performance/measure.py [--json FILE] [--any-load]
 It builds the app with the desktop crate's `measure` feature, into `target/measure`, so the ordinary release build is left as it was.
 The build uses `--offline`, so fetch the dependencies first.
 It makes libraries of 10,000 and 100,000 made-up items in a temporary folder, and prints its figures as JSON.
+Each library gets a `settings.json` with a 1536 × 1096 window, so a measured launch includes reading the settings.
 `--json FILE` also writes them to a file.
 
 At both sizes it measures:
