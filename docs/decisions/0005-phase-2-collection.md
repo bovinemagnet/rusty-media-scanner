@@ -204,6 +204,15 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **The launch is no slower** (N02, measured again on 2026-12-23 with a settings file to read, at the same window size; `tests/performance/results/2026-12-23-m4-pro-remembered.json`). With 10,000 items: launch median 194 ms (192 ms before) and p95 211 ms (194 ms before), search p95 19 ms, every scrolling frame within budget, peak RSS 136 MiB. With 100,000 items that run was slower, at a median of 448 ms (332 ms before), and a typed word's result took up to 167 ms. The build before this change and this one, launched in turn 12 times each on one such library, both had a median of 331 ms, so other work on the computer is the likely cause, not this change.
    - **Limits:** the split between the list and the details, the column widths and order, and the sort aren't kept (MyMediaScanner keeps the split). If a save fails, the log says so and the change isn't tried again. Dragging a window from one display to another, and Windows and Linux windows, haven't been tried.
 
+21. **Cancelling an import or a restore stops the work itself (P2.5, third slice, N06).** The dialog closes at once, but the reading behind it goes on until it next looks at its cancel flag. Until now an import looked only between copying one table and the next, and a restore only when it had finished.
+   - **The rules were written before any figure was seen** (2026-12-23):
+     - **What is timed:** from the flag being set to `import::read` returning, with its workspace removed. That is later than what you see, and it is what a second import has to wait for.
+     - **How:** a release build runs each job once for its length, then forty times more, cancelled at evenly spaced points. The worst time counts, not a percentile.
+     - **On what:** a backup in MyMediaScanner's format, and one of this app's own at schema 1, which a restore has to bring up to date first. Both hold made-up items, so they give times, not evidence of compatibility.
+     - **Both sizes decide,** 10,000 and 100,000 items, unlike item 19: a job is long because the library is large. N06 names no size, so this is for the owner to confirm.
+     - **Change the code only if** the worst time is over 1 s at either size, and then so that the time doesn't grow with the library.
+     - The swap stays a boundary: it can't be cancelled (item 17). A backup has no Cancel (item 18), so N06 doesn't judge it here; its length is recorded.
+
 ## Consequences and tests
 
 - **Storage:** `summaries_are_the_owned_live_items_read_for_the_collection_view` checks the fixture's 6 owned live items (the soft-deleted and wishlist items absent, an unknown ownership status kept), the Unicode title, the creator, `dvd` read as Unknown, nulls read as empty, and an out-of-range year.
