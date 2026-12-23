@@ -557,6 +557,7 @@ impl CatalogueApp {
         let panel = v_flex().size_full().p_5().gap_4();
         let cover = self.selected_cover(cx).map(|address| {
             covers::picture(
+                "detail-cover-picture",
                 self.covers.read(cx).get(&address),
                 ObjectFit::Contain,
                 px(0.),
@@ -7734,6 +7735,39 @@ mod tests {
             .advance_clock(std::time::Duration::from_millis(600));
         cx.run_until_parked();
         turn(cx, handle, |_, _| {});
+    }
+
+    #[gpui_kit::test]
+    fn a_cover_of_any_shape_fills_its_space_and_leaves_the_text_free(cx: &mut TestAppContext) {
+        for (width, height) in [(300, 450), (400, 400), (120, 900), (900, 200)] {
+            let library = imported_library();
+            let data = with_covers(&library);
+            let (handle, app) = mount_source(cx, Source::Library(data));
+            answer(cx, &app, move |_| {
+                Ok(covers::tests::picture(width, height, [200, 60, 20]))
+            });
+            cx.run_until_parked();
+            turn(cx, handle, |window, cx| window.click("view-grid", cx));
+            turn(cx, handle, |window, cx| window.click(("card", 0usize), cx));
+            turn_covers(cx, handle);
+            turn(cx, handle, |window, _| {
+                let shape = format!("{width} × {height}");
+                for ix in 0..6usize {
+                    let card = window.find(("card", ix)).bounds();
+                    let cover = window.find(("cover", ix)).bounds();
+                    let text = window.find(("card-text", ix)).bounds();
+                    assert_eq!(cover.origin, card.origin + point(px(2.), px(2.)), "{shape}");
+                    assert_eq!(cover.size.width, card.size.width - px(4.), "{shape}");
+                    let gap = text.top() - cover.bottom();
+                    assert!(gap.abs() < px(1.), "{shape}: {gap:?} above the text");
+                }
+                assert_eq!(
+                    window.find("detail-cover-picture").bounds(),
+                    window.find("detail-cover").bounds(),
+                    "{shape}"
+                );
+            });
+        }
     }
 
     #[gpui_kit::test]
