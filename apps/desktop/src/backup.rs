@@ -1,6 +1,9 @@
 //! Saving a backup of the library from the window: its steps, the name it suggests and why one couldn't
 //! be saved. The dialog is in `app`; restoring one is in `import`.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use jiff::tz::TimeZone;
 use scanner_storage::StorageError;
 
@@ -10,7 +13,9 @@ use crate::collection_table::{Failure, local_time};
 pub enum Backup {
     /// The save panel is open.
     Choosing,
-    Saving,
+    /// Until it is saved, or has stopped after its flag was set.
+    Saving(Arc<AtomicBool>),
+    Cancelled,
     /// Where it was saved, with the home folder as `~`.
     Saved(String),
     Failed(Failure),
@@ -19,7 +24,7 @@ pub enum Backup {
 impl Backup {
     /// Until it is done the dialog stays, and nothing else can start.
     pub fn busy(&self) -> bool {
-        matches!(self, Backup::Choosing | Backup::Saving)
+        matches!(self, Backup::Choosing | Backup::Saving(_))
     }
 }
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Measures PRD N02-N06 in the real window of a release build (macOS desktop session).
 
-    python3 tests/performance/measure.py [--json FILE] [--any-load]
+    python3 tests/performance/measure.py [--json FILE] [--any-load] [--only JOB]
 
 It makes libraries of 10,000 and 100,000 made-up items in a temporary folder, opens the window on
 them and prints the figures. Leave the computer alone meanwhile, with the window in view. Nothing
 runs side by side, because that would change the times. The rules for reading the figures are in
-docs/decisions/0005-phase-2-collection.md, items 19 and 21.
+docs/decisions/0005-phase-2-collection.md, items 19, 21 and 22.
 """
 
 import argparse
@@ -27,6 +27,9 @@ ROOT = Path(__file__).resolve().parents[2]
 FRAME_US = 1_000_000 / 60
 LAUNCHES = 20
 CANCELLED = 40
+SCROLLS = ("scroll table 60", "scroll table 1500", "scroll grid 60", "scroll grid 1500")
+CANCELS = ("cancel import", "cancel restore", "cancel backup")
+JOBS = ("launch", *SCROLLS, "search", *CANCELS)
 
 
 def percentile(samples, percent):
@@ -83,10 +86,10 @@ def check_found(report):
 
 
 def cancel_result(report):
-    """N06: the longest that a reading went on once it was cancelled, and how far in that was."""
+    """N06: the longest that a job went on once it was cancelled, and how far in that was."""
     late = [(late, at) for late, at in zip(report["late_us"], report["at_us"], strict=True)
             if late is not None]
-    # Near its end a reading may finish first; anywhere else that would leave a part untried.
+    # Near its end a job may finish first; anywhere else that would leave a part untried.
     assert len(late) >= 0.9 * len(report["at_us"]), f"only {len(late)} were cancelled"
     worst, at = max(late)
     return {
@@ -121,7 +124,11 @@ def main():
     options = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     options.add_argument("--json", type=Path, help="also write the figures here")
     options.add_argument("--any-load", action="store_true", help="measure on a busy computer")
-    options = options.parse_args()
+    options.add_argument("--only", default="", metavar="JOB",
+                         help='only the jobs with this in their name, such as "cancel backup"')
+    parser, options = options, options.parse_args()
+    if not any(options.only in job for job in JOBS):
+        parser.error(f"no job has {options.only!r} in its name: {', '.join(JOBS)}")
 
     target = ROOT / "target"
     # Its own folder: the ordinary release build stays as it was.
@@ -164,7 +171,7 @@ def main():
         if idle < 75 and not options.any_load:
             sys.exit(f"the computer is busy ({idle}% idle); try again later, or use --any-load")
         for count, folder in libraries.items():
-            figures[str(count)] = measure(binary, folder, count)
+            figures[str(count)] = measure(binary, folder, count, options.only)
     print(json.dumps(figures, indent=2))
     if options.json:
         options.json.write_text(json.dumps(figures, indent=2) + "\n")
@@ -174,35 +181,38 @@ def main():
         sys.exit("not a valid run: " + "; ".join(void))
 
 
-def measure(binary, folder, count):
+def measure(binary, folder, count, only=""):
     result = {}
-    launches, peaks = [], []
-    # The first launch reads the new files; it is not one of the sample.
-    for ix in range(LAUNCHES + 1 if count == 10_000 else 6):
-        report, started, peak = app(binary, folder, "launch")
-        assert report["rows"] == count, report
-        if ix:
-            launches.append((report["usable_at"] - started) * 1_000_000)
-            peaks.append(peak)
-    result["window"], result["active"] = report["window"], report["active"]
-    result["launch_ms"] = spread(launches)
-    result["launch_peak_mib"] = max(peaks, key=lambda peak: peak["rss"])
+    if only in "launch":
+        launches, peaks = [], []
+        # The first launch reads the new files; it is not one of the sample.
+        for ix in range(LAUNCHES + 1 if count == 10_000 else 6):
+            report, started, peak = app(binary, folder, "launch")
+            assert report["rows"] == count, report
+            if ix:
+                launches.append((report["usable_at"] - started) * 1_000_000)
+                peaks.append(peak)
+        result["window"], result["active"] = report["window"], report["active"]
+        result["launch_ms"] = spread(launches)
+        result["launch_peak_mib"] = max(peaks, key=lambda peak: peak["rss"])
     # 60 pixels a frame is a brisk scroll; 1,500 replaces most of the window every frame.
-    for job in ("scroll table 60", "scroll table 1500", "scroll grid 60", "scroll grid 1500"):
-        if count == 10_000:
+    for job in SCROLLS:
+        if only in job and count == 10_000:
             report, _, peak = app(binary, folder, job)
             result[job] = scroll_result(report) | {"peak_mib": peak}
-    report, _, peak = app(binary, folder, "search")
-    check_found(report)
-    every = [us for times in report["results"].values() for us in times]
-    result["search_ms"] = {"all": spread(every)} | {
-        name: spread(times) for name, times in report["results"].items()
-    }
-    result["typed_ms"] = spread(report["typed_us"])
-    result["search_peak_mib"] = peak
-    for job in ("cancel import", "cancel restore"):
-        report, _, peak = app(binary, folder, f"{job} {CANCELLED}")
-        result[job] = cancel_result(report) | {"peak_mib": peak}
+    if only in "search":
+        report, _, peak = app(binary, folder, "search")
+        check_found(report)
+        every = [us for times in report["results"].values() for us in times]
+        result["search_ms"] = {"all": spread(every)} | {
+            name: spread(times) for name, times in report["results"].items()
+        }
+        result["typed_ms"] = spread(report["typed_us"])
+        result["search_peak_mib"] = peak
+    for job in CANCELS:
+        if only in job:
+            report, _, peak = app(binary, folder, f"{job} {CANCELLED}")
+            result[job] = cancel_result(report) | {"peak_mib": peak}
     return result
 
 

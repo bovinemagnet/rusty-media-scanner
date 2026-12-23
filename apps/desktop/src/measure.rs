@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui_kit::profiler::{FrameEvent, FrameTiming, FrameTimingCollector, set_trace_enabled};
 use gpui_kit::*;
 use scanner_domain::catalogue::{MediaType, SortField};
-use scanner_storage::{Cancel, ImportError};
+use scanner_storage::{BackupOptions, Cancel, Database, ImportError, StorageError, backup_to_with};
 
 use super::CatalogueApp;
 use crate::collection_table::{CollectionRows, Source};
@@ -29,9 +29,17 @@ pub enum Job {
     Scroll { grid: bool, step: f32 },
     /// Runs the searches, filters and sorts, then types a word.
     Search,
-    /// Reads the made-up backup beside the library again and again, cancelled a little later each time,
-    /// at this many points.
-    Cancel { kind: Kind, points: u32 },
+    /// Does this again and again, cancelled a little later each time, at this many points.
+    Cancel { work: Work, points: u32 },
+}
+
+/// A long job that can be cancelled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Work {
+    /// Reading the made-up backup beside the library, to import or restore it.
+    Read(Kind),
+    /// Backing up the open library.
+    Backup,
 }
 
 impl Job {
@@ -49,9 +57,10 @@ impl Job {
             },
             "search" => Job::Search,
             "cancel" => Job::Cancel {
-                kind: match words.next()? {
-                    "import" => Kind::Import,
-                    "restore" => Kind::Restore,
+                work: match words.next()? {
+                    "import" => Work::Read(Kind::Import),
+                    "restore" => Work::Read(Kind::Restore),
+                    "backup" => Work::Backup,
                     _ => return None,
                 },
                 points: words.next()?.parse().ok()?,
@@ -155,17 +164,27 @@ impl Run {
             Job::Launch => {}
             Job::Scroll { grid, step } => report += &self.scroll(grid, step, cx).await,
             Job::Search => report += &self.search(cx).await,
-            Job::Cancel { kind, points } => {
-                let source = self.update(cx, |app, _, cx| {
-                    app.table.read(cx).delegate().source.clone()
+            Job::Cancel { work, points } => {
+                let (source, database) = self.update(cx, |app, _, cx| {
+                    let data = app.table.read(cx).delegate();
+                    (data.source.clone(), data.database.clone())
                 });
-                let Source::Library(folder) = source else {
-                    panic!("only a library can be replaced");
+                let (Source::Library(folder), Some(database)) = (source, database) else {
+                    panic!("only for a library");
                 };
                 // Where the app reads one too.
                 let sweep = cx.background_executor();
                 report += &sweep
-                    .spawn(async move { cancel(kind, points, &folder) })
+                    .spawn(async move {
+                        match work {
+                            Work::Read(kind) => {
+                                cancel(points, |stamp, cancel| read(kind, &folder, stamp, cancel))
+                            }
+                            Work::Backup => {
+                                cancel(points, |_, cancel| back_up(&database, &folder, cancel))
+                            }
+                        }
+                    })
                     .await;
             }
         }
@@ -354,49 +373,80 @@ impl CatalogueApp {
     }
 }
 
-/// How long a reading goes on once it is cancelled, at points spread evenly over its length:
-/// `null` where it had finished first. Blocks.
-fn cancel(kind: Kind, points: u32, folder: &Path) -> String {
+/// Removes what a finished job made. A cancelled one has nothing to remove, so it gives `None`.
+type Tidy = Option<Box<dyn FnOnce()>>;
+
+fn read(kind: Kind, folder: &Path, stamp: i64, cancel: &Cancel) -> Tidy {
     let backup = folder.join(match kind {
         Kind::Import => "import.sqlite",
         Kind::Restore => "restore.sqlite",
     });
-    let read = |stamp, cancel: &Cancel| import::read(kind, folder, &backup, stamp, cancel);
+    match import::read(kind, folder, &backup, stamp, cancel) {
+        Ok(staged) => Some(Box::new(move || staged.discard())),
+        Err(ImportError::Cancelled) => {
+            assert!(!folder.join("work").exists(), "something was left behind");
+            None
+        }
+        Err(e) => panic!("{e}"),
+    }
+}
+
+fn back_up(library: &Database, folder: &Path, cancel: &Cancel) -> Tidy {
+    let to = folder.join("measured.sqlite");
+    let options = BackupOptions {
+        cancel: cancel.clone(),
+        ..Default::default()
+    };
+    let dest = to.clone();
+    match library.call(move |conn| backup_to_with(conn, &dest, &options)) {
+        Ok(_) => Some(Box::new(move || {
+            std::fs::remove_file(to).expect("it was saved")
+        })),
+        Err(StorageError::Cancelled) => {
+            let left = [to.clone(), to.with_extension("sqlite.partial")];
+            assert!(!left.iter().any(|file| file.exists()), "a file was left");
+            None
+        }
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// How long a job goes on once it is cancelled, at points spread evenly over its length: `null` where
+/// it had finished first. Blocks.
+fn cancel(points: u32, job: impl Fn(i64, &Cancel) -> Tidy) -> String {
     let mut whole = Duration::ZERO;
     // The first only brings the files into the system's cache, where the others find them.
     for _ in 0..2 {
         let start = Instant::now();
-        let staged = read(0, &Cancel::default()).unwrap_or_else(|e| panic!("{e}"));
+        let tidy = job(0, &Cancel::default()).expect("nobody cancelled it");
         whole = start.elapsed();
-        staged.discard();
+        tidy();
     }
     let (mut at, mut late) = (Vec::new(), Vec::new());
     for ix in 0..points {
         let after = whole * ix / points;
         let flag = Arc::<AtomicBool>::default();
-        let (read, ended, cancelled) = std::thread::scope(|scope| {
+        let (tidy, ended, cancelled) = std::thread::scope(|scope| {
             let cancelled = scope.spawn(|| {
                 std::thread::sleep(after);
                 flag.store(true, Ordering::SeqCst);
                 Instant::now()
             });
-            let read = read(i64::from(ix) + 1, &flag.clone().into());
+            let tidy = job(i64::from(ix) + 1, &flag.clone().into());
             (
-                read,
+                tidy,
                 Instant::now(),
                 cancelled.join().expect("it only waits"),
             )
         });
         at.push(after.as_micros().to_string());
-        late.push(match read {
-            Err(ImportError::Cancelled) => ended.duration_since(cancelled).as_micros().to_string(),
-            Err(e) => panic!("{e}"),
-            Ok(staged) => {
-                staged.discard();
+        late.push(match tidy {
+            None => ended.duration_since(cancelled).as_micros().to_string(),
+            Some(tidy) => {
+                tidy();
                 "null".into()
             }
         });
-        assert!(!folder.join("work").exists(), "something was left behind");
     }
     format!(
         r#","whole_us":{},"at_us":[{}],"late_us":[{}]"#,
@@ -450,7 +500,7 @@ fn list(report: &mut String, name: &str, times: impl Iterator<Item = Duration>) 
 #[cfg(test)]
 mod tests {
     // Not `*`: GPUI has a `test` of its own.
-    use super::{Job, Kind};
+    use super::{Job, Kind, Work};
 
     #[test]
     fn a_job_is_read_whole_or_refused() {
@@ -463,7 +513,14 @@ mod tests {
         assert_eq!(
             Job::parse("cancel restore 40"),
             Some(Job::Cancel {
-                kind: Kind::Restore,
+                work: Work::Read(Kind::Restore),
+                points: 40
+            })
+        );
+        assert_eq!(
+            Job::parse("cancel backup 40"),
+            Some(Job::Cancel {
+                work: Work::Backup,
                 points: 40
             })
         );
