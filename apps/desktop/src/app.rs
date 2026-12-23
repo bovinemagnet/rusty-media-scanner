@@ -2196,6 +2196,7 @@ impl CatalogueApp {
                         .child(Label::new(about).id("help-about").text_sm())
                         .child(Label::new("⌘F / Ctrl+F: search the collection").text_sm())
                         .child(Label::new("F1: show this help").text_sm())
+                        .child(Label::new("⌘Q / Ctrl+Q: quit").id("help-quit").text_sm())
                         .child(Label::new("Esc: close this dialog").text_sm()),
                 )
         });
@@ -2966,6 +2967,7 @@ mod tests {
             window.render_frame(cx);
             assert!(window.try_find("help-title").is_none());
             window.press("f1", cx);
+            assert_eq!(window.find("help-quit").value(), Some("⌘Q / Ctrl+Q: quit"));
             assert_eq!(
                 window.find("help-title").value(),
                 Some("Welcome to the desktop preview")
