@@ -110,8 +110,8 @@ fn write_backup(
         }
     }
     let info = validate_backup_with(partial, &options.cancel)?;
-    // A connection of its own, because the library's must never be interrupted. Nothing can change
-    // the library meanwhile: its connection is in use here.
+    // A connection of its own, because the library's must never be interrupted. The app can't change
+    // the library meanwhile, and a change from elsewhere would only fail the comparison.
     let mut both = Connection::open_with_flags(
         conn.path().unwrap_or_default(),
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
