@@ -226,6 +226,12 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **The 433 ms is one point that didn't come back.** Thirteen more stops at and around the same place took at most 21 ms, removing the workspace included, and no stretch there goes without a look for more than 10 ms. Those stops called the storage crate directly, not the running app that gave the 433 ms. Its cause isn't known; the figure stands as measured.
    - **The boundary that is left:** SQLite's commit of the copied tables, and the flush of a restore's copy to the disk, can't be interrupted. The commit was the longest stretch without a look in an import: 41 ms at 100,000 items. It grows with the library and with the slowness of the disk, so the rule's "doesn't grow" is met for the work, not for that last write. Slower disks haven't been measured.
    - **A backup takes 0.3–0.6 s for 10,000 items and 5–10 s for 100,000** (three runs each of `rms-storage backup`, on a computer in use), and still can't be cancelled. For a large library that is a long job too, so whether it needs a Cancel is for the owner.
+22. **Cancelling a backup (P2.5, fourth slice, N06).** The owner decided on 2026-12-23 that a backup needs a Cancel, and that 10,000 and 100,000 items both count for N06, as item 21 assumed.
+   - **The rules were written before any figure was seen** (2026-12-23). They are item 21's, with these differences:
+     - **What is timed:** from the flag being set to `backup_to_with` returning, with the unfinished file removed. Until then changes to the library wait, and the dialog can't be used for anything else.
+     - **On what:** the open library itself, on the database's own thread, as the app does it.
+     - **Before:** a backup had no Cancel, so its whole length was the time to stop.
+     - **It passes if** the worst of forty points is at most 1 s at both sizes.
 
 ## Consequences and tests
 
