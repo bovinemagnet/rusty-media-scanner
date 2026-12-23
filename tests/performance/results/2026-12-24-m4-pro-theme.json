@@ -1,0 +1,41 @@
+{
+  "at": "2026-12-24T09:58:42+11:00",
+  "commit": "107d1a9",
+  "computer": "Apple M4 Pro",
+  "macos": "27.2.1",
+  "idle_percent": 90.2,
+  "10000": {
+    "window": [
+      1536,
+      1096
+    ],
+    "active": false,
+    "launch_ms": {
+      "n": 20,
+      "p50": 193.5,
+      "p95": 210.1,
+      "max": 210.2
+    },
+    "launch_peak_mib": {
+      "rss": 135,
+      "footprint": 221
+    }
+  },
+  "100000": {
+    "window": [
+      1536,
+      1096
+    ],
+    "active": false,
+    "launch_ms": {
+      "n": 5,
+      "p50": 396.2,
+      "p95": 548.3,
+      "max": 548.3
+    },
+    "launch_peak_mib": {
+      "rss": 231,
+      "footprint": 318
+    }
+  }
+}

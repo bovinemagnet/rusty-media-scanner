@@ -5,7 +5,7 @@ use crate::{
     covers::{self, Covers, Viewer, Wanted},
     import::{self, Import, Kind, Step},
     item_form::{self, ItemForm},
-    remembered::Remembered,
+    remembered::{Brightness, Remembered},
 };
 #[cfg(feature = "measure")]
 #[path = "measure.rs"]
@@ -13,8 +13,8 @@ pub mod measure;
 
 use gpui_kit::base::{TestSupportExt, actions as keys};
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon, IconName, Selectable, Sizable, Size, Theme, ThemeMode,
-    WindowExt as _,
+    ActiveTheme, Disableable as _, Icon, IconName, ResizableState, Selectable, Sizable, Size,
+    Theme, WindowExt as _,
     button::{Button, ButtonVariants},
     h_flex, h_resizable,
     input::{self, Input, InputEvent, InputState},
@@ -30,8 +30,8 @@ use gpui_kit::{
     Action, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
     InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem,
     NoAction, ObjectFit, OsAction, ParentElement, PathPromptOptions, Rems, Render, Role,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, actions, assets,
-    div, img, prelude::FluentBuilder as _, px, uniform_list,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, WindowAppearance,
+    actions, assets, div, img, prelude::FluentBuilder as _, px, uniform_list,
 };
 use scanner_domain::{
     barcode::{self, BarcodeType},
@@ -60,6 +60,22 @@ pub const DIALOG_BUTTONS: &str = "DialogButtons";
 const PANEL_COVER: f32 = 320.;
 /// One item in the trash; it grows with the text.
 const TRASH_ROW: Rems = Rems(3.);
+const SIDEBAR_WIDTH: gpui_kit::Pixels = px(200.);
+const LIST_AT_LEAST: gpui_kit::Pixels = px(300.);
+/// The detail panel's width until it is dragged.
+const DETAIL_WIDTH: gpui_kit::Pixels = px(300.);
+
+/// Draws the app light or dark, and on macOS the window's title bar with it.
+fn show_brightness(brightness: Brightness, window: &mut Window, cx: &mut gpui_kit::App) {
+    let chosen = match brightness {
+        Brightness::System => None,
+        Brightness::Light => Some(WindowAppearance::Light),
+        Brightness::Dark => Some(WindowAppearance::Dark),
+    };
+    cx.set_window_appearance(chosen);
+    // If the system's differs from what the window had, the window's observer calls this again.
+    Theme::change(chosen.unwrap_or(window.appearance()), Some(window), cx);
+}
 
 /// `KeyBinding::load` resolves `secondary-` to Cmd on macOS and Ctrl elsewhere.
 pub fn bind_keys(cx: &mut gpui_kit::App) {
@@ -172,6 +188,8 @@ pub struct CatalogueApp {
     /// The in-app text scale, as Flutter's `text_scale_factor` (1.0–1.6).
     text_scale: f32,
     base_font_size: gpui_kit::Pixels,
+    brightness: Brightness,
+    detail_width: gpui_kit::Pixels,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -196,6 +214,10 @@ impl CatalogueApp {
             "Search collection…"
         };
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let brightness = Brightness::of(&remembered.settings);
+        show_brightness(brightness, window, cx);
+        let detail_width = remembered.settings.detail_panel_width;
+        let detail_width = detail_width.map_or(DETAIL_WIDTH, |width| px(width as f32));
         let base_font_size = cx.theme().font_size;
         let text_scale = remembered.settings.text_scale_factor as f32;
         // MyMediaScanner starts with the grid; here covers are off at first, so it is the table.
@@ -252,6 +274,9 @@ impl CatalogueApp {
         // The system may name the new display after it has moved the window.
         let displays =
             cx.observe_window_display(window, |app, window, cx| app.keep_place(window, cx));
+        let appearance = cx.observe_window_appearance(window, |app, window, cx| {
+            show_brightness(app.brightness, window, cx)
+        });
         // The app's own, not this view's: closing the window mustn't lose what is still to save.
         let kept = remembered.clone();
         gpui_kit::App::on_app_quit(cx, move |cx| {
@@ -326,7 +351,10 @@ impl CatalogueApp {
             remembered,
             text_scale,
             base_font_size,
+            brightness,
+            detail_width,
             _subscriptions: vec![
+                appearance,
                 search_events,
                 from_events,
                 to_events,
@@ -591,7 +619,7 @@ impl CatalogueApp {
                     })
             });
         v_flex()
-            .w(px(200.))
+            .w(SIDEBAR_WIDTH)
             .h_full()
             .flex_shrink_0()
             .bg(cx.theme().sidebar)
@@ -891,6 +919,33 @@ impl CatalogueApp {
                         cx.listener(move |app, _, _, cx| app.sort_by(current, !descending, cx)),
                     ),
             )
+    }
+
+    /// MyMediaScanner's three choices. It has them in its settings.
+    fn theme_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (view, current) = (cx.entity(), self.brightness);
+        Button::new("toggle-theme")
+            .label(format!("Theme: {}", current.label()))
+            .small()
+            .dropdown_menu(move |menu, _, _| {
+                Brightness::ALL.into_iter().fold(menu, |menu, choice| {
+                    let view = view.clone();
+                    menu.item(
+                        PopupMenuItem::new(choice.label())
+                            .checked(choice == current)
+                            .on_click(move |_, window, cx| {
+                                view.update(cx, |app, cx| {
+                                    app.brightness = choice;
+                                    show_brightness(choice, window, cx);
+                                    app.remembered.update(cx, |remembered, cx| {
+                                        remembered.keep_brightness(choice, cx)
+                                    });
+                                    cx.notify();
+                                })
+                            }),
+                    )
+                })
+            })
     }
 
     fn change_facets(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Facets)) {
@@ -2337,6 +2392,9 @@ impl Render for CatalogueApp {
         self.want_covers(window, cx);
         // A small window at a large text size needs the room for the list.
         let roomy = window.viewport_size().height > window.rem_size() * 25.;
+        // A panel left wide leaves room for the list when the window is small.
+        let room = window.viewport_size().width - SIDEBAR_WIDTH - LIST_AT_LEAST;
+        let widest_detail = room.clamp(px(240.), px(600.));
         let data = self.table.read(cx).delegate();
         let can_add = data.can_add();
         let facet_summary = data.query.facets.summary();
@@ -2419,19 +2477,7 @@ impl Render for CatalogueApp {
                                             this.show_help(window, cx)
                                         }),
                                     ))
-                                    .child(
-                                        Button::new("toggle-theme")
-                                            .label("Light / dark")
-                                            .small()
-                                            .on_click(|_, window, cx| {
-                                                let mode = if cx.theme().is_dark() {
-                                                    ThemeMode::Light
-                                                } else {
-                                                    ThemeMode::Dark
-                                                };
-                                                Theme::change(mode, Some(window), cx);
-                                            }),
-                                    ),
+                                    .child(self.theme_menu(cx)),
                             ),
                     )
                     .child(
@@ -2547,25 +2593,39 @@ impl Render for CatalogueApp {
                         main.child(
                             div().flex_1().min_h_0().child(
                                 h_resizable("collection-split")
-                                    .child(resizable_panel().size_range(px(300.)..px(3000.)).child(
-                                        div().size_full().map(|results| {
-                                            if self.show_grid {
-                                                return results.child(self.grid.clone());
-                                            }
-                                            results.px_5().child(
-                                                DataTable::new(&self.table)
-                                                    .stripe(true)
-                                                    // Kit's rows are a fixed 32 px; scale them with the text so descenders are not clipped.
-                                                    .with_size(Size::Size(
-                                                        px(32.) * self.text_scale,
-                                                    )),
-                                            )
-                                        }),
+                                    .on_resize(cx.listener(
+                                        |app, state: &Entity<ResizableState>, _, cx| {
+                                            let width = state.read(cx).sizes()[1];
+                                            app.detail_width = width;
+                                            app.remembered.update(cx, |remembered, cx| {
+                                                remembered.keep_detail_width(width, cx)
+                                            });
+                                        },
                                     ))
                                     .child(
                                         resizable_panel()
-                                            .size(px(300.))
-                                            .size_range(px(240.)..px(600.))
+                                            .size_range(LIST_AT_LEAST..px(3000.))
+                                            .child(div().size_full().map(|results| {
+                                                if self.show_grid {
+                                                    return results.child(self.grid.clone());
+                                                }
+                                                results.px_5().child(
+                                                    DataTable::new(&self.table)
+                                                        .stripe(true)
+                                                        // Kit's rows are a fixed 32 px; scale them with the text so descenders are not clipped.
+                                                        .with_size(Size::Size(
+                                                            px(32.) * self.text_scale,
+                                                        )),
+                                                )
+                                            })),
+                                    )
+                                    .child(
+                                        resizable_panel()
+                                            .size(self.detail_width)
+                                            .size_range(px(240.)..widest_detail)
+                                            // It stays as wide as it was left when the window
+                                            // changes.
+                                            .fixed()
                                             .child(self.detail(cx)),
                                     ),
                             ),
@@ -2602,6 +2662,7 @@ mod tests {
     use crate::collection_table::{Change, Source};
     use crate::covers;
     use crate::remembered::Remembered;
+    use gpui_kit::component::ActiveTheme as _;
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
     use gpui_kit::{
         AppContext, Entity, ScrollDelta, TestAppContext, WindowHandle, base, point, px, size,
@@ -2627,8 +2688,10 @@ mod tests {
         });
         let mut content = None;
         let remembered = Remembered::load(&source);
+        let dark = remembered.settings.theme_brightness == "dark";
         let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
             let view = cx.new(|cx| CatalogueApp::new(source, remembered, window, cx));
+            assert_eq!(cx.theme().is_dark(), dark, "right from the first frame");
             content = Some(view.clone());
             base::Root::new(view, window, cx)
         });
@@ -2652,10 +2715,19 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("collection-status").label(), Some("1 items"));
-            window.click("toggle-theme", cx);
-            assert_eq!(window.find("search").value(), Some("BJÖRK"));
         })
         .unwrap();
+        choose_theme(cx, handle, 2);
+        turn(cx, handle, |window, cx| {
+            assert!(cx.theme().is_dark());
+            assert_eq!(window.find("search").value(), Some("BJÖRK"));
+        });
+    }
+
+    /// Chooses from the theme's menu: 0 is System, 1 is Light and 2 is Dark.
+    fn choose_theme(cx: &mut TestAppContext, handle: WindowHandle<base::Root>, choice: usize) {
+        turn(cx, handle, |window, cx| window.click("toggle-theme", cx));
+        turn(cx, handle, |window, cx| window.click(choice, cx));
     }
 
     #[gpui_kit::test]
@@ -7556,6 +7628,155 @@ mod tests {
             assert_eq!(window.rem_size(), px(17.6));
         });
         again.quit();
+    }
+
+    #[gpui_kit::test]
+    fn the_theme_is_the_systems_until_one_is_chosen_and_then_as_you_left_it(
+        cx: &mut TestAppContext,
+    ) {
+        let library = imported_library();
+        let data = library.path().join("data");
+        let source = Source::Library(data.clone());
+        let (handle, _) = mount_source(cx, source.clone());
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            assert!(!cx.theme().is_dark(), "test windows are light");
+            window.click("text-larger", cx);
+            window.click("toggle-theme", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            let choices = [0usize, 1, 2].map(|ix| {
+                let choice = window.find(ix);
+                (
+                    choice.label().unwrap().to_string(),
+                    choice.checked() == Some(true),
+                )
+            });
+            let choice = |label: &str, checked| (label.to_string(), checked);
+            assert_eq!(
+                choices,
+                [
+                    choice("System", true),
+                    choice("Light", false),
+                    choice("Dark", false)
+                ]
+            );
+            window.click(2usize, cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(cx.theme().is_dark());
+            assert_eq!(window.find("toggle-theme").label(), Some("Theme: Dark"));
+            assert_eq!(window.rem_size(), px(17.6), "the text size stays");
+        });
+        wait_for_settings(cx);
+        assert_eq!(saved_settings(&data).unwrap()["theme_brightness"], "dark");
+        // The next launch, as another app.
+        let mut again = cx.new_app();
+        let (handle, _) = mount_source(&mut again, source);
+        turn(&mut again, handle, |window, cx| {
+            assert!(cx.theme().is_dark());
+            assert_eq!(window.find("toggle-theme").label(), Some("Theme: Dark"));
+            assert_eq!(window.rem_size(), px(17.6));
+        });
+        choose_theme(&mut again, handle, 0);
+        turn(&mut again, handle, |window, cx| {
+            assert!(!cx.theme().is_dark(), "the system's again");
+            assert_eq!(window.find("toggle-theme").label(), Some("Theme: System"));
+        });
+        wait_for_settings(&mut again);
+        assert_eq!(saved_settings(&data).unwrap()["theme_brightness"], "system");
+        again.quit();
+    }
+
+    fn detail_width(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) -> f32 {
+        // Twice, because the panels settle in the frame after the window's size changes.
+        turn(cx, handle, |_, _| {});
+        let mut width = 0.;
+        turn(cx, handle, |window, _| {
+            let (panel, room) = (window.find("detail-panel").bounds(), window.viewport_size());
+            assert_eq!(panel.right(), room.width, "it ends at the window's edge");
+            width = panel.size.width.into();
+        });
+        width
+    }
+
+    #[gpui_kit::test]
+    fn the_detail_panel_is_as_wide_as_you_left_it(cx: &mut TestAppContext) {
+        let library = imported_library();
+        let data = library.path().join("data");
+        // Every save so far wrote this default of MyMediaScanner's, so it isn't a choice.
+        std::fs::write(
+            data.join("settings.json"),
+            r#"{"version":1,"settings":{"master_detail_split_ratio":0.45}}"#,
+        )
+        .unwrap();
+        let source = Source::Library(data.clone());
+        let (handle, view) = mount_source(cx, source.clone());
+        cx.run_until_parked();
+        assert_eq!(detail_width(cx, handle), 300.);
+        turn(cx, handle, |window, cx| {
+            let panel = window.find("detail-panel").bounds();
+            let edge = point(panel.left(), panel.center().y);
+            drag(window, edge, point(edge.x - px(80.), edge.y), cx);
+        });
+        assert_eq!(detail_width(cx, handle), 380.);
+        wait_for_settings(cx);
+        let saved = saved_settings(&data).unwrap();
+        assert_eq!(saved["detail_panel_width"], 380.0);
+        assert_eq!(saved["master_detail_split_ratio"], 0.45);
+        cx.simulate_window_resize(handle.into(), size(px(1000.), px(700.)));
+        assert_eq!(detail_width(cx, handle), 380., "the list takes the change");
+        // The welcome and refusal screens take the panels' place.
+        for hidden in [true, false] {
+            view.update(cx, |app, cx| {
+                app.table.update(cx, |table, cx| {
+                    table.delegate_mut().first_run = hidden;
+                    cx.notify();
+                })
+            });
+            turn(cx, handle, |window, _| {
+                assert_eq!(window.try_find("detail-panel").is_none(), hidden);
+            });
+        }
+        assert_eq!(detail_width(cx, handle), 380., "shown again");
+        wait_for_settings(cx);
+        // The next launch, as another app.
+        let before = std::fs::read(data.join("settings.json")).unwrap();
+        let mut again = cx.new_app();
+        let (handle, _) = mount_source(&mut again, source);
+        again.run_until_parked();
+        assert_eq!(detail_width(&mut again, handle), 380.);
+        wait_for_settings(&mut again);
+        again.quit();
+        assert_eq!(
+            std::fs::read(data.join("settings.json")).unwrap(),
+            before,
+            "a launch changes nothing"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_wide_detail_panel_leaves_room_for_the_list(cx: &mut TestAppContext) {
+        let library = imported_library();
+        let data = library.path().join("data");
+        let file = data.join("settings.json");
+        for (kept, expected) in [(5000., 600.), (600., 600.), (10., 240.)] {
+            let text = serde_json::json!({"version": 1, "settings": {"detail_panel_width": kept}});
+            std::fs::write(&file, text.to_string()).unwrap();
+            let mut app = cx.new_app();
+            let (handle, _) = mount_source(&mut app, Source::Library(data.clone()));
+            app.run_until_parked();
+            assert_eq!(detail_width(&mut app, handle), expected, "{kept} kept");
+            // The smallest window: 200 for the sidebar and 300 for the list.
+            app.simulate_window_resize(handle.into(), size(px(800.), px(600.)));
+            assert_eq!(detail_width(&mut app, handle), expected.min(300.));
+            app.simulate_window_resize(handle.into(), size(px(1200.), px(800.)));
+            assert_eq!(detail_width(&mut app, handle), expected, "it comes back");
+            wait_for_settings(&mut app);
+            app.quit();
+            let saved = saved_settings(&data).unwrap()["detail_panel_width"].clone();
+            assert_eq!(saved, kept, "only a drag changes it");
+        }
     }
 
     #[gpui_kit::test]

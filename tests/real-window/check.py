@@ -341,6 +341,12 @@ REMEMBER_STEPS = [
     ("wait 1000", None),
     ("resize 900 620", None),
     ("click id:view-grid", None),
+    # The detail panel's edge.
+    ("drag 600 300 540 300", None),
+    ("click id:toggle-theme", None),
+    ("wait 300", None),
+    ("click label:Dark", None),
+    ("wait 300", None),
     ("click id:text-larger", None),
     ("quit", None),
 ]
@@ -348,6 +354,7 @@ REMEMBERED_STEPS = [
     ("wait 1000", None),
     ("windows", {"width": 900, "height": 620}),
     ("find id:text-size", {"label": "Text size 110%"}),
+    ("find id:toggle-theme", {"label": "Theme: Dark"}),
     ("find id:grid", {"visible": True}),
     ("screenshot {shots}/remembered.png", None),
     ("wait 700", None),
@@ -578,18 +585,18 @@ def check_backup():
 
 
 def check_remembered():
-    """The window's place and size, the view and the text size come back, and don't creep at each launch."""
+    """The window's place and size, the view, the text size, the theme and the detail panel's width come back, and don't creep at each launch."""
     with tempfile.TemporaryDirectory() as home:
         data = Path(home) / "data"
         file = data / "settings.json"
 
         def saved():
             settings = json.loads(file.read_text())["settings"] if file.exists() else {}
-            return {key: settings.get(key) for key in ("window_x", "window_y", "window_width", "window_height", "collection_view_mode", "text_scale_factor")}
+            return {key: settings.get(key) for key in ("window_x", "window_y", "window_width", "window_height", "collection_view_mode", "text_scale_factor", "theme_brightness", "detail_panel_width")}
 
         count, failures = drive(REMEMBER_STEPS, "--data-dir", str(data), home=home)
         first = saved()
-        chosen = {"window_width": 900, "window_height": 620, "collection_view_mode": "grid", "text_scale_factor": 1.1}
+        chosen = {"window_width": 900, "window_height": 620, "collection_view_mode": "grid", "text_scale_factor": 1.1, "theme_brightness": "dark", "detail_panel_width": 360}
         if {key: first[key] for key in chosen} != chosen:
             log = data / "logs" / "rusty-media-scanner.log"
             return count, failures + [f"settings after the first run: expected {chosen}, got {first}; the log: {log.read_text() if log.exists() else None}"]
