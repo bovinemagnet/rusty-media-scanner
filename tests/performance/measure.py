@@ -6,7 +6,8 @@
 It makes libraries of 10,000 and 100,000 made-up items in a temporary folder, opens the window on
 them and prints the figures. Leave the computer alone meanwhile, with the window in view. Nothing
 runs side by side, because that would change the times. The rules for reading the figures are in
-docs/decisions/0005-phase-2-collection.md, items 19, 21 and 22.
+docs/decisions/0005-phase-2-collection.md, items 19, 21, 22 and 24. No cover is
+fetched from the internet: the measuring build reads made-up ones from the temporary folder.
 """
 
 import argparse
@@ -15,6 +16,7 @@ import math
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,7 +31,9 @@ LAUNCHES = 20
 CANCELLED = 40
 SCROLLS = ("scroll table 60", "scroll table 1500", "scroll grid 60", "scroll grid 1500")
 CANCELS = ("cancel import", "cancel restore", "cancel backup")
-JOBS = ("launch", *SCROLLS, "search", *CANCELS)
+COVERS = tuple(f"scroll grid {step}, {kind} covers" for kind in ("cached", "missing")
+               for step in (60, 1500))
+JOBS = ("launch", *SCROLLS, "search", *CANCELS, *COVERS)
 
 
 def percentile(samples, percent):
@@ -69,6 +73,30 @@ def scroll_result(report):
         "work_ms": spread(work),
         "draw_ms": spread(report["draw_us"]),
         "interval_ms": spread(intervals),
+    }
+
+
+def covers_result(report, job):
+    """N04 and N05: what the cards had, and whether the run did what it is about."""
+    cards, covered, fetched = report["cards"], report["covered"], report["fetched"]
+    peak = report["covers_peak_bytes"]
+    void = []
+    if not job.endswith("covers"):
+        if cards or fetched or peak:
+            void.append("covers were wanted, fetched or held while they were off")
+    else:
+        if ("cached" in job) == bool(fetched):
+            void.append(f"{fetched} covers were fetched")
+        if not peak:
+            void.append("no cover was loaded")
+        # At 1,500 pixels a frame a cover mostly comes too late to be drawn.
+        if "grid 60" in job and covered < (0.5 * cards if "cached" in job else 1):
+            void.append(f"only {covered} of {cards} cards had their cover")
+    return {
+        "void": void,
+        "cards_with_a_cover": round(100 * covered / max(cards, 1), 1),
+        "fetched": fetched,
+        "covers_peak_mib": round(peak / 2**20, 1),
     }
 
 
@@ -120,6 +148,17 @@ def app(binary, folder, job):
     return json.loads(done.stdout), started, peak
 
 
+def show_covers(folder, show):
+    settings = {"window_width": 1536, "window_height": 1096, "show_covers": show}
+    (folder / "settings.json").write_text(json.dumps({"version": 1, "settings": settings}))
+
+
+def scroll(binary, folder, job):
+    report, _, peak = app(binary, folder, job.split(",")[0])
+    frames, covers = scroll_result(report), covers_result(report, job)
+    return frames | covers | {"void": frames["void"] + covers["void"], "peak_mib": peak}
+
+
 def main():
     options = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     options.add_argument("--json", type=Path, help="also write the figures here")
@@ -161,9 +200,13 @@ def main():
                 lambda made: subprocess.run([maker, made[1], str(made[0])], check=True),
                 libraries.items()))
         # Launches read the settings too. The size is the one the first figures were taken at.
-        settings = {"version": 1, "settings": {"window_width": 1536, "window_height": 1096}}
         for folder in libraries.values():
-            (folder / "settings.json").write_text(json.dumps(settings))
+            show_covers(folder, False)
+        if any(options.only in job for job in COVERS):
+            made = libraries[10_000]
+            subprocess.run([binary, "--data-dir", made], check=True, stdout=subprocess.DEVNULL,
+                           env=os.environ | {"RUSTY_MEDIA_MEASURE": "covers"})
+            (made / "covers").rename(made / "covers-made")
         time.sleep(3)
         # The second sample covers the two seconds since the first.
         idle = float(re.findall(r"([\d.]+)% idle", said("top", "-l", "2", "-s", "2", "-n", "0"))[-1])
@@ -198,8 +241,7 @@ def measure(binary, folder, count, only=""):
     # 60 pixels a frame is a brisk scroll; 1,500 replaces most of the window every frame.
     for job in SCROLLS:
         if only in job and count == 10_000:
-            report, _, peak = app(binary, folder, job)
-            result[job] = scroll_result(report) | {"peak_mib": peak}
+            result[job] = scroll(binary, folder, job)
     if only in "search":
         report, _, peak = app(binary, folder, "search")
         check_found(report)
@@ -213,6 +255,15 @@ def measure(binary, folder, count, only=""):
         if only in job:
             report, _, peak = app(binary, folder, f"{job} {CANCELLED}")
             result[job] = cancel_result(report) | {"peak_mib": peak}
+    # Last, so that everything else is measured with covers off.
+    for job in COVERS:
+        if only in job and count == 10_000:
+            shutil.rmtree(folder / "covers", ignore_errors=True)
+            if "cached" in job:
+                shutil.copytree(folder / "covers-made", folder / "covers")
+            show_covers(folder, True)
+            result[job] = scroll(binary, folder, job)
+            show_covers(folder, False)
     return result
 
 

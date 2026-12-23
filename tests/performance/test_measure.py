@@ -2,7 +2,9 @@
 
 import unittest
 
-from measure import FRAME_US, cancel_result, check_found, percentile, scroll_result, spread
+from measure import (
+    FRAME_US, cancel_result, check_found, covers_result, percentile, scroll_result, spread,
+)
 
 
 class Figures(unittest.TestCase):
@@ -50,6 +52,42 @@ class Scrolling(unittest.TestCase):
     def test_frames_without_a_signal_time_are_not_passed_over(self):
         result = scroll_result(self.report(work_us=[4000] * 300))
         self.assertIn("work", result["void"][0])
+
+
+class Covers(unittest.TestCase):
+    """A run without the covers it is about would pass with the figures of one that has none."""
+
+    def report(self, **changes):
+        report = {"cards": 12_000, "covered": 9_000, "fetched": 0, "covers_peak_bytes": 60 * 2**20}
+        return report | changes
+
+    def test_the_share_of_cards_with_a_cover_and_the_most_memory_are_reported(self):
+        result = covers_result(self.report(), "scroll grid 60, cached covers")
+        self.assertEqual(result, {
+            "void": [], "cards_with_a_cover": 75.0, "fetched": 0, "covers_peak_mib": 60.0,
+        })
+
+    def test_covers_that_are_off_are_neither_wanted_nor_fetched(self):
+        none = self.report(cards=0, covered=0, covers_peak_bytes=0)
+        self.assertEqual(covers_result(none, "scroll grid 60")["void"], [])
+        for wrong in ({"cards": 1}, {"fetched": 1}, {"covers_peak_bytes": 1}):
+            self.assertTrue(covers_result(none | wrong, "scroll grid 60")["void"], wrong)
+
+    def test_cached_covers_are_all_read_from_the_folder(self):
+        void = covers_result(self.report(fetched=1), "scroll grid 60, cached covers")["void"]
+        self.assertIn("fetched", void[0])
+
+    def test_missing_covers_are_fetched(self):
+        job = "scroll grid 60, missing covers"
+        self.assertEqual(covers_result(self.report(fetched=300), job)["void"], [])
+        self.assertIn("fetched", covers_result(self.report(), job)["void"][0])
+
+    def test_a_brisk_scroll_shows_covers_and_a_very_fast_one_only_has_to_load_them(self):
+        few = self.report(covered=10)
+        self.assertIn("cards", covers_result(few, "scroll grid 60, cached covers")["void"][0])
+        self.assertEqual(covers_result(few, "scroll grid 1500, cached covers")["void"], [])
+        nothing = self.report(covered=0, covers_peak_bytes=0)
+        self.assertIn("loaded", covers_result(nothing, "scroll grid 1500, cached covers")["void"][0])
 
 
 class Cancelling(unittest.TestCase):

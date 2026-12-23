@@ -250,7 +250,18 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
    - **In memory** they are decoded at the height they are drawn, in steps of 64 pixels, as MyMediaScanner does with widths. Up to 64 MB is held, letting go of the ones seen longest ago but never one on screen.
    - **Why not GPUI's own image loading.** It decodes at full size, its cache never lets go, it follows a redirect to plain HTTP, and it puts the address in its errors.
    - **The HTTP client** is `ureq` with `rustls` (record 0001).
-   - **Not measured yet:** scrolling and memory with cached and missing covers (N04, N05), and the launch and scrolling again without covers, because the query and the cards have changed.
+   - **Not measured yet:** scrolling and memory with cached and missing covers (N04, N05), and the launch and scrolling again without covers, because the query and the cards have changed. Item 24 has the rules.
+24. **Measuring covers (P2.5, fifth slice, N04 and N05).** Item 19's way of measuring, with covers.
+   - **The rules were written before any figure was seen** (2026-12-24):
+     - **Nobody is asked.** The measuring build puts a function that reads a file in the place of the network before the window is drawn, so a measuring run can't contact a service, whatever it is started on.
+     - **The library** is item 19's 10,000 items in the same made-up order, with a cover address for each: 2,500 different ones, under a name that can never exist. The pictures are JPEGs of 500 × 750 pixels with the detail of a photograph. All 2,500 fit within the 256 MB kept on disk, and are many times what fits in the 64 MB of memory.
+     - **Cached covers:** all 2,500 are in the library's folder before the run.
+     - **Missing covers:** none is there. Each is fetched, taking 100 ms, and kept as usual; one in ten isn't found.
+     - **What is run:** the grid with cached and with missing covers, at 60 and at 1,500 pixels a frame. Everything in item 19 is run again with covers off, because the query and the cards have changed.
+     - **It passes if** each run has at least 95% of its frames' work within 1/60 s (N04) and a peak RSS under 400 MiB (N05), and the runs with covers off still meet item 19's targets. RSS decides, as in item 19; the peak footprint is recorded beside it, and one over 400 MiB is reported to the owner, because some of the memory of the graphics may count only there.
+     - **The 64 MB limit** is checked by reporting the most memory that decoded covers took at any frame. It may be over by what is on screen, and by no more.
+     - **A run doesn't count** if it didn't do what it is about: with covers off, a cover was wanted, fetched or held; with cached covers, one was fetched; with missing covers, none was; at 60 pixels a frame, fewer than half of the cards drawn had their cover (cached), or none had (missing); at 1,500 pixels a frame, no cover was loaded. At that speed a card is on screen for about a frame, so covers mostly come too late to be drawn. Those runs measure the loading and letting go, not the drawing.
+     - Item 19's rules for a run that doesn't count apply too.
 
 ## Consequences and tests
 
