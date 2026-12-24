@@ -75,6 +75,9 @@ fn show_brightness(brightness: Brightness, window: &mut Window, cx: &mut gpui_ki
     cx.set_window_appearance(chosen);
     // If the system's differs from what the window had, the window's observer calls this again.
     Theme::change(chosen.unwrap_or(window.appearance()), Some(window), cx);
+    // Kit's dark theme draws the table's headings too dark to read (about 2.5:1).
+    let theme = Theme::global_mut(cx);
+    theme.table_head_foreground = theme.muted_foreground;
 }
 
 /// `KeyBinding::load` resolves `secondary-` to Cmd on macOS and Ctrl elsewhere.
@@ -2661,7 +2664,7 @@ mod tests {
     use super::CatalogueApp;
     use crate::collection_table::{Change, Source};
     use crate::covers;
-    use crate::remembered::Remembered;
+    use crate::remembered::{Brightness, Remembered};
     use gpui_kit::component::ActiveTheme as _;
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
     use gpui_kit::{
@@ -7628,6 +7631,37 @@ mod tests {
             assert_eq!(window.rem_size(), px(17.6));
         });
         again.quit();
+    }
+
+    /// WCAG 2's contrast between two colours, the first drawn over the second.
+    fn contrast(text: gpui_kit::Hsla, behind: gpui_kit::Hsla) -> f32 {
+        let light = |colour: gpui_kit::Hsla| {
+            let rgb = colour.to_rgb();
+            let [r, g, b] = [rgb.r, rgb.g, rgb.b].map(|c| {
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let (a, b) = (light(behind.blend(text)), light(behind));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[gpui_kit::test]
+    fn the_table_headings_can_be_read_in_light_and_in_dark(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        for brightness in [Brightness::Light, Brightness::Dark] {
+            turn(cx, handle, |window, cx| {
+                super::show_brightness(brightness, window, cx);
+                let theme = cx.theme();
+                let behind = theme.background.blend(theme.table_head);
+                let contrast = contrast(theme.table_head_foreground, behind);
+                assert!(contrast >= 4.5, "{brightness:?}: {contrast}");
+            });
+        }
     }
 
     #[gpui_kit::test]
