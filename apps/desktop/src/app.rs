@@ -75,6 +75,9 @@ fn show_brightness(brightness: Brightness, window: &mut Window, cx: &mut gpui_ki
     cx.set_window_appearance(chosen);
     // If the system's differs from what the window had, the window's observer calls this again.
     Theme::change(chosen.unwrap_or(window.appearance()), Some(window), cx);
+    // Kit's dark theme draws the table's headings too dark to read (about 2.5:1).
+    let theme = Theme::global_mut(cx);
+    theme.table_head_foreground = theme.muted_foreground;
 }
 
 /// `KeyBinding::load` resolves `secondary-` to Cmd on macOS and Ctrl elsewhere.
@@ -2407,7 +2410,7 @@ impl Render for CatalogueApp {
         } else if first_run {
             "No library yet".to_string()
         } else {
-            format!("{} items", data.rows.len())
+            import::count(data.rows.len() as u64, "item", "items")
         };
         let timing = if data.busy {
             "Updating…".into()
@@ -2661,7 +2664,7 @@ mod tests {
     use super::CatalogueApp;
     use crate::collection_table::{Change, Source};
     use crate::covers;
-    use crate::remembered::Remembered;
+    use crate::remembered::{Brightness, Remembered};
     use gpui_kit::component::ActiveTheme as _;
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
     use gpui_kit::{
@@ -2714,7 +2717,7 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
         })
         .unwrap();
         choose_theme(cx, handle, 2);
@@ -2835,7 +2838,7 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
             assert_eq!(window.find("search").value(), Some("BJÖRK"));
         })
         .unwrap();
@@ -2982,7 +2985,7 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
             assert_eq!(window.find("facet-summary").value(), Some("Filters: year"));
             window.click("add-item", cx);
             window.input("Test Pressing", cx);
@@ -3232,7 +3235,7 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
             window.press("down", cx);
             window.render_frame(cx);
             assert_eq!(
@@ -3268,7 +3271,7 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
         })
         .unwrap();
     }
@@ -3415,7 +3418,7 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
         })
         .unwrap();
     }
@@ -4019,7 +4022,7 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
         })
         .unwrap();
     }
@@ -4145,7 +4148,7 @@ mod tests {
         turn(cx, handle, |window, cx| {
             assert_eq!(
                 window.find("collection-status").label(),
-                Some("1 items"),
+                Some("1 item"),
                 "a restored item is searchable"
             );
             window.press("down", cx);
@@ -5170,7 +5173,7 @@ mod tests {
         cx.executor().advance_clock(SECOND);
         turn(cx, handle, |window, _| {
             assert!(window.try_find("form-title").is_none());
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
             assert!(window.try_find("detail-empty").is_some());
             assert_eq!(window.find("grid").focused(), Some(true));
         });
@@ -5350,7 +5353,7 @@ mod tests {
             window.click("clear-rating", cx);
         });
         turn(cx, handle, |window, cx| {
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
             assert!(window.try_find("detail-empty").is_some());
             assert_eq!(window.find("table").focused(), Some(true));
             app.update(cx, |app, cx| {
@@ -5585,7 +5588,7 @@ mod tests {
         // a title substring below that.
         let cases = [
             ("Fixture", "6 items", Some("Fixture Game")),
-            ("nandu", "1 items", Some("Fixture Novel — Ñandú")),
+            ("nandu", "1 item", Some("Fixture Novel — Ñandú")),
             ("5012345678900", "0 items", None),
             ("m", "4 items", Some("Fixture Game")),
         ];
@@ -5664,7 +5667,7 @@ mod tests {
         // Choosing a genre keeps the others on offer (MyMediaScanner's fdbdbee).
         assert_eq!(
             step(&mut |w, cx| w.click(("genre", 2usize), cx)),
-            seen("1 items", "genre×1", &all)
+            seen("1 item", "genre×1", &all)
         );
         assert_eq!(
             step(&mut |w, cx| w.click(("genre", 0usize), cx)),
@@ -5680,7 +5683,7 @@ mod tests {
         // Any, 2.0+, 3.0+, 4.0+, 4.5+: only the film is rated, 4.5.
         assert_eq!(
             step(&mut |w, cx| w.click(("min-rating", 4usize), cx)),
-            seen("1 items", "rating", &all)
+            seen("1 item", "rating", &all)
         );
         assert_eq!(
             step(&mut |w, cx| w.click(("min-rating", 0usize), cx)),
@@ -5692,7 +5695,7 @@ mod tests {
                 w.click("from-year", cx);
                 w.input("2001", cx);
             }),
-            seen("1 items", "year", &all)
+            seen("1 item", "year", &all)
         );
         assert_eq!(
             step(&mut |w, cx| {
@@ -5740,11 +5743,11 @@ mod tests {
         });
         assert_eq!(
             step(&mut |w, cx| w.click("more-filters", cx)),
-            seen("1 items", "genre×2", &["Fantasy", "Jazz"])
+            seen("1 item", "genre×2", &["Fantasy", "Jazz"])
         );
         assert_eq!(
             step(&mut |w, cx| w.click("clear-facets", cx)),
-            seen("1 items", "", &["Jazz"])
+            seen("1 item", "", &["Jazz"])
         );
     }
 
@@ -6472,7 +6475,7 @@ mod tests {
                 said.starts_with("The import couldn't be finished."),
                 "{said}"
             );
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
             assert!(window.try_find("library-notice").is_none());
             window.click("import-cancel", cx);
         });
@@ -6565,7 +6568,7 @@ mod tests {
         turn(cx, handle, |window, cx| {
             let said = window.find("import-error").label().unwrap().to_string();
             assert!(said.contains("still being used"), "{said}");
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
             assert!(window.try_find("add-item").is_some(), "it is open again");
             let now = app.read(cx).table.read(cx).delegate().hold();
             assert!(
@@ -6634,7 +6637,7 @@ mod tests {
         turn(cx, handle, |window, cx| window.press("escape", cx));
         turn(cx, handle, |window, _| {
             assert!(window.try_find("import-title").is_none());
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
         });
         assert!(!data.join("work").exists());
         // And another can follow.
@@ -6670,7 +6673,7 @@ mod tests {
         });
         turn(cx, handle, |window, _| {
             assert!(window.try_find("import-title").is_none());
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
         });
         choose(cx, handle, "open-import", Some(&backup));
         turn(cx, handle, |window, cx| {
@@ -6758,7 +6761,7 @@ mod tests {
             window.press("enter", cx);
         });
         turn(cx, handle, |window, _| {
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
         });
         assert!(!data.join("previous").exists());
     }
@@ -6985,7 +6988,7 @@ mod tests {
         });
         turn(cx, handle, |window, _| {
             assert!(window.try_find("welcome-title").is_none());
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
             assert_eq!(
                 window.find("library-notice").label(),
                 Some("Restored 1 item from a backup.")
@@ -7339,7 +7342,7 @@ mod tests {
         });
         turn(cx, handle, |window, _| {
             assert!(window.try_find("library-error").is_none());
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
         });
         let kept = names(&data.join("previous"));
         assert_eq!(kept.len(), 1);
@@ -7384,7 +7387,7 @@ mod tests {
                 said.starts_with("The restore couldn't be finished."),
                 "{said}"
             );
-            assert_eq!(window.find("collection-status").label(), Some("1 items"));
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
             assert!(window.try_find("add-item").is_some(), "it is open again");
             window.click("import-cancel", cx);
         });
@@ -7628,6 +7631,37 @@ mod tests {
             assert_eq!(window.rem_size(), px(17.6));
         });
         again.quit();
+    }
+
+    /// WCAG 2's contrast between two colours, the first drawn over the second.
+    fn contrast(text: gpui_kit::Hsla, behind: gpui_kit::Hsla) -> f32 {
+        let light = |colour: gpui_kit::Hsla| {
+            let rgb = colour.to_rgb();
+            let [r, g, b] = [rgb.r, rgb.g, rgb.b].map(|c| {
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let (a, b) = (light(behind.blend(text)), light(behind));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[gpui_kit::test]
+    fn the_table_headings_can_be_read_in_light_and_in_dark(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        for brightness in [Brightness::Light, Brightness::Dark] {
+            turn(cx, handle, |window, cx| {
+                super::show_brightness(brightness, window, cx);
+                let theme = cx.theme();
+                let behind = theme.background.blend(theme.table_head);
+                let contrast = contrast(theme.table_head_foreground, behind);
+                assert!(contrast >= 4.5, "{brightness:?}: {contrast}");
+            });
+        }
     }
 
     #[gpui_kit::test]
