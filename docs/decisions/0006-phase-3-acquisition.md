@@ -287,7 +287,7 @@ Choices made while building it:
 8. **Its search by title isn't used.** It allows 40 a day, and finds shops' names.
 9. **The switch is the same,** and the text under it now says that a barcode can go on to UPCitemdb. The Covers dialog says that a cover may come from a shop's website. The switch has never been in a release, so nobody has agreed to less (slice 4, item 1).
 
-SHOWNBY
+**Shown by** tests on made-up answers: the order for each kind of barcode; the next service asked only after "doesn't know it"; both services named, and the title search there, when UPCitemdb is in trouble; its spacing and its rests; its answer read, kept in MyMediaScanner's form, found again and saved; lookups turned off between the two; a batch that asks it last, goes on where it failed, and doesn't ask about an item that isn't kept after all; and a log without barcodes or titles. Of 20 deliberate faults, 17 were caught at once and three after a test was added. `check.py` passed but for the window's place, which can't be checked while the display is asleep.
 
 **Not tried:** any real request. The documentation gives no example of a category, so whether the guess fits what it sends isn't known.
 
