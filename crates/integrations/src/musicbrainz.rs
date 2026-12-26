@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use scanner_domain::catalogue::MediaType;
-use scanner_domain::lookup::{self, Answer, Candidate, Found, Source, Trouble};
+use scanner_domain::lookup::{self, Answer, Candidate, Coverless, Found, Source, Trouble};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use url::Url;
@@ -41,15 +41,13 @@ impl MusicBrainz {
         stop: &AtomicBool,
     ) -> Result<(Answer, Option<String>), Trouble> {
         let releases = self.search(format!("barcode:{}", term(barcode)), stop)?;
-        let mut ranked = lookup::rank(releases.iter().map(Release::candidate).collect());
-        if !lookup::first_is_clear(&ranked) {
+        let Some(short) = clear(&releases) else {
+            let mut ranked = ranked(&releases);
             ranked.truncate(lookup::MOST_CANDIDATES);
             let several = !ranked.is_empty();
             let answer = several.then_some(Answer::Several(ranked));
             return Ok((answer.unwrap_or(Answer::Nothing), None));
-        }
-        let is_first = |release: &&Release| release.candidate() == ranked[0];
-        let short = releases.iter().find(is_first).expect("it was ranked");
+        };
         let (found, details) = self.whole(short, stop);
         let keep = details.and_then(|details| serde_json::to_string(&details).ok());
         Ok((Answer::One(Box::new(found)), keep))
@@ -67,11 +65,7 @@ impl MusicBrainz {
     /// Releases with a title like this one, in the service's order. The only one comes whole. It blocks,
     /// as [`Self::by_barcode`] does.
     pub fn by_title(&self, title: &str, stop: &AtomicBool) -> Result<Answer, Trouble> {
-        // In capitals, AND, OR and NOT are commands. Without the brackets, only the first word would
-        // be looked for in the titles.
-        let title = term(&title.to_lowercase());
-        let releases = self.search(format!("release:({title})"), stop)?;
-        Ok(match &releases[..] {
+        Ok(match &self.with_title(title, stop)?[..] {
             [] => Answer::Nothing,
             [only] => Answer::One(Box::new(self.whole(only, stop).0)),
             several => {
@@ -79,6 +73,40 @@ impl MusicBrainz {
                 Answer::Several(several.map(Release::candidate).collect())
             }
         })
+    }
+
+    /// Where there is a cover for an item, if there is one that is certainly of it: the release's that it
+    /// was saved from, or else of the only release with its barcode, or with its title. An address is
+    /// never made up, as it is in [`Found`]. It blocks, as [`Self::by_barcode`] does.
+    pub fn cover_for(
+        &self,
+        item: &Coverless,
+        stop: &AtomicBool,
+    ) -> Result<Option<String>, Trouble> {
+        if let Some(release) = &item.release {
+            return self.front(Some(release), item.release_group.as_deref(), stop);
+        }
+        if let Some(barcode) = &item.barcode {
+            let releases = self.search(format!("barcode:{}", term(barcode)), stop)?;
+            if let Some(release) = clear(&releases)
+                && let Some(cover) = self.cover(release, stop)?
+            {
+                return Ok(Some(cover));
+            }
+        }
+        match &self.with_title(&item.title, stop)?[..] {
+            [only] if item.is_called(only.title.as_deref(), only.artist().as_deref()) => {
+                self.cover(only, stop)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn with_title(&self, title: &str, stop: &AtomicBool) -> Result<Vec<Release>, Trouble> {
+        // In capitals, AND, OR and NOT are commands. Without the brackets, only the first word would
+        // be looked for in the titles.
+        let title = term(&title.to_lowercase());
+        self.search(format!("release:({title})"), stop)
     }
 
     fn search(&self, query: String, stop: &AtomicBool) -> Result<Vec<Release>, Trouble> {
@@ -106,7 +134,8 @@ impl MusicBrainz {
 
     fn with_cover(&self, release: &Release, stop: &AtomicBool) -> Found {
         let mut found = release.found();
-        if let Some(cover) = self.cover(release, stop) {
+        // A failure is no cover.
+        if let Ok(Some(cover)) = self.cover(release, stop) {
             found.cover_url = Some(cover);
         }
         found
@@ -123,29 +152,49 @@ impl MusicBrainz {
         self.releases.get(&address(RELEASES, &[id], &query), stop)
     }
 
-    /// The front cover of the release, or else of its group. A failure is no cover.
-    fn cover(&self, release: &Release, stop: &AtomicBool) -> Option<String> {
+    fn cover(&self, release: &Release, stop: &AtomicBool) -> Result<Option<String>, Trouble> {
         let group = release.release_group.as_ref();
-        let places = [
-            ("release", release.id.as_deref()),
-            ("release-group", group.and_then(|group| group.id.as_deref())),
-        ];
+        let group = group.and_then(|group| group.id.as_deref());
+        self.front(release.id.as_deref(), group, stop)
+    }
+
+    /// The front cover of a release, or else of its group.
+    fn front(
+        &self,
+        release: Option<&str>,
+        group: Option<&str>,
+        stop: &AtomicBool,
+    ) -> Result<Option<String>, Trouble> {
+        let places = [("release", release), ("release-group", group)];
         for (kind, id) in places {
             let Some(id) = id else { continue };
             let listing: Option<Covers> = self
                 .covers
-                .get(&address(COVERS, &[kind, id, ""], &[]), stop)
-                .ok()?;
+                .get(&address(COVERS, &[kind, id, ""], &[]), stop)?;
             let images = listing
                 .and_then(|listing| listing.images)
                 .unwrap_or_default();
             if let Some(front) = images.into_iter().find(|image| image.front == Some(true)) {
                 let sizes = front.thumbnails.unwrap_or_default();
-                return sizes.large.or(sizes.size_250).or(front.image);
+                return Ok(sizes.large.or(sizes.size_250).or(front.image));
             }
         }
-        None
+        Ok(None)
     }
+}
+
+/// The likeliest first.
+fn ranked(releases: &[Release]) -> Vec<Candidate> {
+    lookup::rank(releases.iter().map(Release::candidate).collect())
+}
+
+/// The one among these that is likelier than the others by far, if there is one.
+fn clear(releases: &[Release]) -> Option<&Release> {
+    let ranked = ranked(releases);
+    let first = lookup::first_is_clear(&ranked).then(|| &ranked[0])?;
+    releases
+        .iter()
+        .find(|release| release.candidate() == *first)
 }
 
 /// What [`MusicBrainz::by_barcode`] or MyMediaScanner kept, or `None` if it can't be read.
@@ -915,5 +964,124 @@ mod tests {
             music.by_title("x", &RUNNING),
             Err(Trouble::Busy { .. })
         ));
+    }
+
+    fn album(barcode: &str) -> Coverless {
+        let mut item = Coverless::new("i", MediaType::Music, barcode, "An Album").unwrap();
+        item.creator = Some("A Band".into());
+        item
+    }
+
+    fn picture(address: &str) -> Reply {
+        reply(
+            200,
+            &json!({"images": [{"front": true, "image": address}]}).to_string(),
+        )
+    }
+
+    /// What was asked: whose cover, or the search.
+    fn steps(asked: &Asked) -> Vec<String> {
+        let asked = asked.lock().unwrap();
+        let steps = asked.iter().map(|address| {
+            let address = Url::parse(address).unwrap();
+            let query = address.query_pairs().find(|(key, _)| key == "query");
+            query.map_or(address.path().into(), |(_, query)| query.into_owned())
+        });
+        steps.collect()
+    }
+
+    #[test]
+    fn the_cover_of_a_known_release_is_asked_for_without_a_search() {
+        let mut item = album(BARCODE);
+        item.release = Some("r-1".into());
+        item.release_group = Some("g-1".into());
+        let own = "coverartarchive.org/release/r-1/";
+        let group = "coverartarchive.org/release-group/g-1/";
+        let (music, asked) = music(vec![(group, picture("https://example.com/g.jpg"))]);
+        assert_eq!(
+            music.cover_for(&item, &RUNNING),
+            Ok(Some("https://example.com/g.jpg".into()))
+        );
+        assert_eq!(steps(&asked), ["/release/r-1/", "/release-group/g-1/"]);
+
+        // It is this release, so no other is looked for, and no address is made up.
+        let (music, asked) = self::music(vec![]);
+        assert_eq!(music.cover_for(&item, &RUNNING), Ok(None));
+        assert_eq!(asked.lock().unwrap().len(), 2);
+
+        // Not to know is not the same as that there is none.
+        let (music, _) = self::music(vec![(own, reply(500, ""))]);
+        assert_eq!(music.cover_for(&item, &RUNNING), Err(Trouble::Unreachable));
+    }
+
+    #[test]
+    fn a_cover_is_looked_for_by_barcode_and_then_by_title() {
+        let by_barcode = "query=barcode";
+        let by_title = "query=release";
+        let one = json!([{"id": "a", "title": "Anything"}]);
+        let named = |title: &str, artist: &str| {
+            found(json!([{"id": "b", "title": title, "artist-credit": [{"name": artist}]}]))
+        };
+        let two = json!([{"id": "b", "title": "An Album"}, {"id": "c", "title": "An Album"}]);
+        let a = ("release/a/", picture("https://example.com/a.jpg"));
+        let b = ("release/b/", picture("https://example.com/b.jpg"));
+        for (answers, expected, steps_taken) in [
+            (
+                vec![(by_barcode, found(one.clone())), a.clone()],
+                Some("a"),
+                2,
+            ),
+            (
+                vec![(by_title, named("an album", "A Band")), b.clone()],
+                Some("b"),
+                3,
+            ),
+            // A release without a cover.
+            (
+                vec![
+                    (by_barcode, found(one)),
+                    (by_title, named("An Album", "A Band")),
+                    b.clone(),
+                ],
+                Some("b"),
+                4,
+            ),
+            // Several, or something else.
+            (
+                vec![
+                    (by_barcode, found(two.clone())),
+                    (by_title, found(two)),
+                    b.clone(),
+                ],
+                None,
+                2,
+            ),
+            (
+                vec![(by_title, named("An Album II", "A Band")), b.clone()],
+                None,
+                2,
+            ),
+            (vec![(by_title, named("An Album", "Others")), b], None, 2),
+            (vec![], None, 2),
+        ] {
+            let (music, asked) = music(answers);
+            let cover = expected.map(|id| format!("https://example.com/{id}.jpg"));
+            assert_eq!(
+                music.cover_for(&album(BARCODE), &RUNNING),
+                Ok(cover),
+                "{asked:?}"
+            );
+            assert_eq!(steps(&asked).len(), steps_taken, "{asked:?}");
+        }
+        // Without a barcode, by its title alone.
+        let (music, asked) = music(vec![]);
+        assert_eq!(music.cover_for(&album("MANUAL-1"), &RUNNING), Ok(None));
+        assert_eq!(steps(&asked), ["release:(an album)"]);
+        let (music, asked) = self::music(vec![(by_barcode, reply(503, ""))]);
+        assert!(matches!(
+            music.cover_for(&album(BARCODE), &RUNNING),
+            Err(Trouble::Busy { .. })
+        ));
+        assert_eq!(asked.lock().unwrap().len(), 1);
     }
 }

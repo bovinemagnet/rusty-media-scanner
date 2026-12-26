@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::barcode::BarcodeType;
+use crate::barcode::{self, BarcodeType};
 use crate::catalogue::MediaType;
 
 /// The most that are offered to choose from.
@@ -187,6 +187,51 @@ pub fn first_is_clear(ranked: &[Candidate]) -> bool {
     }
 }
 
+/// An item without a cover, and what a service can be asked for one with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Coverless {
+    pub id: String,
+    /// The service that knows this type of item.
+    pub source: Source,
+    /// Only if it is one that this service knows.
+    pub barcode: Option<String>,
+    pub title: String,
+    pub creator: Option<String>,
+    /// The MusicBrainz IDs of the release and its group, if the item was found there.
+    pub release: Option<String>,
+    pub release_group: Option<String>,
+}
+
+impl Coverless {
+    /// `None` if no service here knows this type of item. Its barcode says nothing about that: a film's
+    /// looks like an album's.
+    pub fn new(id: &str, media_type: MediaType, barcode: &str, title: &str) -> Option<Self> {
+        let sources = [Source::MusicBrainz, Source::OpenLibrary];
+        let source = sources.into_iter().find(|s| s.media_type() == media_type)?;
+        // One of an item that was added by hand is made up.
+        let kind = barcode::detect(barcode);
+        let is_known = kind != BarcodeType::Unknown && Source::for_barcode(kind) == Some(source);
+        Some(Self {
+            id: id.into(),
+            source,
+            barcode: is_known.then(|| barcode.trim().into()),
+            title: title.into(),
+            creator: None,
+            release: None,
+            release_group: None,
+        })
+    }
+
+    /// Whether something with this title is certainly this item. A search finds titles that are only
+    /// like it, and the same title by somebody else.
+    pub fn is_called(&self, title: Option<&str>, creator: Option<&str>) -> bool {
+        let is_same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
+        let creators = self.creator.as_deref().zip(creator);
+        title.is_some_and(|title| is_same(title, &self.title))
+            && creators.is_none_or(|(ours, theirs)| is_same(ours, theirs))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,5 +355,68 @@ mod tests {
         ] {
             assert_eq!(Source::for_barcode(kind), source, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_cover_is_asked_of_the_service_for_the_type_and_not_for_the_barcode() {
+        let ean = "4006381333931";
+        for (media_type, barcode, expected) in [
+            (
+                MediaType::Music,
+                ean,
+                Some((Source::MusicBrainz, Some(ean))),
+            ),
+            (
+                MediaType::Music,
+                "012345678905",
+                Some((Source::MusicBrainz, Some("012345678905"))),
+            ),
+            (
+                MediaType::Book,
+                "9780141036137",
+                Some((Source::OpenLibrary, Some("9780141036137"))),
+            ),
+            (
+                MediaType::Book,
+                "080442957X",
+                Some((Source::OpenLibrary, Some("080442957X"))),
+            ),
+            // One that the service doesn't know, or that says nothing to anybody, stays here.
+            (
+                MediaType::Music,
+                "9780141036137",
+                Some((Source::MusicBrainz, None)),
+            ),
+            (MediaType::Book, ean, Some((Source::OpenLibrary, None))),
+            (
+                MediaType::Music,
+                "MANUAL-0190a7",
+                Some((Source::MusicBrainz, None)),
+            ),
+            (MediaType::Music, "", Some((Source::MusicBrainz, None))),
+            (MediaType::Film, ean, None),
+            (MediaType::Tv, ean, None),
+            (MediaType::Game, ean, None),
+            (MediaType::Unknown, ean, None),
+        ] {
+            let item = Coverless::new("i", media_type, barcode, "T");
+            let asked = item
+                .as_ref()
+                .map(|item| (item.source, item.barcode.as_deref()));
+            assert_eq!(asked, expected, "{media_type:?} {barcode}");
+        }
+    }
+
+    #[test]
+    fn a_title_is_the_same_only_if_nothing_speaks_against_it() {
+        let mut item = Coverless::new("i", MediaType::Music, "", " Homogenic").unwrap();
+        item.creator = Some("Björk".into());
+        assert!(item.is_called(Some("homogenic"), Some("BJÖRK ")));
+        assert!(item.is_called(Some("Homogenic"), None));
+        assert!(!item.is_called(Some("Homogenic"), Some("Somebody")));
+        assert!(!item.is_called(Some("Homogenic Live"), Some("Björk")));
+        assert!(!item.is_called(None, Some("Björk")));
+        item.creator = None;
+        assert!(item.is_called(Some("Homogenic"), Some("Somebody")));
     }
 }

@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use scanner_domain::catalogue::MediaType;
-use scanner_domain::lookup::{self, Answer, Candidate, Found, Source, Trouble};
+use scanner_domain::lookup::{self, Answer, Candidate, Coverless, Found, Source, Trouble};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use url::Url;
@@ -56,6 +56,29 @@ impl OpenLibrary {
         let book: Book = serde_json::from_value(entry.into()).map_err(|_| Trouble::Unreadable)?;
         let keep = serde_json::to_string(&book).ok();
         Ok((Answer::One(Box::new(book.found())), keep))
+    }
+
+    /// Where there is a cover for an item, if there is one that is certainly of it: of the book with its
+    /// ISBN, or else of the only one with its title. It blocks, as [`Self::by_isbn`] does.
+    pub fn cover_for(
+        &self,
+        item: &Coverless,
+        stop: &AtomicBool,
+    ) -> Result<Option<String>, Trouble> {
+        if let Some(isbn) = &item.barcode
+            && let (Answer::One(book), _) = self.by_isbn(isbn, stop)?
+            && book.cover_url.is_some()
+        {
+            return Ok(book.cover_url);
+        }
+        Ok(match self.by_title(&item.title, stop)? {
+            Answer::One(book)
+                if item.is_called(book.title.as_deref(), book.subtitle.as_deref()) =>
+            {
+                book.cover_url
+            }
+            _ => None,
+        })
     }
 
     /// Books with a title like this one, in the service's order, each with all that there is of it. It
@@ -513,5 +536,58 @@ mod tests {
         library.by_isbn(ISBN, &RUNNING).unwrap();
         library.by_title("x", &RUNNING).unwrap();
         assert!(*waited.lock().unwrap() >= Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_books_cover_is_looked_for_by_isbn_and_then_by_title() {
+        let mut item = Coverless::new("i", MediaType::Book, ISBN, "Good Omens").unwrap();
+        item.creator = Some("Terry Pratchett".into());
+        let isbn = |entry: Value| json!({ format!("ISBN:{ISBN}"): entry });
+        let bare = isbn(json!({"title": "Good Omens"}));
+        let work =
+            |author: &str| json!({"title": "Good Omens", "author_name": [author], "cover_i": 42});
+        let two = json!({"docs": [work("Terry Pratchett"), work("Terry Pratchett")]});
+        for (by_isbn, by_title, expected, requests) in [
+            (
+                isbn(guide()),
+                json!({}),
+                Some("https://example.com/L.jpg"),
+                1,
+            ),
+            (
+                bare.clone(),
+                json!({"docs": [work("Terry Pratchett")]}),
+                Some("https://covers.openlibrary.org/b/id/42-L.jpg"),
+                2,
+            ),
+            (
+                json!({}),
+                json!({"docs": [work("Terry Pratchett")]}),
+                Some("https://covers.openlibrary.org/b/id/42-L.jpg"),
+                2,
+            ),
+            (json!({}), json!({"docs": [work("Somebody")]}), None, 2),
+            (bare, two, None, 2),
+        ] {
+            let asked = Asked::default();
+            let list = asked.clone();
+            let ask: Ask = Arc::new(move |address| {
+                list.lock().unwrap().push(address.into());
+                let answer = if address.contains("search.json") {
+                    &by_title
+                } else {
+                    &by_isbn
+                };
+                Ok(reply(200, &answer.to_string()))
+            });
+            let books = OpenLibrary::new(ask, clock().0);
+            assert_eq!(
+                books.cover_for(&item, &RUNNING),
+                Ok(expected.map(Into::into))
+            );
+            assert_eq!(asked.lock().unwrap().len(), requests);
+        }
+        let (books, ..) = library(500, "");
+        assert_eq!(books.cover_for(&item, &RUNNING), Err(Trouble::Unreachable));
     }
 }
