@@ -43,10 +43,11 @@ fn by_barcode(services: &Services, source: Source, code: &str) -> Answer {
     answer
 }
 
-fn is_https(answer: &Answer) {
+/// The archive has some covers under plain addresses. The app asks for those over HTTPS too.
+fn has_a_cover(answer: &Answer) {
     if let Answer::One(found) = answer {
-        let cover = found.cover_url.as_deref().unwrap_or("https://");
-        assert!(cover.starts_with("https://"), "{cover}");
+        let cover = found.cover_url.as_deref().expect("it has a cover");
+        assert!(cover.starts_with("http"), "{cover}");
     }
 }
 
@@ -58,12 +59,12 @@ fn musicbrainz_knows_an_album() {
     for code in ["724385522925", "0724385522925"] {
         let answer = by_barcode(&services, Source::MusicBrainz, code);
         assert_ne!(answer, Answer::Nothing, "{code}");
-        is_https(&answer);
+        has_a_cover(&answer);
         if let Answer::Several(offered) = &answer {
             let one = services.release(&offered[0].source_id, &RUNNING).unwrap();
             println!("\nchosen: {one:#?}");
             assert!(matches!(&one, Answer::One(found) if found.media_type == MediaType::Music));
-            is_https(&one);
+            has_a_cover(&one);
         }
     }
     let title = services.by_title(Source::MusicBrainz, "Kind of Blue", &RUNNING);
@@ -78,7 +79,7 @@ fn open_library_knows_a_book() {
     for code in ["9780141036144", "0141036141"] {
         let answer = by_barcode(&services, Source::OpenLibrary, code);
         assert!(matches!(answer, Answer::One(_)), "{code}");
-        is_https(&answer);
+        has_a_cover(&answer);
     }
     let unknown = by_barcode(&services, Source::OpenLibrary, "9780149998734");
     assert_eq!(unknown, Answer::Nothing);
@@ -92,11 +93,11 @@ fn open_library_knows_a_book() {
 fn upcitemdb_answers_without_a_key() {
     let services = services();
     // A film, and an album that shops know too.
-    for code in ["883929106776", "724385522925"] {
+    for code in ["085391773726", "724385522925"] {
         match services.by_barcode(Source::Upcitemdb, code, &RUNNING) {
             Ok((answer, _)) => {
                 println!("\n{code}: {answer:#?}");
-                is_https(&answer);
+                has_a_cover(&answer);
             }
             Err(Trouble::Busy { again_in }) => println!("\nbusy for {again_in:?}"),
             Err(trouble) => panic!("{trouble:?}"),
