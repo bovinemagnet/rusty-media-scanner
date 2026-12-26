@@ -363,13 +363,16 @@ You can always still add the item by hand.
 An answer opens nothing and doesn't take the focus, because the next scan may be half typed when it comes.
 
 The services that know films, TV and games well need keys and aren't asked yet, and these can't be searched for by title.
-Google Books isn't asked, because it needs a key. It is planned with the other services that need one.
+They come in Phase 5.
+Google Books isn't asked, because it needs a key. It comes in Phase 5, with TMDB, Discogs and the other services that need one.
 
 A single answer with details is kept in the library for seven days, so a barcode that was found isn't asked about twice.
 That includes one that UPCitemdb found: for those seven days, the first service isn't asked about it again.
 Open Library and UPCitemdb answers that MyMediaScanner kept are read too. A kept Google Books answer isn't used yet.
 Requests to MusicBrainz, and to Open Library, are at least 1.1 seconds apart.
 One of these that says it is busy is left alone for as long as it says, up to 15 minutes, or for 10 seconds if it doesn't say.
+When MusicBrainz is overloaded, a lookup can take some seconds longer: if the service asks for a rest of at most five seconds, the app waits and asks again, up to three times.
+After that it says that the service is busy.
 
 UPCitemdb allows 100 requests a day and 6 a minute for each internet connection, so the app leaves ten seconds between two, and a scan may wait that long.
 When it says that it is busy or that the day's requests are used up, it is left alone for as long as it says, up to a day.
@@ -441,7 +444,7 @@ The question takes the focus, and kbd:[Enter] on it, typed or sent by a scanner,
 If you change the title or year, it is asked again.
 It isn't asked after "Add anyway", or for an item added with "Add item" in the header.
 
-NOTE: The lookup, choosing a release and searching by title included, has been tested on made-up answers only. No real request has been made to MusicBrainz, Open Library or UPCitemdb yet.
+NOTE: The lookup, choosing a release and searching by title included, has been tested automatically on made-up answers only. MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb have been asked a few times by hand, through the app's code but not from the window.
 
 [#batch]
 ==== Scanning several into a batch

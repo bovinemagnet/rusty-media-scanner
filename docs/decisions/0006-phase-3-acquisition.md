@@ -311,7 +311,7 @@ cargo test -p scanner-integrations --test live -- --ignored --nocapture
 **MusicBrainz:**
 
 - **The app's name alone is accepted.**
-- It was overloaded, and refused about half of all requests with 503 and "Retry-After: 1", curl's as well as the app's (`x-ratelimit-zone: global`). The app gave up at the first of them. Now a 503 is asked again up to three times, if the service asks for a rest of no more than five seconds. A 429 isn't, because it means that the app asked too often. MyMediaScanner doesn't ask again. With this, the whole check passed where all four attempts before had failed; a later run was refused four times in a row, which the app reports as busy.
+- It was overloaded, and refused about half of all requests with 503 and "Retry-After: 1", curl's as well as the app's (`x-ratelimit-zone: global`). The app gave up at the first of them. Now a 503 is asked again up to three times, if the service asks for a rest of no more than five seconds. A 429 isn't, because it means that the app asked too often. MyMediaScanner doesn't ask again. With this, the whole check passed where all four attempts before had failed; two later runs were each refused four times in a row at one step, which the app reports as busy.
 - A UPC-A is found as it is printed, and as an EAN-13. The score is a number. The brackets find titles of several words.
 
 **The Cover Art Archive:** some releases' addresses begin with `http://`, others with `https://`. They are kept as they come, as in MyMediaScanner, and shown over HTTPS only, as before. A cover arrived.
@@ -320,7 +320,7 @@ cargo test -p scanner-integrations --test live -- --ignored --nocapture
 
 **UPCitemdb** answers without a key, and without an `Accept` header. A film came as "Media > DVDs & Videos" and an album as "Media > Music & Sound Recordings > Music CDs", so the type is guessed right for these. One film of two wasn't known. A description can be a shop's advertisement.
 
-**Still not known:** how long UPCitemdb asks to wait, because it wasn't asked often enough to refuse; and how often covers are found for a real collection.
+**Still not known:** how long UPCitemdb asks to wait, because it wasn't asked often enough to refuse; whether a real MusicBrainz release that was kept is read back, because this album always gave several, and only a single answer is kept; the search for missing covers; and how often covers are found for a real collection.
 
 ## For the owner to decide
 

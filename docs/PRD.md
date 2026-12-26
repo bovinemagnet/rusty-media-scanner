@@ -141,6 +141,9 @@ Flutter mobile continues using its own local database. Interoperability is throu
 | Documentation | Design, planning and decision documents stay Markdown in `docs/`. User and developer documentation is Antora AsciiDoc in `src/docs` | **Decided** 2026-12-17 |
 | Reference hardware | Apple M4 Pro, macOS 27.2.1 (the development Mac) for the N02–N06 measurements | Confirmed 2026-12-18 |
 | Launch and data screens (P2.4) | A plain launch opens the default library; a first run offers import from MyMediaScanner, restore a backup or start empty, and creates nothing until one is chosen. The demo moves behind `--demo`. A restore or an import is swapped in at once (journalled; the old library kept in `previous/`), not at the next start as in MyMediaScanner. Settings in P2.4 are messages and a Backup & restore dialog only; a settings screen comes with the settings that need one | **Decided** 2026-12-22 |
+| Online lookups (Phase 3) | Off until the user turns them on, with one switch for all services. Requests name the app and its version only, without a contact | **Decided** 2026-12-26 |
+| UPCitemdb without a key | Stays for now, on its trial plan. Decide again before a release | **Decided** 2026-12-26 |
+| Services that need keys | The keys' storage and settings screen, TMDB, Discogs and Google Books move from Phase 3 to Phase 5 (P5.1). Their terms are read and decided there (record 0006, questions 7, 9 and 10) | **Decided** 2026-12-26 |
 | Release timing | Estimate after feasibility and fixture audit; no unsupported calendar commitment | Phase 0 |
 
 Open items keep their defaults until they are decided. Scope changes should update this PRD, the parity inventory, and the affected phase gates together.

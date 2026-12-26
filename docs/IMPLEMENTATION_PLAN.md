@@ -182,7 +182,7 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 
 | Clause | Evidence | State |
 | --- | --- | --- |
-| Barcode and mapper fixtures | Barcodes: MyMediaScanner's cases for normalising and telling their type, and check digits (`scanner_domain::barcode`). Answers: made-up ones for each service, whose kept JSON is compared with MyMediaScanner's, key by key (`musicbrainz`, `open_library`, `upcitemdb`; `crates/storage/tests/batches.rs` and `barcode_cache.rs`) | Done |
+| Barcode and mapper fixtures | Barcodes: MyMediaScanner's cases for normalising and telling their type, and check digits (`scanner_domain::barcode`). Answers: made-up ones for each service, whose kept JSON is compared with MyMediaScanner's, key by key (`musicbrainz`, `open_library`, `upcitemdb`; `crates/storage/tests/batches.rs` and `barcode_cache.rs`) | Done. No real answer is kept as a fixture |
 | Import | Phase 2's exit. A batch and kept answers from MyMediaScanner are read and go on here (slices 2 and 8) | Done |
 | Manual scan | Leading zeroes, double Enter, a late answer, a scan with the focus elsewhere, small windows and large text (slice 1); real window | Done |
 | USB scan | A scanner is a keyboard that ends with Enter, and the tests type as one does | **Open:** a real scanner, tried by the owner (question 6) |
@@ -193,7 +193,7 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 | 429, timeout and offline | Tests of each service's rests, spacing and timeouts, and of the words for each (slices 2, 4 and 6a). MusicBrainz' real 503s are waited out | Done |
 | Late lookup after a changed selection; repeated scan | The latest scan is the one answered; the same code within 300 ms is one scan (slices 1 and 2) | Done |
 | Offline operation (N07) | Lookups and covers are off until turned on, and everything else works without them; the real window runs with no way out | Done |
-| Live smoke test | `crates/integrations/tests/live.rs`, run by hand on 2026-12-26: MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb | Done. MusicBrainz was overloaded that day. Since the app waits for it, its part passed once from end to end, and was refused as busy once |
+| Live smoke test | `crates/integrations/tests/live.rs`, run by hand on 2026-12-26: MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb | Done. MusicBrainz was overloaded that day. Since the app waits for it, its part passed once from end to end, and was refused as busy on two other tries |
 | F04 | Slice 1 | Done but for the real scanner |
 | F05 | MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb; title search; where an answer is from; the cache | Phase 3's part is done. TMDB, Discogs and Google Books are in Phase 5 (owner, 2026-12-26) |
 | F06 | Duplicates against the library and the batch, undo and redo, restart, partial save, history (slices 8, 9 and 11) | Done |
