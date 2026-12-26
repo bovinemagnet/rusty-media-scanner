@@ -195,7 +195,7 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 | Live smoke test | None | **Open:** waits for question 2 |
 | F04 | Slice 1 | Done but for the real scanner |
 | F05 | MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb; title search; where an answer is from; the cache | **Partly:** TMDB, Discogs and Google Books wait for questions 3 and 7 |
-| F06 | Duplicates against the library and the batch, undo and redo, restart, partial save, history (slices 8 and 9) | Done but for the gaps below |
+| F06 | Duplicates against the library and the batch, undo and redo, restart, partial save, history (slices 8, 9 and 11) | Done |
 
 **What MyMediaScanner's scanning has and this doesn't yet** (compared by reading its screens at the audited commit):
 
@@ -206,8 +206,6 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 | Google Books, before Open Library | Slice 5, after question 7 |
 | A screen for the services' keys | Slice 5, after question 3 |
 | "Look up as", the kinds of media to look for, and its ISBN mode, which takes any barcode for a book's. Here the barcode's own shape decides | Not planned yet. It matters most once TMDB is there |
-| Saving one item of a batch by itself. Here all that are ready are saved at once | Not planned yet |
-| Keys for undo and redo in a batch. Here they are buttons | Not planned yet |
 | Games from IGDB, series from TVDB, and more details from TheAudioDB and fanart.tv | Phase 5 |
 | Saving to TMDB only, or to both, and its watchlist and favourites | Phase 6 |
 | The camera, and reading a cover's text | Phase 7 |

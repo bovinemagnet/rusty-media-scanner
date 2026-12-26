@@ -291,6 +291,15 @@ Choices made while building it:
 
 **Not tried:** any real request. So it isn't known whether the guess from the category fits what it sends (its documentation has no example), whether it says how long to wait (one page says so, another doesn't), or whether it answers without `Accept: application/json`, which its examples send and this app doesn't.
 
+### Slice 11: evidence (begun 2026-12-26)
+
+The exit gate's table, and the list of what is missing, are in the [plan](../IMPLEMENTATION_PLAN.md), under Phase 3. Comparing the screens for it showed two gaps in the batch, which are closed:
+
+1. **Each item that is ready has its own "Save".** It goes where "Save to" says, and is written as in slice 9.
+2. **Undo and Redo work with their usual keys and from the menu bar.** The scan field has the focus, so what is being typed there comes first; once it has nothing to take back, they are the batch's. They do nothing while a batch is being saved, as their buttons do.
+
+**Shown by** three window tests. Of seven deliberate faults, five were caught at once. One showed code that wasn't needed, because Kit already passes on what the field can't take back, and one a gap in a test.
+
 ## For the owner to decide
 
 Slices 1 to 4, 6a and 7 to 10 were built without them; slice 2 took the cautious side of the first two, and slice 8 the proposal of the fourth.

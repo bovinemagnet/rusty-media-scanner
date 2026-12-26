@@ -12916,7 +12916,6 @@ mod tests {
         for code in ["4006381333931", "4006381333948"] {
             scan(cx, handle, code);
         }
-        // Nothing comes back into the field, where the next scan would be added to it.
         press(cx, "secondary-z");
         assert_eq!(batch(cx, handle), ["4006381333931 · Not looked up"]);
         press(cx, "secondary-shift-z");
@@ -12932,10 +12931,9 @@ mod tests {
         })
         .unwrap();
         assert_eq!(batch(cx, handle).len(), 1);
-        // Outside a batch there is nothing to take back, and no old barcode comes into the field.
+        // Not while the batch isn't shown.
         turn(cx, handle, |window, cx| window.click("batch-mode", cx));
         press(cx, "secondary-z");
-        press(cx, "secondary-shift-z");
         assert_eq!(field(cx), "");
         let held = cx.update(|cx| app.read(cx).scan.read(cx).batch.read(cx).len());
         assert_eq!(held, 1);

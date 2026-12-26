@@ -693,18 +693,14 @@ impl Scan {
         cx.notify();
     }
 
-    /// Undo and Redo, by their keys or from the menu bar. Of what is being typed they are the field's own.
-    /// An empty field would bring an old barcode back, for the next scan to be added to.
+    /// Undo and Redo, by their keys or from the menu bar, once the field has nothing of its own to take
+    /// back: Kit passes them on then.
     fn step(
         &mut self,
         step: impl FnOnce(&mut Batch, &mut Window, &mut Context<Batch>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.input.read(cx).value().is_empty() {
-            return;
-        }
-        cx.stop_propagation();
         self.batch.update(cx, |batch, cx| {
             if batch.is_on {
                 step(batch, window, cx);
@@ -992,10 +988,10 @@ impl Render for Scan {
                     h_flex()
                         .w_full()
                         .max_w(rems(25.))
-                        .capture_action(cx.listener(|scan, _: &input::Undo, window, cx| {
+                        .on_action(cx.listener(|scan, _: &input::Undo, window, cx| {
                             scan.step(Batch::undo, window, cx);
                         }))
-                        .capture_action(cx.listener(|scan, _: &input::Redo, window, cx| {
+                        .on_action(cx.listener(|scan, _: &input::Redo, window, cx| {
                             scan.step(Batch::redo, window, cx);
                         }))
                         .child(
