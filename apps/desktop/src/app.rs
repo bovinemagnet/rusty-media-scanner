@@ -9312,6 +9312,47 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn what_tells_releases_apart_is_never_cut_off(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        answer_lookups(cx, &app, |_| {
+            let release = |id: &str| {
+                format!(
+                    r#"{{"id":"{id}","title":"{}","status":"Official","country":"JP","date":"2001",
+                        "label-info":[{{"catalog-number":"FIX-{id}","label":{{"name":"{}"}}}}]}}"#,
+                    "A very long title ".repeat(6),
+                    "The label with a long name ".repeat(3)
+                )
+            };
+            reply(
+                200,
+                &format!(r#"{{"releases":[{},{}]}}"#, release("a"), release("b")),
+            )
+        });
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, _| {
+            let button = window.find(("scan-release", 0usize)).bounds();
+            let title = window.find(("scan-release-title", 0usize)).bounds();
+            let details = window.find(("scan-release-details", 0usize)).bounds();
+            assert!(button.right() <= px(800.), "{button:?}");
+            for line in [title, details] {
+                assert!(line.left() >= button.left() && line.right() <= button.right());
+                assert!(line.top() >= button.top() && line.bottom() <= button.bottom());
+            }
+            // The title may be cut. The details take the lines they need.
+            assert!(
+                details.size.height > title.size.height * 1.5,
+                "{title:?} {details:?}"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_choice_that_fails_can_be_made_again(cx: &mut TestAppContext) {
         let tmp = imported_library();
         let (handle, app) = scanning(cx, &tmp.path().join("data"));

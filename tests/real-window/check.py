@@ -260,6 +260,22 @@ SCAN_STEPS = [
     ("wait 600", None),
     ("find id:scan-online", {"role": "status", "label": "MusicBrainz has it."}),
     ("screenshot {shots}/scan-looked-up.png", None),
+    # It is checked, and goes to the wishlist.
+    ("click id:save-to-1", None),
+    ("wait 300", None),
+    ("find id:scan-field", {"focused": True}),
+    ("click id:scan-use", None),
+    ("wait 600", None),
+    ("find id:form-dialog-title", {"value": "Check what was found"}),
+    ("find id:form-title", {"value": "Made-up Album with a Rather Long Title (Expanded Edition)", "focused": True}),
+    ("find id:form-subtitle", {"value": "A Band"}),
+    ("find id:form-save", {"label": "Save to wishlist"}),
+    ("screenshot {shots}/scan-check.png", None),
+    ("click id:form-save", None),
+    ("wait 1200", None),
+    ("find id:scan-answer", {"label": "4006381333931 is on your wishlist."}),
+    ("find id:scan-use", {"visible": None}),
+    ("click id:save-to-0", None),
     ("type 0000000000024", None),
     ("key enter", None),
     ("wait 1500", None),
@@ -279,6 +295,25 @@ SCAN_STEPS = [
     ("find id:form-title", {"visible": None}),
     ("find id:scan-answer", {"label": "0000000000024 is in your collection."}),
     ("find id:scan-field", {"value": "", "focused": True}),
+    ("find id:collection-status", {"label": "7 items"}),
+    # The same title again is asked about, and Enter is no answer.
+    ("type 0000000000031", None),
+    ("key enter", None),
+    ("wait 1500", None),
+    ("click id:scan-add", None),
+    ("wait 600", None),
+    ("type SCANNED", None),
+    ("click id:form-save", None),
+    ("wait 600", None),
+    ("find id:form-duplicate", {"role": "alert", "focused": True}),
+    ("find id:form-duplicate-item-0", {"label": "Scanned · Unknown"}),
+    ("find id:form-save", {"label": "Save anyway"}),
+    ("screenshot {shots}/scan-duplicate.png", None),
+    ("key enter", None),
+    ("wait 600", None),
+    ("find id:form-duplicate", {"focused": True}),
+    ("click id:form-cancel", None),
+    ("wait 600", None),
     ("find id:collection-status", {"label": "7 items"}),
     ("click id:filter-all", None),
     ("wait 400", None),
@@ -575,15 +610,19 @@ def check_scan():
         steps, failures = drive(SCAN_STEPS, "--data-dir", str(data))
         db = sqlite3.connect(data / "library.sqlite")
         stored = db.execute("SELECT title, barcode, barcode_type FROM media_items ORDER BY rowid DESC LIMIT 1").fetchall()
+        wished = db.execute("SELECT barcode, source_apis, acquired_at, json_extract(extra_metadata, '$.musicbrainz_release_id') "
+                            "FROM media_items WHERE ownership_status = 'wishlist' ORDER BY rowid DESC LIMIT 1").fetchall()
         db.close()
+        if wished != [("4006381333931", '["musicbrainz"]', None, "made-up")]:
+            failures.append(f"the wishlist item is stored as {wished}")
         if stored != [("Scanned", "0000000000024", "ean13")]:
             failures.append(f"the scanned item is stored as {stored}")
         text = (data / "logs" / "rusty-media-scanner.log").read_text()
-        if (searches := text.count("a barcode was looked for")) != 5:
-            failures.append(f"expected 5 searches, for four scans and the item saved, got {searches}")
+        if (searches := text.count("a barcode was looked for")) != 7:
+            failures.append(f"expected 7 searches, for five scans and the two items saved, got {searches}")
         lookups = [line.split("::scan: ")[-1].split(" ms=")[0] for line in text.splitlines() if "looked up" in line]
         expected = ['a barcode was looked up source="musicbrainz" answer="one" was_kept=true',
-                    'a barcode couldn\'t be looked up source="musicbrainz" trouble=Unreachable']
+                    *['a barcode couldn\'t be looked up source="musicbrainz" trouble=Unreachable'] * 2]
         if lookups != expected:
             failures.append(f"lookups in the log: expected {expected}, got {lookups}")
         failures += [f"the log holds {code!r}"

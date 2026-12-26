@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
-    ActiveTheme,
+    ActiveTheme, Selectable as _,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -140,38 +140,42 @@ impl Online {
         }
     }
 
-    /// A line for each release, with what tells it from the others.
-    fn releases(&self) -> Vec<String> {
-        let line = |parts: Vec<Option<String>>| {
-            let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
-            parts.collect::<Vec<_>>().join(" · ")
-        };
+    /// Each release: whose it is and what it is called, and then what tells it from the others.
+    fn releases(&self) -> Vec<(String, String)> {
         let year = |year: Option<i64>| year.map(|year| year.to_string());
         match &self.answer {
-            Some(Ok(lookup::Answer::One(found))) => vec![line(vec![
-                found.title.clone(),
-                found.subtitle.clone(),
-                year(found.year),
-                found.format.clone(),
-                found.publisher.clone(),
-            ])],
+            Some(Ok(lookup::Answer::One(found))) => vec![(
+                line([found.title.clone(), found.subtitle.clone()]),
+                line([
+                    year(found.year),
+                    found.format.clone(),
+                    found.publisher.clone(),
+                ]),
+            )],
             Some(Ok(lookup::Answer::Several(releases))) => releases
                 .iter()
                 .map(|release| {
-                    line(vec![
-                        Some(release.title.clone()),
-                        release.subtitle.clone(),
-                        year(release.year),
-                        release.format.clone(),
-                        release.country.clone(),
-                        release.label.clone(),
-                        release.catalogue_number.clone(),
-                    ])
+                    (
+                        line([Some(release.title.clone()), release.subtitle.clone()]),
+                        line([
+                            year(release.year),
+                            release.format.clone(),
+                            release.country.clone(),
+                            release.label.clone(),
+                            release.catalogue_number.clone(),
+                        ]),
+                    )
                 })
                 .collect(),
             _ => Vec::new(),
         }
     }
+}
+
+/// What there is of the parts, in one line.
+fn line<const N: usize>(parts: [Option<String>; N]) -> String {
+    let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
+    parts.collect::<Vec<_>>().join(" · ")
 }
 
 /// Why there is no answer, and what to do again.
@@ -553,10 +557,36 @@ impl Scan {
                     .max_w_full()
                     .child(Label::new(said).when(wrong, |said| said.text_color(cx.theme().danger))),
             )
-            .children(releases.map(|(ix, release)| {
+            .children(releases.map(|(ix, (title, details))| {
+                let release = line([Some(title.clone()), Some(details.clone())]);
                 if several {
-                    let button = choice(("scan-release", ix), release, chosen == Some(ix));
-                    return button
+                    // The title may be cut off, but not the details: they are what there is to choose by.
+                    let lines = v_flex()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .id(("scan-release-title", ix))
+                                .test_support()
+                                .truncate()
+                                .child(title),
+                        )
+                        .when(!details.is_empty(), |lines| {
+                            lines.child(
+                                div()
+                                    .id(("scan-release-details", ix))
+                                    .test_support()
+                                    .whitespace_normal()
+                                    .child(details),
+                            )
+                        });
+                    let chosen = chosen == Some(ix);
+                    return Button::new(("scan-release", ix))
+                        .accessibility_label(release)
+                        .selected(chosen)
+                        .toggled(chosen)
+                        .h_auto()
+                        .py_1()
+                        .child(lines)
                         .max_w_full()
                         .on_click(cx.listener(move |scan, _, window, cx| {
                             scan.choose(ix, window, cx);
