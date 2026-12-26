@@ -214,6 +214,10 @@ LIBRARY_STEPS = [
     ("find id:detail-Location", {"value": "Fixture Living Room 🛋 › Fixture Shelf A"}),
     ("find id:detail-Series", {"value": "Fixture Saga, 1 of 3"}),
     ("screenshot {shots}/organised.png", None),
+    ("scroll id:detail-panel 0 -500", None),
+    ("wait 300", None),
+    ("find id:detail-Condition", {"value": "Near Mint", "visible": True}),
+    ("screenshot {shots}/lent.png", None),
     ("quit", None),
 ]
 # The app started again on the same folder.

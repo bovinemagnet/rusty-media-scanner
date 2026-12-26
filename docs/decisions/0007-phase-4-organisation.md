@@ -19,7 +19,7 @@ What Phase 4 starts from:
 
 | Part | Rules |
 | --- | --- |
-| Tags | A name and a colour. The detail panel shows every tag as a chip to switch on or off, and "New Tag" creates one and assigns it. Two tags may have the same name. A removed assignment stays as a marked row, and comes back when it is assigned again |
+| Tags | A name and a colour. The detail panel shows every tag as a chip to switch on or off, and "New Tag" creates one and assigns it. No two tags may have the same name, and a deleted tag keeps its name taken. A removed assignment stays as a marked row, and comes back when it is assigned again |
 | Shelves | A name and a description. Create, rename and delete; the items stay. The order on a shelf is changed by dragging, and is written as 0, 1, 2… for the whole shelf |
 | Locations | A tree (room, shelf, box, slot). Add under another, rename and delete. An item has one, shown as its path |
 | Series | They come only from a service's answer. A list with how many are owned of how many, and the owned items in order |
@@ -47,7 +47,7 @@ Found while reading. Each is a rule here instead:
 7. **A list's rows are lost if nothing was found for them,** and also if several things were found. The preview counts them, but they can't be saved. The exit gate forbids that. See question 2.
 8. **Rows without an ISBN or an IMDb ID aren't compared with the library,** so the same file imported twice adds them twice. They are stored with a made-up barcode, `import:<source>:<row>`, that would be enough to tell.
 9. **No notification is ever shown.** The app asks for permission, but nothing calls the function that shows one. See question 6.
-10. **Nothing in the window takes an item off a shelf or deletes a tag,** though the code for both is there. Here both have a button.
+10. **Nothing in the window takes an item off a shelf or deletes a tag,** though the code for both is there. Here both have a button. Making a tag with a deleted one's name then has to bring that one back, because the database refuses a second.
 11. **A loan is overdue on the very day it is due,** because that day is stored as its first minute. Here it is overdue once the day has passed, where the user is.
 
 ## Proposed decisions
@@ -66,7 +66,7 @@ One pull request each, with `main` as its base, tests first.
 | Slice | What | What its tests must show |
 | --- | --- | --- |
 | 1. See it (P4.1–P4.3) | The detail panel shows an item's tags, shelves, location, series, purchase, value, progress and loans, read only | The populated snapshot's rows, without the deleted ones; a location, tag or borrower that is gone; nothing written |
-| 2. Tags | Create, assign, remove, rename, delete; a filter by tag | Assigning again after removing; the same name twice; the log |
+| 2. Tags | Create, assign, remove, rename, delete; a filter by tag | Assigning again after removing; a name that is taken, also by a deleted tag; the log |
 | 3. Shelves | The list, create, rename, delete; add, remove, and reorder by keys and by dragging | Order kept across a restart; positions without gaps; the log (question 1) |
 | 4. Locations | The tree, create, rename, move, delete; an item's location | No circle; what is below a deleted one; a deep tree |
 | 5. Series | The list with owned of how many, and a series' items in order | The wishlist isn't counted; no total known |
@@ -93,7 +93,7 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 - **Money has no currency,** because none is stored. MyMediaScanner puts the sign of the computer's region before it.
 - Also shown, and not on MyMediaScanner's page for an item: its shelves and its series.
 
-**Shown by** two storage tests on the populated snapshot, five tests of the words, a window test and the real window. Of 16 deliberate faults, 15 were caught, and one showed a gap in a test, which is closed.
+**Shown by** two storage tests on the populated snapshot, five tests of the words, two window tests and the real window. Of 16 deliberate faults, 15 were caught, and one showed a gap in a test, which is closed.
 
 **Not tried:** VoiceOver on the new lines, and a library that was used for years.
 

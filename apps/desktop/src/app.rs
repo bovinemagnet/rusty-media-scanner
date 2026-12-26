@@ -5625,6 +5625,40 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn loans_have_a_line_each(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "UPDATE borrowers SET name = 'A';
+             UPDATE loans SET lent_at = 1765000000000, due_at = NULL, returned_at = NULL;
+             INSERT INTO loans (id, media_item_id, borrower_id, lent_at, updated_at)
+             VALUES ('loan-3', 'med-book-1', 'bor-1', 1765000000000, 1);",
+        );
+        // Wide enough for both on one line, so that only a line break can part them.
+        std::fs::write(
+            data.join("settings.json"),
+            r#"{"version":1,"settings":{"detail_panel_width":600}}"#,
+        )
+        .unwrap();
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.simulate_window_resize(handle.into(), size(px(1600.), px(900.)));
+        cx.run_until_parked();
+        assert!(detail_width(cx, handle) > 500.);
+        let height = |id: &str, cx: &mut TestAppContext| {
+            turn(cx, handle, |_, cx| select(&app, id, cx));
+            let mut height = px(0.);
+            turn(cx, handle, |window, _| {
+                height = window.find("detail-Lent to").bounds().size.height;
+            });
+            height
+        };
+        let one = height("med-film-1", cx);
+        let two = height("med-book-1", cx);
+        assert!(two > one * 1.9, "{one:?} {two:?}");
+    }
+
+    #[gpui_kit::test]
     fn a_rating_is_saved_with_a_star_and_can_be_cleared(cx: &mut TestAppContext) {
         let tmp = imported_library();
         let data = tmp.path().join("data");
