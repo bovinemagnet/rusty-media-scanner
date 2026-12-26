@@ -276,6 +276,13 @@ SCAN_STEPS = [
     ("find id:scan-answer", {"label": "4006381333931 is on your wishlist."}),
     ("find id:scan-use", {"visible": None}),
     ("click id:save-to-0", None),
+    # So was an answer to this one, a book.
+    ("type 9780141036137", None),
+    ("key enter", None),
+    ("wait 600", None),
+    ("find id:scan-online", {"role": "status", "label": "Open Library has it."}),
+    ("find id:scan-release-0", {"label": "Made-up Book · A Writer · 1979 · A Press"}),
+    ("screenshot {shots}/scan-book.png", None),
     ("type 0000000000024", None),
     ("key enter", None),
     ("wait 1500", None),
@@ -603,8 +610,11 @@ def check_scan():
         db = sqlite3.connect(data / "library.sqlite")
         answer = {"id": "made-up", "title": "Made-up Album with a Rather Long Title (Expanded Edition)", "date": "2001",
                   "artist-credit": [{"name": "A Band"}], "media": [{"format": "CD"}]}
-        db.execute("INSERT INTO barcode_cache VALUES ('4006381333931', 'music', ?, 'musicbrainz', ?)",
-                   (json.dumps(answer), int(time.time() * 1000)))
+        book = {"title": "Made-up Book", "authors": [{"name": "A Writer"}], "publishers": [{"name": "A Press"}],
+                "publish_date": "October 12, 1979"}
+        for row in [("4006381333931", "music", json.dumps(answer), "musicbrainz"),
+                    ("9780141036137", "book", json.dumps(book), "open_library")]:
+            db.execute("INSERT INTO barcode_cache VALUES (?, ?, ?, ?, ?)", (*row, int(time.time() * 1000)))
         db.commit()
         db.close()
         steps, failures = drive(SCAN_STEPS, "--data-dir", str(data))
@@ -618,15 +628,16 @@ def check_scan():
         if stored != [("Scanned", "0000000000024", "ean13")]:
             failures.append(f"the scanned item is stored as {stored}")
         text = (data / "logs" / "rusty-media-scanner.log").read_text()
-        if (searches := text.count("a barcode was looked for")) != 7:
-            failures.append(f"expected 7 searches, for five scans and the two items saved, got {searches}")
+        if (searches := text.count("a barcode was looked for")) != 8:
+            failures.append(f"expected 8 searches, for six scans and the two items saved, got {searches}")
         lookups = [line.split("::scan: ")[-1].split(" ms=")[0] for line in text.splitlines() if "looked up" in line]
         expected = ['a barcode was looked up source="musicbrainz" answer="one" was_kept=true',
+                    'a barcode was looked up source="open_library" answer="one" was_kept=true',
                     *['a barcode couldn\'t be looked up source="musicbrainz" trouble=Unreachable'] * 2]
         if lookups != expected:
             failures.append(f"lookups in the log: expected {expected}, got {lookups}")
         failures += [f"the log holds {code!r}"
-                     for code in ("12345678905", "0000000000024", "4006381333931", "Scanned", "Made-up") if code in text]
+                     for code in ("12345678905", "0000000000024", "4006381333931", "9780141036137", "Scanned", "Made-up") if code in text]
         return steps, failures
 
 

@@ -39,7 +39,7 @@ const REPEAT: Duration = Duration::from_millis(300);
 /// How much of what isn't a barcode is shown again.
 const SHOWN: usize = 60;
 
-/// Says which program asks, as MusicBrainz wants. Whether to add an address to reach its owner at is
+/// Says which program asks, as the services want. Whether to add an address to reach its owner at is
 /// the owner's to decide (record 0006, question 2).
 #[cfg(not(test))]
 const USER_AGENT: &str = concat!("RustyMediaScanner/", env!("CARGO_PKG_VERSION"));
@@ -119,25 +119,26 @@ impl Online {
     }
 
     fn said(&self) -> String {
+        let service = self.source.label();
         if let Some((_, sent)) = &self.chosen {
             return match sent {
-                None => "Asking MusicBrainz for that release…".into(),
-                Some(Ok(lookup::Answer::One(_))) => "MusicBrainz sent that release.".into(),
+                None => format!("Asking {service} for that release…"),
+                Some(Ok(lookup::Answer::One(_))) => format!("{service} sent that release."),
                 Some(Ok(_)) => {
-                    "MusicBrainz doesn't have that release any more. Choose another.".into()
+                    format!("{service} doesn't have that release any more. Choose another.")
                 }
-                Some(Err(trouble)) => went_wrong(trouble, "choose"),
+                Some(Err(trouble)) => went_wrong(service, trouble, "choose"),
             };
         }
         match &self.answer {
-            None => "Asking MusicBrainz…".into(),
-            Some(Ok(lookup::Answer::Nothing)) => "MusicBrainz doesn't know it.".into(),
-            Some(Ok(lookup::Answer::One(_))) => "MusicBrainz has it.".into(),
+            None => format!("Asking {service}…"),
+            Some(Ok(lookup::Answer::Nothing)) => format!("{service} doesn't know it."),
+            Some(Ok(lookup::Answer::One(_))) => format!("{service} has it."),
             Some(Ok(lookup::Answer::Several(releases))) => format!(
-                "MusicBrainz has {} releases with this barcode. Choose yours.",
+                "{service} has {} releases with this barcode. Choose yours.",
                 releases.len()
             ),
-            Some(Err(trouble)) => went_wrong(trouble, "scan"),
+            Some(Err(trouble)) => went_wrong(service, trouble, "scan"),
         }
     }
 
@@ -180,10 +181,10 @@ fn line<const N: usize>(parts: [Option<String>; N]) -> String {
 }
 
 /// Why there is no answer, and what to do again.
-fn went_wrong(trouble: &Trouble, again: &str) -> String {
+fn went_wrong(service: &str, trouble: &Trouble, again: &str) -> String {
     match trouble {
         Trouble::Unreachable => format!(
-            "MusicBrainz couldn't be reached. Check the internet connection, then {again} it again."
+            "{service} couldn't be reached. Check the internet connection, then {again} it again."
         ),
         Trouble::Busy { again_in } => {
             // Rounded up, so that it isn't too soon.
@@ -194,10 +195,10 @@ fn went_wrong(trouble: &Trouble, again: &str) -> String {
             };
             let s = if count == 1 { "" } else { "s" };
             let again = if again == "scan" { "Scan" } else { "Choose" };
-            format!("MusicBrainz is busy. {again} it again in {count} {unit}{s}.")
+            format!("{service} is busy. {again} it again in {count} {unit}{s}.")
         }
-        Trouble::Refused => "MusicBrainz refused to answer.".into(),
-        Trouble::Unreadable => "MusicBrainz sent an answer that can't be read.".into(),
+        Trouble::Refused => format!("{service} refused to answer."),
+        Trouble::Unreadable => format!("{service} sent an answer that can't be read."),
     }
 }
 
@@ -419,11 +420,10 @@ impl Scan {
         }));
     }
 
-    /// Asks MusicBrainz what a barcode that was just scanned is of, unless its answer was kept.
+    /// Asks the service for its kind what a barcode that was just scanned is of, unless its answer was kept.
     fn ask_about(&mut self, barcode: &str, cx: &mut Context<Self>) {
         let may_ask = std::mem::take(&mut self.may_ask);
-        let source = Source::for_barcode(barcode::detect(barcode))
-            .filter(|source| *source == Source::MusicBrainz);
+        let source = Source::for_barcode(barcode::detect(barcode));
         let Some(source) = source.filter(|_| may_ask && self.is_online) else {
             return;
         };
@@ -722,7 +722,7 @@ impl Render for Scan {
                         .items_center()
                         .child(
                             Switch::new("look-up-online")
-                                .label("Look up music online")
+                                .label("Look up barcodes online")
                                 .checked(self.is_online)
                                 .on_change(cx.listener(|scan, on: &bool, window, cx| {
                                     scan.turn_lookups(*on, window, cx);
@@ -730,7 +730,7 @@ impl Render for Scan {
                         )
                         .child(
                             Label::new(
-                                "While this is on, MusicBrainz is sent each barcode you scan that isn't in your library, unless it is an ISBN or an IMDb ID, and the Cover Art Archive is asked for the cover of what it finds.",
+                                "While this is on, each barcode you scan that isn't in your library is sent to one service: an ISBN to Open Library, and any other but an IMDb ID to MusicBrainz. The Cover Art Archive is asked for the cover of the music that is found.",
                             )
                             .text_sm()
                             .text_color(cx.theme().muted_foreground),

@@ -780,8 +780,8 @@ impl CollectionRows {
         })
     }
 
-    /// The answer that was kept for a barcode, if it is one that this app can read. Another
-    /// service's is left for MyMediaScanner's own order of asking, which isn't here yet.
+    /// The answer that was kept for a barcode, if it is of the service that would be asked. Another
+    /// service's is left as it is.
     pub fn kept_answer(
         &self,
         source: lookup::Source,
