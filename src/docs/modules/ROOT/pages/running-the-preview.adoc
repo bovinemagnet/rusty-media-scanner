@@ -324,44 +324,65 @@ The Scan screen has a switch, "Look up barcodes online".
 It is off until you turn it on, and a library <<remembered,remembers the choice>>.
 Turning it on asks nothing until the next scan.
 
-While it is on, each scanned or typed barcode that is neither in your collection nor on your wishlist goes to one service:
+While it is on, each scanned or typed barcode that is neither in your collection nor on your wishlist goes to a service:
 
 * an ISBN, of 10 or 13 characters, to Open Library;
 * an IMDb ID to nobody;
 * anything else to MusicBrainz.
 
-The text under the switch says so, also of a barcode that you keep in a <<batch,batch>>, and that a title you search for is sent to MusicBrainz or Open Library.
+If that service answers that it doesn't know the barcode, it is then sent to UPCitemdb, which knows what shops sell.
+It isn't sent there if the first service couldn't be reached, was busy, refused or sent an answer that can't be read.
+None of these services needs a key or an account.
+
+[#shops]
+So films, TV and games can now be found, but only by the name that a shop gives them, without a year or cast.
+What kind of thing it is, is guessed from the shop's category: a book, music, a game, a film or unknown.
+TV is never guessed, so a TV release comes back as a film or as unknown.
+Check it before you save it.
+
+The text under the switch says so, also of a barcode that you keep in a <<batch,batch>>, that one unknown to the first service is sent to UPCitemdb, and that a title you search for is sent to MusicBrainz or Open Library.
 An ISBN-10 is asked for as it was scanned, with an x in upper case.
 For music that is found, the Cover Art Archive is asked for the cover.
 The requests carry the app's name and version, and nothing about you.
 
 The screen then says one of these, naming the service, for example "Open Library couldn't be reached":
 
-* The service has it. Music shows the title, artist, year, format and label. A book shows the title, authors, year and publisher.
+* The service has it. Music shows the title, artist, year, format and label. A book shows the title, authors, year and publisher. UPCitemdb shows the shop's title, and the brand as the publisher if it has one.
 * MusicBrainz has several releases with this barcode. Up to five are listed, the likeliest first. Open Library has one book for an ISBN, so there is nothing to choose between.
-* The service doesn't know the barcode.
+* Nobody knows the barcode, for example "MusicBrainz and UPCitemdb don't know it."
 * The service couldn't be reached.
 * The service is busy, and how long to wait.
 * The service refused to answer.
 * The service sent an answer that can't be read.
 
+If the trouble is with UPCitemdb, the screen says both, for example that MusicBrainz doesn't know the barcode and that UPCitemdb is busy, with when to scan again.
+A row in a <<batch,batch>> says both too, for example "MusicBrainz doesn't know it. UPCitemdb is busy. Look it up again in 3 hours."
+You can <<title-search,search by title>> meanwhile.
+
 You can always still add the item by hand.
 An answer opens nothing and doesn't take the focus, because the next scan may be half typed when it comes.
 
-Films, TV and games can't be looked up or searched for by title yet, because they need services with keys.
+The services that know films, TV and games well need keys and aren't asked yet, and these can't be searched for by title.
 Google Books isn't asked, because it needs a key. It is planned with the other services that need one.
 
-A single, complete answer is kept in the library for seven days, so the same barcode isn't asked about twice.
-Open Library answers that MyMediaScanner kept are read too. A kept Google Books answer isn't used yet.
-Requests to one service are at least 1.1 seconds apart.
-A service that says it is busy is left alone for as long as it says, up to 15 minutes, or for 10 seconds if it doesn't say.
+A single answer with details is kept in the library for seven days, so a barcode that was found isn't asked about twice.
+That includes one that UPCitemdb found: for those seven days, the first service isn't asked about it again.
+Open Library and UPCitemdb answers that MyMediaScanner kept are read too. A kept Google Books answer isn't used yet.
+Requests to MusicBrainz, and to Open Library, are at least 1.1 seconds apart.
+One of these that says it is busy is left alone for as long as it says, up to 15 minutes, or for 10 seconds if it doesn't say.
+
+UPCitemdb allows 100 requests a day and 6 a minute for each internet connection, so the app leaves ten seconds between two, and a scan may wait that long.
+When it says that it is busy or that the day's requests are used up, it is left alone for as long as it says, up to a day.
+If it doesn't say how long, that is a day when the requests are used up, and 15 minutes when it is only busy.
+The app forgets this when you quit.
 An answer must be complete within 20 seconds.
 
 [#title-search]
 ===== Searching by title
 
-When a service answers that it doesn't know a barcode, the Scan screen shows "Search by title": a field, the choices "Music" and "Book", and "Search".
-It isn't offered when lookups are off, when the barcode is known, for an IMDb ID, or when the service couldn't be reached.
+When a barcode isn't known, the Scan screen shows "Search by title": a field, the choices "Music" and "Book", and "Search".
+This is after UPCitemdb doesn't know it either, or can't be asked.
+It isn't offered when lookups are off, when the barcode is known, for an IMDb ID, or when the first service couldn't be reached, was busy, refused or sent an answer that can't be read.
 
 "Music" searches MusicBrainz, and "Book" searches Open Library.
 "Book" is already chosen after an ISBN, and otherwise "Music".
@@ -420,7 +441,7 @@ The question takes the focus, and kbd:[Enter] on it, typed or sent by a scanner,
 If you change the title or year, it is asked again.
 It isn't asked after "Add anyway", or for an item added with "Add item" in the header.
 
-NOTE: The lookup, choosing a release and searching by title included, has been tested on made-up answers only. No real request has been made to MusicBrainz or Open Library yet.
+NOTE: The lookup, choosing a release and searching by title included, has been tested on made-up answers only. No real request has been made to MusicBrainz, Open Library or UPCitemdb yet.
 
 [#batch]
 ==== Scanning several into a batch
@@ -438,10 +459,10 @@ A line above the list says how many there are, and of what.
 
 Each item shows what was found, or else the barcode, and then what is known of it:
 
-* "Waiting to be looked up…" or "Asking MusicBrainz…".
+* "Waiting to be looked up…", or for example "Asking MusicBrainz…".
 * "Ready to save".
 * A number of possible matches, to choose from.
-* "Not looked up", or that the service doesn't know it.
+* "Not looked up", or that nobody knows it, for example "MusicBrainz and UPCitemdb don't know it".
 * "Already in your library, or scanned twice", or "Already in the batch".
 * What went wrong with a lookup.
 * "Saved".
@@ -458,7 +479,10 @@ The buttons are:
 Lookups follow the same switch, "Look up barcodes online", which is off until you turn it on.
 A duplicate's barcode is sent only once you keep it.
 Items are looked up one at a time, in the order they were scanned.
-If a service can't be reached, is busy or refuses, the others waiting for it aren't sent. They say why, and "Look up" asks again.
+An item that the first service doesn't know then waits for UPCitemdb, after everything else that is waiting, so that <<shops,the shops>> don't hold up the rest.
+What UPCitemdb finds is ready to save, even if the kind of thing isn't known.
+Check it: remove it from the batch if it is wrong, or edit it after saving.
+If a service can't be reached, is busy or refuses, the others waiting for it aren't sent. They say why, and "Look up" asks that service again, without asking the one before it. After a restart, it starts again with the first.
 Turning the switch off drops the items that are waiting to be asked about.
 Turning it on asks nothing by itself, and neither does starting the app again.
 A batch has no search by title.
@@ -519,6 +543,7 @@ Batches imported from MyMediaScanner are there too, and some of those say "Compl
 The grid and the detail panel can show covers from the internet.
 Covers are off until you turn them on, and until then no cover picture of your items is fetched.
 <<lookup,Looking barcodes up>> is a separate switch, and asks the Cover Art Archive for the cover of a music release it finds.
+What UPCitemdb finds may come with the address of a picture on a shop's website.
 It also lets you <<missing-covers,look for missing covers>>.
 
 In an open library, press "Covers…" in the sidebar and turn on "Show covers from the internet".
@@ -526,6 +551,7 @@ The demo, a first run and a library that couldn't be opened offer no covers.
 
 While covers are on, the app asks for the covers of the items on screen.
 It asks the server in each item's cover address, normally the service that supplied the item's details, such as TMDB, Open Library or the Cover Art Archive.
+For an item found at UPCitemdb, it may be a shop's website.
 That server can tell which items you are looking at.
 The request carries nothing that names the app or you.
 The app asks only over HTTPS.
@@ -551,6 +577,7 @@ Turning covers off keeps these files, so turning them on again doesn't ask for t
 The "Covers…" dialog has a "Missing covers" part.
 It counts the items without a cover, those on the wishlist included.
 Only music and books can be looked for; films, TV and games can't be yet.
+UPCitemdb isn't asked for missing covers.
 
 Looking needs "Look up barcodes online", the same switch as on the <<lookup,Scan screen>>, which is in this dialog too.
 Nothing is sent until you press one of these buttons:

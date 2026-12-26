@@ -45,7 +45,7 @@ pub fn keep(
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             cache_key(barcode),
-            source.media_type().name(),
+            source.media_type().map(|media_type| media_type.name()),
             json,
             source.name(),
             now_ms

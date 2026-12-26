@@ -15,6 +15,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use jiff::{Timestamp, tz::TimeZone};
+use scanner_domain::barcode;
 use scanner_domain::batch::Item;
 use scanner_domain::catalogue::{
     self, CollectionQuery, Facets, MediaSummary, MediaType, SortField, TextMatch,
@@ -923,26 +924,29 @@ impl CollectionRows {
         self.load(cx);
     }
 
-    /// The answer that was kept for a barcode, if it is of the service that would be asked. Another
+    /// The answer that was kept for a barcode, and whose it is, if that service would be asked. Another
     /// service's is left as it is.
     pub fn kept_answer(
         &self,
-        source: lookup::Source,
         barcode: String,
         cx: &gpui_kit::App,
-    ) -> Option<Task<Option<Found>>> {
+    ) -> Option<Task<Option<(lookup::Source, Found)>>> {
         let database = self.database.clone()?;
         Some(cx.background_executor().spawn(async move {
             let kept = database.call(move |conn| {
                 let kept = barcode_cache::kept(conn, &barcode, Timestamp::now().as_millisecond())?;
-                let Some(kept) = kept.filter(|kept| kept.source == source.name()) else {
+                let Some(kept) = kept else {
                     return Ok(None);
                 };
-                let found = scanner_integrations::kept(source, &kept.json);
+                let mut order = lookup::Source::order(barcode::detect(&barcode)).iter();
+                let Some(source) = order.find(|source| source.name() == kept.source) else {
+                    return Ok(None);
+                };
+                let found = scanner_integrations::kept(*source, &kept.json);
                 if found.is_none() {
                     barcode_cache::forget(conn, &barcode)?;
                 }
-                Ok::<_, StorageError>(found)
+                Ok::<_, StorageError>(found.map(|found| (*source, found)))
             });
             kept.unwrap_or_else(|e| {
                 tracing::warn!(error = %e.for_log(), "a kept answer couldn't be read");
