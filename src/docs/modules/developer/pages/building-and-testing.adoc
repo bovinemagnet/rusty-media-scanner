@@ -409,7 +409,7 @@ The N03 measurement is an ignored test, run in release mode:
 cargo test -p scanner-domain --release -- --ignored --nocapture n03
 ----
 
-It measures the in-memory `query()` function only, so it is a prototype baseline and not the sign-off for requirement N03, which stays open until a SQLite path exists.
+It measures the in-memory `query()` function only, so it is a prototype baseline and not the sign-off for requirement N03.
 
 == Continuous integration
 
