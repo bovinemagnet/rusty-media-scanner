@@ -14,6 +14,7 @@ pub mod schema;
 pub mod settings;
 pub mod snapshot;
 pub mod sync_log;
+pub mod tags;
 pub mod worker;
 
 pub use cancel::Cancel;
