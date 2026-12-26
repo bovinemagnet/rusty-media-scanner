@@ -455,6 +455,7 @@ The buttons are:
 * "Remove" takes an item out of the batch.
 * "Undo" and "Redo" take back and repeat a scan, a "Keep", a choice or a "Remove". What a service answered isn't a step. They have no keyboard shortcut.
 * "Look up 3 items", for example, or "Look up 1 item", asks about the items that nobody was asked about, or was asked in vain. It is shown while the switch is on.
+  It first looks for each item in the library, as a new scan does, so one that you have saved since is shown as a duplicate and isn't sent. An item that you kept with "Keep" is asked about straight away.
 
 Lookups follow the same switch, "Look up barcodes online", which is off until you turn it on.
 A duplicate's barcode is sent only once you keep it.

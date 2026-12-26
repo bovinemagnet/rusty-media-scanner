@@ -11137,6 +11137,44 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn what_is_looked_up_later_is_looked_for_in_the_library_first(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = batching(cx, &data);
+        scan(cx, handle, "4006381333931");
+        scan(cx, handle, "4444444444441");
+        // It was saved since.
+        in_library(
+            &data,
+            "UPDATE media_items SET barcode = '4006381333931' WHERE barcode = '5012345678900'",
+        );
+        let asked = answer_lookups(cx, &app, by_last_digit);
+        look_up_online(cx, handle);
+        turn(cx, handle, |window, cx| window.click("batch-look-up", cx));
+        let there = "4006381333931 · Already in your library, or scanned twice";
+        assert_eq!(
+            batch(cx, handle),
+            [there, &format!("{FOUND} · 4444444444441 · Ready to save")]
+        );
+        let of_first = |asked: &Asked| {
+            let asked = asked.lock().unwrap();
+            asked.iter().filter(|a| a.contains("4006381333931")).count()
+        };
+        assert_eq!(of_first(&asked), 0);
+
+        // One that is kept all the same is asked about, and doesn't become a duplicate again.
+        answer_lookups(cx, &app, |_| Err(Trouble::Unreachable));
+        turn(cx, handle, |window, cx| {
+            window.click(("batch-keep", 0usize), cx)
+        });
+        assert!(batch(cx, handle)[0].contains("couldn't be reached"));
+        let asked = answer_lookups(cx, &app, by_last_digit);
+        turn(cx, handle, |window, cx| window.click("batch-look-up", cx));
+        assert!(batch(cx, handle)[0].ends_with("Ready to save"));
+        assert_eq!(of_first(&asked), 1);
+    }
+
+    #[gpui_kit::test]
     fn nobody_is_asked_about_what_is_no_longer_wanted(cx: &mut TestAppContext) {
         for (code, undo) in [("4006381333931", false), ("5012345678900", true)] {
             let tmp = imported_library();
@@ -11218,7 +11256,9 @@ mod tests {
         });
         turn(cx, handle, |window, cx| {
             assert_eq!(window.find(("batch-match", 1usize)).disabled(), Some(true));
-            window.click(("batch-match", 1usize), cx);
+            // Not even past the button.
+            let batch = app.read(cx).scan.read(cx).batch.clone();
+            batch.update(cx, |batch, cx| batch.choose("q3", "b", window, cx));
         });
         assert!(asked.lock().unwrap().is_empty());
         look_up_online(cx, handle);

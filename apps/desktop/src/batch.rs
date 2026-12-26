@@ -2,7 +2,7 @@
 //! scan is stored as soon as it is read, and what the library and a service say of it is filled in when
 //! that comes. The rules are in `scanner_domain::batch`, the rows in `scanner_storage::batches`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Weak};
@@ -92,6 +92,8 @@ pub struct Batch {
     /// Looking in the library for the items with these IDs.
     looking: HashMap<String, Task<()>>,
     lookups: HashMap<String, Lookup>,
+    /// The duplicates that the user wants all the same.
+    kept: HashSet<String>,
     /// What is asked next: one at a time, because a service wants time between two requests.
     turns: VecDeque<(String, Wanted)>,
     asking: Option<(String, Asking)>,
@@ -128,6 +130,7 @@ impl Batch {
             failure: None,
             looking: HashMap::new(),
             lookups: HashMap::new(),
+            kept: HashSet::new(),
             turns: VecDeque::new(),
             asking: None,
             choosing: None,
@@ -158,6 +161,7 @@ impl Batch {
         self.at_most = AT_ONCE;
         self.looking.clear();
         self.lookups.clear();
+        self.kept.clear();
         self.stop_asking();
         self.show();
         cx.notify();
@@ -275,11 +279,27 @@ impl Batch {
         source.filter(|_| item.status == Status::NotFound)
     }
 
+    /// Asks about the items that nobody was asked about yet, or in vain. The library is looked in first, as
+    /// for a new scan: they may have been saved since, or it couldn't be read. The user has seen that it
+    /// has the ones that were kept.
+    fn look_up(&mut self, cx: &mut Context<Self>) {
+        for id in self.unasked() {
+            let Some(barcode) = self.item(&id).map(|item| item.barcode.clone()) else {
+                continue;
+            };
+            if self.kept.contains(&id) {
+                self.ask([id], cx);
+            } else {
+                self.look_for(id, barcode, cx);
+            }
+        }
+    }
+
     /// Asks about these items, each in its turn, if looking up is on.
     fn ask(&mut self, ids: impl IntoIterator<Item = String>, cx: &mut Context<Self>) {
         for id in ids {
             let source = self.item(&id).and_then(Self::source);
-            if self.is_online && source.is_some() {
+            if source.is_some() {
                 self.lookups.insert(id.clone(), Lookup::Waiting);
                 self.turns.push_back((id, Wanted::Barcode));
             }
@@ -311,6 +331,10 @@ impl Batch {
         wanted: Wanted,
         cx: &mut Context<Self>,
     ) -> Option<(Source, Asking)> {
+        // Every request passes here.
+        if !self.is_online {
+            return None;
+        }
         let source = match wanted {
             Wanted::Barcode => Self::source(item)?,
             Wanted::Release(_) if item.status == Status::Conflict => Source::MusicBrainz,
@@ -453,11 +477,12 @@ impl Batch {
         let Some(kept) = self.item(id).map(batches::kept) else {
             return;
         };
+        self.kept.insert(id.into());
         self.act(window, cx, |queue| queue.change(kept));
         self.ask([id.to_string()], cx);
     }
 
-    fn choose(&mut self, id: &str, release: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn choose(&mut self, id: &str, release: &str, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.field, cx);
         self.lookups.insert(id.into(), Lookup::Waiting);
         self.turns
@@ -798,8 +823,7 @@ impl Render for Batch {
                                 })
                                 .on_click(cx.listener(|batch, _, window, cx| {
                                     window.focus(&batch.field, cx);
-                                    let unasked = batch.unasked();
-                                    batch.ask(unasked, cx);
+                                    batch.look_up(cx);
                                 })),
                         )
                     }),
