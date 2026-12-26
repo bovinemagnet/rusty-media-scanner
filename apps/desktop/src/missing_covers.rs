@@ -379,12 +379,6 @@ impl Render for MissingCovers {
                     .checked(self.is_online)
                     .on_change(cx.listener(|_, on: &bool, _, cx| cx.emit(TurnLookups(*on)))),
             )
-            .child(
-                Label::new(
-                    "To look for a cover, the app sends the item's MusicBrainz ID, its barcode or its title: to MusicBrainz and the Cover Art Archive for music, and to Open Library for a book. It takes a cover only if it is certainly of that item, and never replaces one.",
-                )
-                .text_sm(),
-            )
             .when(self.is_online && self.run.is_none() && can_look > 0, |view| {
                 view.child(
                     Button::new("missing-look")
@@ -416,5 +410,12 @@ impl Render for MissingCovers {
                             .when(said.is_wrong, |text| text.text_color(cx.theme().danger)),
                     )
             }))
+            // After what comes of it, so that it doesn't push that out of sight.
+            .child(
+                Label::new(
+                    "To look for a cover, the app sends the item's MusicBrainz ID, its barcode or its title: to MusicBrainz and the Cover Art Archive for music, and to Open Library for a book. It takes a cover only if it is certainly of that item, and never replaces one.",
+                )
+                .text_sm(),
+            )
     }
 }

@@ -494,8 +494,9 @@ impl CatalogueApp {
                 .child(
                     v_flex()
                         .id("covers-body")
+                        .test_support()
                         .key_context(DIALOG_BUTTONS)
-                        .max_h(window.viewport_size().height * 0.5)
+                        .max_h(window.viewport_size().height * 0.6)
                         .overflow_y_scroll()
                         .gap_3()
                         .child(
@@ -12302,13 +12303,20 @@ mod tests {
             "4 items have no cover. 1 of them can't be looked for yet: only music and books can."
         );
         assert!(asked.lock().unwrap().is_empty(), "to count asks nobody");
+        turn(cx, handle, |window, cx| {
+            let look = window.find("missing-look");
+            assert_eq!(look.label(), Some("Look for 3 covers"));
+            // Without scrolling: what comes of it is seen where it was asked for.
+            window.click("missing-look", cx);
+        });
         turn(cx, handle, |window, _| {
-            assert_eq!(
-                window.find("missing-look").label(),
-                Some("Look for 3 covers")
+            let body = window.find("covers-body").bounds();
+            let said = window.find("missing-said").bounds();
+            assert!(
+                said.bottom() <= body.bottom(),
+                "{said:?} is out of {body:?}"
             );
         });
-        press(cx, handle, "missing-look");
         assert_eq!(
             said(cx, handle, "missing-said"),
             "2 covers were found. For 1 item there was none."

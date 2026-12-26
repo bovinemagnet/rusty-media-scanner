@@ -566,6 +566,26 @@ COVERS_STEPS = [
     ("wait 700", None),
     ("quit", None),
 ]
+# The proxy lets nothing out, so the first service that is asked can't be reached.
+MISSING_STEPS = [
+    ("wait 1000", None),
+    ("click id:open-covers", None),
+    ("wait 700", None),
+    ("find id:missing-covers", {"role": "status", "label": "7 items have no cover. 5 of them can't be looked for yet: only music and books can."}),
+    ("find id:missing-online", {"role": "switch", "checked": False}),
+    ("screenshot {shots}/missing-covers.png", None),
+    ("click id:missing-online", None),
+    ("wait 400", None),
+    ("find id:missing-online", {"checked": True}),
+    ("find id:missing-look", {"label": "Look for 2 covers"}),
+    ("click id:missing-look", None),
+    ("wait 2500", None),
+    ("find id:missing-said", {"role": "alert"}),
+    ("screenshot {shots}/missing-covers-trouble.png", None),
+    ("click id:covers-done", None),
+    ("wait 400", None),
+    ("quit", None),
+]
 RESTORE_DAMAGED_STEPS = [
     ("wait 1000", None),
     ("find id:collection-status", {"label": "Library unavailable"}),
@@ -938,6 +958,32 @@ def check_covers():
         return count, failures
 
 
+def check_missing_covers():
+    """Looks for missing covers without a network, which changes nothing."""
+    with tempfile.TemporaryDirectory() as folder:
+        data = scan_library(folder)
+        def library(sql):
+            db = sqlite3.connect(data / "library.sqlite")
+            rows = db.execute(sql).fetchall()
+            db.commit()
+            db.close()
+            return rows
+        library("UPDATE media_items SET cover_url = NULL")
+        items = "SELECT id, cover_url, updated_at FROM media_items ORDER BY id"
+        before = library(items)
+        count, failures = drive(MISSING_STEPS, "--data-dir", str(data))
+        if library(items) != before:
+            failures.append("an item was changed, though nobody could be asked")
+        if json.loads((data / "settings.json").read_text())["settings"].get("look_up_online") is not True:
+            failures.append("looking up wasn't kept")
+        text = (data / "logs" / "rusty-media-scanner.log").read_text()
+        if text.count("no cover could be asked for") != 1:
+            failures.append(f"the log should say once that nobody could be asked: {text}")
+        if "Fixture" in text:
+            failures.append("the log holds a title")
+        return count, failures
+
+
 def check_quitting():
     """The keys for Quit end the app itself, not only its window. The driver's own `quit` and the end of its
     input would end it too, so neither is used."""
@@ -985,7 +1031,7 @@ def main():
     # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
     # computer would make them unreliable.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_scan, check_batch, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_quitting]))
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_scan, check_batch, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_missing_covers, check_quitting]))
     failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))
