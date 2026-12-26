@@ -9038,6 +9038,321 @@ mod tests {
         );
     }
 
+    const UNKNOWN: &str = "4006381333931";
+
+    /// Nobody knows a barcode, and each service has two of every title.
+    fn two_of_each_title(address: &str) -> Result<Reply, Trouble> {
+        if address.starts_with("https://openlibrary.org/search.json?") {
+            reply(
+                200,
+                r#"{"docs":[{"key":"/works/a","title":"First Book","author_name":["A Writer"],"first_publish_year":1979},
+                    {"key":"/works/b","title":"Second Book","author_name":["Another"],"first_publish_year":1980,"cover_i":7}]}"#,
+            )
+        } else if address.starts_with("https://openlibrary.org/") || address.contains("barcode%3A")
+        {
+            reply(200, "{}")
+        } else {
+            two_releases(address)
+        }
+    }
+
+    /// Scans a code that nobody knows, and searches for a title.
+    fn search_title(cx: &mut TestAppContext, handle: WindowHandle<base::Root>, title: &str) {
+        turn(cx, handle, |window, cx| {
+            replace(window, "scan-title", title, cx);
+            window.press("enter", cx);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_title_is_searched_for_when_the_barcode_is_not_known(cx: &mut TestAppContext) {
+        let (log, _guard) = crate::logging::tests::capture();
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let kept = "SELECT CAST(count(*) AS TEXT) FROM barcode_cache";
+        let (handle, app) = scanning(cx, &data);
+        let asked = answer_lookups(cx, &app, two_of_each_title);
+        look_up_online(cx, handle);
+        let before = stored(&data, kept);
+        scan(cx, handle, UNKNOWN);
+        assert_eq!(online(cx, handle), ["MusicBrainz doesn't know it."]);
+        asked.lock().unwrap().clear();
+        search_title(cx, handle, "  Made-up Title ");
+        assert_eq!(
+            online(cx, handle)[0],
+            "MusicBrainz offers 2 releases. Choose yours, or change the title."
+        );
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert!(asked.lock().unwrap()[0].contains("release%3A%28made%5C-up+title%29"));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                value(window, "scan-title"),
+                "  Made-up Title ",
+                "to be changed"
+            );
+            window.click(("scan-release", 1usize), cx);
+        });
+        assert_eq!(online(cx, handle)[0], "MusicBrainz sent that release.");
+        turn(cx, handle, |window, cx| window.click("scan-use", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "form-barcode"), format!("Barcode {UNKNOWN}"));
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(
+            answered(cx, handle),
+            format!("{UNKNOWN} is in your collection.")
+        );
+        let last = stored(&data, LAST);
+        assert_eq!((&*last[4], &*last[8]), (UNKNOWN, "b"));
+        assert_eq!(stored(&data, kept), before, "a guess isn't kept");
+        let log = log.text();
+        assert!(log.contains("a title was looked up"), "{log}");
+        assert!(!log.contains("Made-up") && !log.contains(UNKNOWN), "{log}");
+    }
+
+    #[gpui_kit::test]
+    fn a_book_is_found_by_its_title_and_not_asked_for_again(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = scanning(cx, &data);
+        let asked = answer_lookups(cx, &app, two_of_each_title);
+        look_up_online(cx, handle);
+        // A book without an ISBN on it. Its barcode was asked of the music service.
+        scan(cx, handle, UNKNOWN);
+        online(cx, handle);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("title-kind", 0usize)).checked(), Some(true));
+            replace(window, "scan-title", "A Book", cx);
+            window.click(("title-kind", 1usize), cx);
+        });
+        asked.lock().unwrap().clear();
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("title-kind", 1usize)).checked(), Some(true));
+            window.click("scan-title-search", cx);
+        });
+        assert_eq!(
+            online(cx, handle),
+            [
+                "Open Library offers 2 books. Choose yours, or change the title.",
+                "First Book · A Writer · 1979",
+                "Second Book · Another · 1980"
+            ]
+        );
+        turn(cx, handle, |window, cx| {
+            window.click(("scan-release", 1usize), cx)
+        });
+        assert_eq!(online(cx, handle)[0], "Open Library sent that book.");
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        turn(cx, handle, |window, cx| window.click("scan-use", cx));
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(
+            answered(cx, handle),
+            format!("{UNKNOWN} is in your collection.")
+        );
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT title, media_type, source_apis, cover_url, extra_metadata
+                 FROM media_items ORDER BY rowid DESC LIMIT 1"
+            ),
+            [
+                "Second Book",
+                "book",
+                r#"["open_library"]"#,
+                "https://covers.openlibrary.org/b/id/7-L.jpg",
+                r#"{"authors":["Another"],"isbn10":null,"isbn13":null,"open_library_key":"/works/b"}"#
+            ]
+        );
+        // An ISBN that isn't known is of a book.
+        scan(cx, handle, "9780141036137");
+        online(cx, handle);
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find(("title-kind", 1usize)).checked(), Some(true));
+            assert_eq!(
+                value(window, "scan-title"),
+                "",
+                "it was for the scan before"
+            );
+        });
+        scan(cx, handle, "4006381333948");
+        online(cx, handle);
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find(("title-kind", 0usize)).checked(), Some(true));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_title_can_be_searched_for_only_when_a_barcode_is_not_known(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let offered = |cx: &mut TestAppContext| {
+            answered(cx, handle);
+            let mut offered = false;
+            turn(cx, handle, |window, _| {
+                offered = window.try_find("scan-title").is_some();
+            });
+            offered
+        };
+        answer_lookups(cx, &app, one_release);
+        scan(cx, handle, UNKNOWN);
+        assert!(!offered(cx), "lookups are off");
+        look_up_online(cx, handle);
+        assert!(!offered(cx), "nobody was asked yet");
+        cx.executor().advance_clock(SECOND);
+        scan(cx, handle, UNKNOWN);
+        assert!(!offered(cx), "it is known");
+        answer_lookups(cx, &app, |_| Err(Trouble::Unreachable));
+        scan(cx, handle, "4006381333948");
+        assert!(!offered(cx), "there is nobody to ask");
+        let asked = answer_lookups(cx, &app, |_| reply(200, "{}"));
+        scan(cx, handle, "4006381333955");
+        assert!(offered(cx));
+        asked.lock().unwrap().clear();
+        search_title(cx, handle, "   ");
+        assert_eq!(*asked.lock().unwrap(), [""; 0], "that is no title");
+        search_title(cx, handle, "Unheard of");
+        assert_eq!(
+            online(cx, handle),
+            ["MusicBrainz has nothing with that title."]
+        );
+        assert!(offered(cx), "to try another");
+        answer_lookups(cx, &app, |_| Err(Trouble::Unreachable));
+        search_title(cx, handle, "Unheard of");
+        assert_eq!(
+            online(cx, handle),
+            [
+                "MusicBrainz couldn't be reached. Check the internet connection, then search for it again."
+            ]
+        );
+        assert!(offered(cx), "to search again");
+        look_up_online(cx, handle);
+        assert!(!offered(cx), "lookups are off");
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_into_the_title_is_still_a_scan(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, |_| reply(200, "{}"));
+        look_up_online(cx, handle);
+        for code in [
+            "5012345678900",
+            "96385074",
+            "080442957X",
+            "tt0133093",
+            "012345",
+        ] {
+            scan(cx, handle, UNKNOWN);
+            online(cx, handle);
+            asked.lock().unwrap().clear();
+            search_title(cx, handle, code);
+            assert!(answered(cx, handle).starts_with(code), "{code}");
+            let asked = asked.lock().unwrap();
+            assert!(
+                !asked.iter().any(|a| a.contains("release%3A")),
+                "{code}: {asked:?}"
+            );
+            drop(asked);
+            cx.executor().advance_clock(SECOND);
+        }
+        // These are titles, and the button always means one.
+        for (title, by_button) in [("1984", false), ("90210", false), ("20012010", true)] {
+            scan(cx, handle, UNKNOWN);
+            online(cx, handle);
+            asked.lock().unwrap().clear();
+            if by_button {
+                turn(cx, handle, |window, cx| {
+                    replace(window, "scan-title", title, cx);
+                    window.click("scan-title-search", cx);
+                });
+            } else {
+                search_title(cx, handle, title);
+            }
+            assert!(answered(cx, handle).starts_with(UNKNOWN), "{title}");
+            assert!(asked.lock().unwrap()[0].contains(&format!("release%3A%28{title}%29")));
+            cx.executor().advance_clock(SECOND);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_title_nobody_waits_for_any_more_is_not_asked_about(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        look_up_online(cx, handle);
+        for next in ["scan", "switch", "leave"] {
+            answer_lookups(cx, &app, |_| reply(200, "{}"));
+            cx.executor().advance_clock(SECOND);
+            scan(cx, handle, UNKNOWN);
+            online(cx, handle);
+            let asked = answer_lookups(cx, &app, two_of_each_title);
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                replace(window, "scan-title", "A Title", cx);
+                window.press("enter", cx);
+            })
+            .unwrap();
+            assert!(
+                cx.read(|cx| app.read(cx).scan.read(cx).is_asking()),
+                "{next}"
+            );
+            turn(cx, handle, |window, cx| match next {
+                "scan" => {
+                    window.input("5012345678900", cx);
+                    window.press("enter", cx);
+                }
+                "switch" => window.click("look-up-online", cx),
+                _ => window.click("filter-all", cx),
+            });
+            assert_eq!(*asked.lock().unwrap(), [""; 0], "{next}");
+            match next {
+                "switch" => look_up_online(cx, handle),
+                "leave" => turn(cx, handle, |window, cx| window.click("open-scan", cx)),
+                _ => {}
+            }
+            assert_eq!(online(cx, handle), [""; 0], "{next}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_title_is_searched_for_from_the_keyboard_in_a_small_window(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        answer_lookups(cx, &app, two_of_each_title);
+        look_up_online(cx, handle);
+        scan(cx, handle, UNKNOWN);
+        online(cx, handle);
+        let reach = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
+            turn(cx, handle, |window, cx| tab_to(window, id.clone(), cx));
+            turn(cx, handle, |window, _| {
+                let bounds = window.find(id.clone()).bounds();
+                assert!(
+                    bounds.top() >= px(0.)
+                        && bounds.bottom() <= px(500.)
+                        && bounds.right() <= px(800.),
+                    "{id} {bounds:?}"
+                );
+            });
+        };
+        reach(cx, "scan-title".into());
+        turn(cx, handle, |window, cx| window.input("A Book", cx));
+        reach(cx, ("title-kind", 1usize).into());
+        turn(cx, handle, |window, cx| window.press("enter", cx));
+        answered(cx, handle);
+        reach(cx, "scan-title-search".into());
+        turn(cx, handle, |window, cx| window.press("enter", cx));
+        assert_eq!(online(cx, handle).len(), 3);
+        reach(cx, ("scan-release", 1usize).into());
+        turn(cx, handle, |window, cx| window.press("enter", cx));
+        assert_eq!(online(cx, handle)[0], "Open Library sent that book.");
+        reach(cx, "scan-use".into());
+    }
+
     #[gpui_kit::test]
     fn what_goes_wrong_names_the_service_that_was_asked(cx: &mut TestAppContext) {
         let tmp = imported_library();

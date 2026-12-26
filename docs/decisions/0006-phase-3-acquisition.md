@@ -180,9 +180,28 @@ Shown by 5 tests of the integrations crate, one of the domain crate, three new o
 
 **To check at the first real request:** what Open Library answers for an ISBN it doesn't know (an empty object is expected), whether it finds an ISBN-10 under the name it was asked by, whether the page count is always a whole number, and that its covers and their redirects are HTTPS. Its documentation calls this Books API "a legacy endpoint" that may go; the search API is what it recommends.
 
+### Slice 7: search by title, for music and books (2026-12-26)
+
+Built before slices 5 and 6, because it needs no key. Choices made while building it:
+
+1. **It is on the Scan screen, and only when a service has answered that it doesn't know the barcode.** MyMediaScanner has it there too, and also in its form for any item, which isn't built. It isn't offered if lookups are off, for an IMDb ID, or if the service couldn't be reached.
+2. **You say whether it is music or a book,** and one service is asked. "Book" is chosen already after an ISBN. Without a type, MyMediaScanner asks TMDB, then MusicBrainz, then Google Books, and takes the first that has anything, so a book's title would mostly give a record.
+3. **A scan typed into the title field is still a scan:** Enter on an ISBN, an IMDb ID or six digits or more. "1984" is a title, and the Search button always means one. A scan after half a title is searched for as it stands, and finds nothing.
+4. **Nothing is kept for the next scan,** because a title is only a guess at what the barcode is of. MyMediaScanner keeps a music release for 7 days if it is the only one, or if it is the one chosen.
+5. **All the words are looked for in the title, and in lower case.** MyMediaScanner's search has no brackets, so only the first word is tied to the title. In capitals, AND, OR and NOT are commands to MusicBrainz ("NOT FRAGILE").
+6. **The service's order is kept,** as there, and at most 5 are offered. The only release comes with its tracks and cover, which it doesn't there.
+7. **A book comes whole with the search,** so choosing it asks nobody. MyMediaScanner searches again, and takes the first book if the chosen one is gone.
+8. **What is stored for a book is MyMediaScanner's:** the year of the first edition, the first publisher, ten subjects, and `extra_metadata` with the first ISBN of each length. **These may be of another edition than yours,** even another than the scanned ISBN, which the item keeps as its barcode.
+
+Shown by 6 tests of the integrations crate and 6 in the app's, each seen failing first. 20 mutations of the rules were each caught, two of them only after a test was made stronger. The real-window script can't come this far, because only a service can say that it doesn't know a barcode; the screen was looked at in a throwaway build.
+
+**Not tried:** any real request, and VoiceOver.
+
+**To check at the first real request:** that the brackets find titles of several words, and that Open Library's search sends the fields it is asked for.
+
 ## For the owner to decide
 
-Slices 1 to 4 were built without them; slice 2 took the cautious side of the first two.
+Slices 1 to 4 and 7 were built without them; slice 2 took the cautious side of the first two.
 
 1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. And one switch for all the services, or one for each? Slice 4 has one. Before slice 2.
 2. **The repository's address in requests** (decision 6)? The repository is public, but its address contains the owner's account name. The alternative is the app's name alone, which MusicBrainz may slow down or refuse. Before slice 2.

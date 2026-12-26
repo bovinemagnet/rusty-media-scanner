@@ -40,15 +40,7 @@ impl MusicBrainz {
         barcode: &str,
         stop: &AtomicBool,
     ) -> Result<(Answer, Option<String>), Trouble> {
-        let query = [
-            ("query", format!("barcode:{}", term(barcode))),
-            ("fmt", "json".into()),
-            ("limit", lookup::MOST_CANDIDATES.to_string()),
-        ];
-        let search: Option<Search> = self.releases.get(&address(RELEASES, &[], &query), stop)?;
-        let releases = search
-            .and_then(|search| search.releases)
-            .unwrap_or_default();
+        let releases = self.search(format!("barcode:{}", term(barcode)), stop)?;
         let mut ranked = lookup::rank(releases.iter().map(Release::candidate).collect());
         if !lookup::first_is_clear(&ranked) {
             ranked.truncate(lookup::MOST_CANDIDATES);
@@ -58,13 +50,7 @@ impl MusicBrainz {
         }
         let is_first = |release: &&Release| release.candidate() == ranked[0];
         let short = releases.iter().find(is_first).expect("it was ranked");
-        // The search leaves out the tracks. Without the details, what it said is still an answer.
-        let details = short
-            .id
-            .as_deref()
-            .and_then(|id| self.details(id, stop).ok()?);
-        let release = details.as_ref().unwrap_or(short);
-        let found = self.with_cover(release, stop);
+        let (found, details) = self.whole(short, stop);
         let keep = details.and_then(|details| serde_json::to_string(&details).ok());
         Ok((Answer::One(Box::new(found)), keep))
     }
@@ -76,6 +62,46 @@ impl MusicBrainz {
             Some(release) => Answer::One(Box::new(self.with_cover(&release, stop))),
             None => Answer::Nothing,
         })
+    }
+
+    /// Releases with a title like this one, in the service's order. The only one comes whole. It blocks,
+    /// as [`Self::by_barcode`] does.
+    pub fn by_title(&self, title: &str, stop: &AtomicBool) -> Result<Answer, Trouble> {
+        // In capitals, AND, OR and NOT are commands. Without the brackets, only the first word would
+        // be looked for in the titles.
+        let title = term(&title.to_lowercase());
+        let releases = self.search(format!("release:({title})"), stop)?;
+        Ok(match &releases[..] {
+            [] => Answer::Nothing,
+            [only] => Answer::One(Box::new(self.whole(only, stop).0)),
+            several => {
+                let several = several.iter().take(lookup::MOST_CANDIDATES);
+                Answer::Several(several.map(Release::candidate).collect())
+            }
+        })
+    }
+
+    fn search(&self, query: String, stop: &AtomicBool) -> Result<Vec<Release>, Trouble> {
+        let query = [
+            ("query", query),
+            ("fmt", "json".into()),
+            ("limit", lookup::MOST_CANDIDATES.to_string()),
+        ];
+        let search: Option<Search> = self.releases.get(&address(RELEASES, &[], &query), stop)?;
+        Ok(search
+            .and_then(|search| search.releases)
+            .unwrap_or_default())
+    }
+
+    /// A release that a search gave, with its cover, and its details if they came: the search leaves out
+    /// the tracks. Without the details, what it said is still an answer.
+    fn whole(&self, short: &Release, stop: &AtomicBool) -> (Found, Option<Release>) {
+        let details = short
+            .id
+            .as_deref()
+            .and_then(|id| self.details(id, stop).ok()?);
+        let found = self.with_cover(details.as_ref().unwrap_or(short), stop);
+        (found, details)
     }
 
     fn with_cover(&self, release: &Release, stop: &AtomicBool) -> Found {
@@ -350,6 +376,7 @@ impl Release {
             status: self.status.clone(),
             packaging: self.packaging.clone(),
             score: self.score,
+            found: None,
         }
     }
 
@@ -563,6 +590,7 @@ mod tests {
                 status: Some("Official".into()),
                 packaging: Some("Jewel Case".into()),
                 score: Some(100),
+                found: None,
             }
         );
         // The first medium's count, or else the release's. The documentation has the score as text.
@@ -822,5 +850,64 @@ mod tests {
                 .count();
             assert_eq!(covers, requests, "{asked:?}");
         }
+    }
+
+    #[test]
+    fn a_title_is_looked_for_whole_and_not_as_a_command() {
+        let (music, asked) = music(vec![]);
+        assert_eq!(
+            music.by_title("NOT Fragile (Live)", &RUNNING),
+            Ok(Answer::Nothing)
+        );
+        let asked = Url::parse(&asked.lock().unwrap()[0]).unwrap();
+        let query: Vec<_> = asked.query_pairs().collect();
+        assert_eq!(query[0].1, r"release:(not fragile \(live\))");
+        assert_eq!(query[2], ("limit".into(), "5".into()));
+    }
+
+    #[test]
+    fn the_only_release_with_a_title_comes_whole_with_its_cover() {
+        let covers = json!({"images": [{"front": true, "image": "https://example.com/c.jpg"}]});
+        let (music, asked) = music(vec![
+            (
+                "query=release",
+                found(json!([{"id": "a", "title": "Short"}])),
+            ),
+            ("release/a?inc", reply(200, r#"{"id":"a","title":"Whole"}"#)),
+            (
+                "coverartarchive.org/release/a/",
+                reply(200, &covers.to_string()),
+            ),
+        ]);
+        let found = one(music.by_title("whole", &RUNNING).unwrap());
+        assert_eq!(found.title.as_deref(), Some("Whole"));
+        assert_eq!(
+            found.cover_url.as_deref(),
+            Some("https://example.com/c.jpg")
+        );
+        assert_eq!(asked.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn several_releases_with_a_title_stay_in_the_services_order() {
+        // By barcode, the second would be taken: it is official, and more complete.
+        let (music, asked) = music(vec![(
+            "query=release",
+            found(json!([
+                {"id": "a", "title": "One"},
+                {"id": "b", "title": "Two", "status": "Official", "date": "2001", "country": "GB"}
+            ])),
+        )]);
+        let Answer::Several(releases) = music.by_title("x", &RUNNING).unwrap() else {
+            panic!("there are two");
+        };
+        let ids: Vec<_> = releases.iter().map(|release| &*release.source_id).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        let (music, _) = self::music(vec![("query=release", reply(503, ""))]);
+        assert!(matches!(
+            music.by_title("x", &RUNNING),
+            Err(Trouble::Busy { .. })
+        ));
     }
 }

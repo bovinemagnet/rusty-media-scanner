@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use scanner_domain::catalogue::MediaType;
-use scanner_domain::lookup::{Answer, Found, Source, Trouble};
+use scanner_domain::lookup::{self, Answer, Candidate, Found, Source, Trouble};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use url::Url;
@@ -12,6 +12,11 @@ use url::Url;
 use crate::service::{Ask, Clock, Service};
 
 const BOOKS: &str = "https://openlibrary.org/api/books";
+const SEARCH: &str = "https://openlibrary.org/search.json";
+/// All that is read of a book found by its title, in [`Work`]'s order.
+const FIELDS: &str = "key,title,author_name,first_publish_year,cover_i,isbn,subject,publisher";
+/// How many of its subjects are taken for genres, as in MyMediaScanner: a book can have hundreds.
+const MOST_SUBJECTS: usize = 10;
 
 /// It allows one request a second to a program that gives no way to reach its owner.
 const EVERY: Duration = Duration::from_millis(1100);
@@ -51,6 +56,24 @@ impl OpenLibrary {
         let book: Book = serde_json::from_value(entry.into()).map_err(|_| Trouble::Unreadable)?;
         let keep = serde_json::to_string(&book).ok();
         Ok((Answer::One(Box::new(book.found())), keep))
+    }
+
+    /// Books with a title like this one, in the service's order, each with all that there is of it. It
+    /// blocks, as [`Self::by_isbn`] does.
+    pub fn by_title(&self, title: &str, stop: &AtomicBool) -> Result<Answer, Trouble> {
+        let limit = lookup::MOST_CANDIDATES.to_string();
+        let query = [("title", title), ("limit", &*limit), ("fields", FIELDS)];
+        let address = Url::parse_with_params(SEARCH, query).expect("it is the one above");
+        let answer: Option<Works> = self.books.get(address.as_str(), stop)?;
+        let works = answer.and_then(|works| works.docs).unwrap_or_default();
+        Ok(match &works[..] {
+            [] => Answer::Nothing,
+            [only] => Answer::One(Box::new(only.found())),
+            several => {
+                let several = several.iter().take(lookup::MOST_CANDIDATES);
+                Answer::Several(several.map(Work::candidate).collect())
+            }
+        })
     }
 }
 
@@ -95,6 +118,85 @@ struct Extra<'a> {
     page_count: Option<i64>,
 }
 
+#[derive(Deserialize)]
+struct Works {
+    docs: Option<Vec<Work>>,
+}
+
+/// A book in all its editions.
+#[derive(Deserialize)]
+struct Work {
+    key: Option<String>,
+    title: Option<String>,
+    author_name: Option<Vec<String>>,
+    first_publish_year: Option<i64>,
+    cover_i: Option<i64>,
+    isbn: Option<Vec<String>>,
+    subject: Option<Vec<String>>,
+    publisher: Option<Vec<String>>,
+}
+
+/// The `extra_metadata` that MyMediaScanner stores for a book found by its title. The ISBNs may be of
+/// any edition.
+#[derive(Serialize)]
+struct WorkExtra<'a> {
+    authors: &'a [String],
+    isbn10: Option<&'a String>,
+    isbn13: Option<&'a String>,
+    open_library_key: Option<&'a String>,
+}
+
+impl Work {
+    fn found(&self) -> Found {
+        let isbn = |length| {
+            let mut isbns = self.isbn.iter().flatten();
+            isbns.find(|isbn| isbn.chars().count() == length)
+        };
+        let authors = self.author_name.as_deref().unwrap_or_default();
+        let extra = WorkExtra {
+            authors,
+            isbn10: isbn(10),
+            isbn13: isbn(13),
+            open_library_key: self.key.as_ref(),
+        };
+        let subjects = self.subject.iter().flatten().take(MOST_SUBJECTS);
+        let cover = |id| format!("https://covers.openlibrary.org/b/id/{id}-L.jpg");
+        Found {
+            source: Source::OpenLibrary,
+            media_type: MediaType::Book,
+            title: self.title.clone(),
+            subtitle: joined(authors),
+            year: self.first_publish_year,
+            publisher: self.publisher.iter().flatten().next().cloned(),
+            format: None,
+            genres: subjects.cloned().collect(),
+            cover_url: self.cover_i.map(cover),
+            series_id: None,
+            series_name: None,
+            extra_metadata: serde_json::to_string(&extra).expect("it is always JSON"),
+        }
+    }
+
+    fn candidate(&self) -> Candidate {
+        let found = self.found();
+        Candidate {
+            source_id: self.key.clone().unwrap_or_default(),
+            title: found.title.clone().unwrap_or_default(),
+            subtitle: found.subtitle.clone(),
+            year: found.year,
+            found: Some(Box::new(found)),
+            ..Default::default()
+        }
+    }
+}
+
+/// The names there are, in one line.
+fn joined(names: &[String]) -> Option<String> {
+    let names = names.iter().filter(|name| !name.is_empty());
+    let line = names.cloned().collect::<Vec<_>>().join(", ");
+    (!line.is_empty()).then_some(line)
+}
+
 impl Book {
     /// The first four digits in a row: the date is as the book has it, such as "October 12, 1979".
     fn year(&self) -> Option<i64> {
@@ -121,13 +223,12 @@ impl Book {
             isbn13: self.isbn_13.as_ref().and_then(|isbns| isbns.first()),
             page_count: self.number_of_pages,
         };
-        let authors = names(&self.authors).join(", ");
         let cover = self.cover.as_ref();
         Found {
             source: Source::OpenLibrary,
             media_type: MediaType::Book,
             title: self.title.clone(),
-            subtitle: (!authors.is_empty()).then_some(authors),
+            subtitle: joined(&names(&self.authors)),
             year: self.year(),
             publisher: self
                 .publishers
@@ -318,5 +419,87 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    #[test]
+    fn a_book_found_by_title_is_read_as_mymediascanner_reads_it() {
+        let subjects: Vec<_> = (1..=12).map(|n| format!("S{n}")).collect();
+        let answer = json!({"numFound": 1, "docs": [{
+            "key": "/works/OL1W", "title": "Good Omens", "author_name": ["Terry Pratchett", "", "Neil Gaiman"],
+            "first_publish_year": 1990, "cover_i": 42, "isbn": ["123", "9780552137034", "0552137030", "9780060853983"],
+            "subject": subjects, "publisher": ["Corgi", "Gollancz"]
+        }]});
+        let (library, asked, _) = library(200, &answer.to_string());
+        let Answer::One(found) = library.by_title("Good & Omens", &RUNNING).unwrap() else {
+            panic!("there is one");
+        };
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [
+                "https://openlibrary.org/search.json?title=Good+%26+Omens&limit=5&fields=key%2Ctitle%2Cauthor_name%2Cfirst_publish_year%2Ccover_i%2Cisbn%2Csubject%2Cpublisher"
+            ]
+        );
+        assert_eq!(
+            *found,
+            Found {
+                source: Source::OpenLibrary,
+                media_type: MediaType::Book,
+                title: Some("Good Omens".into()),
+                subtitle: Some("Terry Pratchett, Neil Gaiman".into()),
+                year: Some(1990),
+                publisher: Some("Corgi".into()),
+                format: None,
+                genres: subjects[..10].to_vec(),
+                cover_url: Some("https://covers.openlibrary.org/b/id/42-L.jpg".into()),
+                series_id: None,
+                series_name: None,
+                extra_metadata: r#"{"authors":["Terry Pratchett","","Neil Gaiman"],"isbn10":"0552137030","isbn13":"9780552137034","open_library_key":"/works/OL1W"}"#.into(),
+            }
+        );
+    }
+
+    #[test]
+    fn several_books_come_whole_so_that_none_is_asked_for_again() {
+        let answer = r#"{"docs":[{"key":"/works/a","title":"A Book","author_name":["W"],"first_publish_year":1979},{},{},{},{},{}]}"#;
+        let Answer::Several(books) = library(200, answer).0.by_title("x", &RUNNING).unwrap() else {
+            panic!("there are six");
+        };
+        assert_eq!(books.len(), 5);
+        assert_eq!(
+            (
+                &*books[0].source_id,
+                &*books[0].title,
+                books[0].subtitle.as_deref(),
+                books[0].year
+            ),
+            ("/works/a", "A Book", Some("W"), Some(1979))
+        );
+        assert_eq!(
+            books[0].found.as_ref().unwrap().title.as_deref(),
+            Some("A Book")
+        );
+        assert_eq!(
+            books[1].found.as_ref().unwrap().extra_metadata,
+            r#"{"authors":[],"isbn10":null,"isbn13":null,"open_library_key":null}"#
+        );
+        for (body, expected) in [
+            (r#"{"docs":[]}"#, Ok(Answer::Nothing)),
+            ("{}", Ok(Answer::Nothing)),
+            ("[", Err(Trouble::Unreadable)),
+        ] {
+            assert_eq!(
+                library(200, body).0.by_title("x", &RUNNING),
+                expected,
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_title_and_an_isbn_wait_for_the_same_turn() {
+        let (library, _, waited) = library(200, "{}");
+        library.by_isbn(ISBN, &RUNNING).unwrap();
+        library.by_title("x", &RUNNING).unwrap();
+        assert!(*waited.lock().unwrap() >= Duration::from_secs(1));
     }
 }

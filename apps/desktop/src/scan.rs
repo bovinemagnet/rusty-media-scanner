@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
-    ActiveTheme, Selectable as _,
+    ActiveTheme, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -36,6 +36,8 @@ use crate::item_form::choice;
 
 /// How soon the same code again is the scanner repeating itself, as in MyMediaScanner.
 const REPEAT: Duration = Duration::from_millis(300);
+/// The fewest digits that are a scan even in the title's field. "1984" and "90210" are titles.
+const FEWEST_DIGITS: usize = 6;
 /// How much of what isn't a barcode is shown again.
 const SHOWN: usize = 60;
 
@@ -98,6 +100,8 @@ type Looked = Result<lookup::Answer, Trouble>;
 struct Online {
     source: Source,
     barcode: String,
+    /// Whether it was asked for a title, because nobody knew the barcode.
+    by_title: bool,
     /// `None` until the answer comes.
     answer: Option<Looked>,
     /// Which of several releases was chosen, and what the service sent for it, once that has come.
@@ -113,6 +117,11 @@ impl Online {
         }
     }
 
+    /// Whether there is a title to search for: nobody knows the barcode.
+    fn takes_title(&self) -> bool {
+        self.by_title || matches!(self.answer, Some(Ok(lookup::Answer::Nothing)))
+    }
+
     fn failed(&self) -> bool {
         let last = self.chosen.as_ref().map_or(&self.answer, |(_, sent)| sent);
         matches!(last, Some(Err(_)))
@@ -120,18 +129,33 @@ impl Online {
 
     fn said(&self) -> String {
         let service = self.source.label();
+        let one = match self.source {
+            Source::MusicBrainz => "release",
+            Source::OpenLibrary => "book",
+        };
         if let Some((_, sent)) = &self.chosen {
             return match sent {
-                None => format!("Asking {service} for that release…"),
-                Some(Ok(lookup::Answer::One(_))) => format!("{service} sent that release."),
+                None => format!("Asking {service} for that {one}…"),
+                Some(Ok(lookup::Answer::One(_))) => format!("{service} sent that {one}."),
                 Some(Ok(_)) => {
-                    format!("{service} doesn't have that release any more. Choose another.")
+                    format!("{service} doesn't have that {one} any more. Choose another.")
                 }
                 Some(Err(trouble)) => went_wrong(service, trouble, "choose"),
             };
         }
         match &self.answer {
             None => format!("Asking {service}…"),
+            Some(Ok(lookup::Answer::Nothing)) if self.by_title => {
+                format!("{service} has nothing with that title.")
+            }
+            Some(Ok(lookup::Answer::One(_))) if self.by_title => {
+                format!("{service} offers one {one}. Check that it is yours.")
+            }
+            Some(Ok(lookup::Answer::Several(found))) if self.by_title => format!(
+                "{service} offers {} {one}s. Choose yours, or change the title.",
+                found.len()
+            ),
+            Some(Err(trouble)) if self.by_title => went_wrong(service, trouble, "search for"),
             Some(Ok(lookup::Answer::Nothing)) => format!("{service} doesn't know it."),
             Some(Ok(lookup::Answer::One(_))) => format!("{service} has it."),
             Some(Ok(lookup::Answer::Several(releases))) => format!(
@@ -194,7 +218,11 @@ fn went_wrong(service: &str, trouble: &Trouble, again: &str) -> String {
                 _ => (seconds.div_ceil(60), "minute"),
             };
             let s = if count == 1 { "" } else { "s" };
-            let again = if again == "scan" { "Scan" } else { "Choose" };
+            let again = match again {
+                "scan" => "Scan",
+                "choose" => "Choose",
+                _ => "Search for",
+            };
             format!("{service} is busy. {again} it again in {count} {unit}{s}.")
         }
         Trouble::Refused => format!("{service} refused to answer."),
@@ -243,6 +271,9 @@ pub fn describe(item: &BarcodeMatch) -> String {
 
 pub struct Scan {
     pub input: Entity<InputState>,
+    /// A title to search for, and who is asked for it.
+    title: Entity<InputState>,
+    title_source: Source,
     table: Entity<TableState<CollectionRows>>,
     answer: Option<Answer>,
     /// The last code sent, and when.
@@ -261,7 +292,7 @@ pub struct Scan {
     /// such as one that is looked for again because the library was read again.
     may_ask: bool,
     asking: Option<Asking>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<Scanned> for Scan {}
@@ -288,8 +319,21 @@ impl Scan {
             // While an input method is composing, Enter belongs to it.
             if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing() {
                 let text = input.read(cx).value().to_string();
-                input.update(cx, |input, cx| input.set_value("", window, cx));
-                scan.submit(&text, cx);
+                scan.scanned(&text, window, cx);
+            }
+        });
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
+        let title_entered = cx.subscribe_in(&title, window, |scan, title, event, window, cx| {
+            if !matches!(event, InputEvent::PressEnter { .. }) || title.read(cx).is_composing() {
+                return;
+            }
+            // A scanner types wherever the focus is.
+            let text = title.read(cx).value().to_string();
+            if barcode::read(&text).is_some_and(|code| code.len() >= FEWEST_DIGITS) {
+                window.focus(&scan.focus_handle(cx), cx);
+                scan.scanned(&text, window, cx);
+            } else {
+                scan.search_title(window, cx);
             }
         });
         // The library was read again: something was saved, or it is another library.
@@ -308,6 +352,8 @@ impl Scan {
             Arc::new(|_| panic!("a test asked the network"));
         Self {
             input,
+            title,
+            title_source: Source::MusicBrainz,
             table,
             answer: None,
             last: None,
@@ -319,7 +365,7 @@ impl Scan {
             online: None,
             may_ask: false,
             asking: None,
-            _subscriptions: [entered, reads],
+            _subscriptions: [entered, title_entered, reads],
         }
     }
 
@@ -368,6 +414,14 @@ impl Scan {
             wait: Arc::new(move |time| *passed.lock().unwrap() += time),
         };
         self.services = Arc::new(Services::new(ask, clock));
+    }
+
+    /// Takes what was scanned or typed, and empties both fields for the next.
+    fn scanned(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        for field in [&self.input, &self.title] {
+            field.update(cx, |field, cx| field.set_value("", window, cx));
+        }
+        self.submit(text, cx);
     }
 
     fn submit(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -431,9 +485,11 @@ impl Scan {
         let Some(kept) = table.kept_answer(source, barcode.into(), cx) else {
             return;
         };
+        self.title_source = source;
         self.online = Some(Online {
             source,
             barcode: barcode.into(),
+            by_title: false,
             answer: None,
             chosen: None,
         });
@@ -474,6 +530,55 @@ impl Scan {
         self.asking = Some(Asking { stop, _task: task });
     }
 
+    /// Asks for the title, for the barcode that nobody knows. The answer isn't kept for the next time,
+    /// because a title is only a guess at what the barcode is of.
+    fn search_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.title.read(cx).value().trim().to_string();
+        let barcode = self.online.as_ref().filter(|online| online.takes_title());
+        let Some(barcode) = barcode.map(|online| online.barcode.clone()) else {
+            return;
+        };
+        // The next scan must not be typed into the title.
+        window.focus(&self.focus_handle(cx), cx);
+        if title.is_empty() {
+            return;
+        }
+        let source = self.title_source;
+        self.online = Some(Online {
+            source,
+            barcode,
+            by_title: true,
+            answer: None,
+            chosen: None,
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let (services, stopping) = (self.services.clone(), stop.clone());
+        let task = cx.spawn(async move |this, cx| {
+            let started = cx.background_executor().now();
+            let asked = cx
+                .background_executor()
+                .spawn(async move { services.by_title(source, &title, &stopping) });
+            let answer = asked.await;
+            let took = cx.background_executor().now().duration_since(started);
+            let _ = this.update(cx, |scan, cx| {
+                log_answer(source, &answer, false, took, "a title");
+                if let Some(online) = &mut scan.online {
+                    online.answer = Some(answer);
+                }
+                scan.asking = None;
+                cx.notify();
+            });
+        });
+        self.asking = Some(Asking { stop, _task: task });
+        cx.notify();
+    }
+
+    fn search_in(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        self.title_source = source;
+        window.focus(&self.focus_handle(cx), cx);
+        cx.notify();
+    }
+
     /// Asks for all of one of the releases on offer. The answer isn't kept for the next time, because it
     /// may be the wrong one. It opens nothing when it comes: the next scan may be half typed by then.
     fn choose(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -492,6 +597,11 @@ impl Scan {
         let Some(release) = releases.get(ix).filter(|_| !under_way_or_here) else {
             return;
         };
+        if let Some(found) = release.found.clone() {
+            online.chosen = Some((ix, Some(Ok(lookup::Answer::One(found)))));
+            cx.notify();
+            return;
+        }
         let (source, id) = (online.source, release.source_id.clone());
         online.chosen = Some((ix, None));
         let stop = Arc::new(AtomicBool::new(false));
@@ -615,6 +725,47 @@ impl Scan {
                         scan.add(scanned.clone(), window, cx);
                     }))
             }))
+            .when(online.takes_title(), |shown| {
+                shown.child(self.title_search(cx))
+            })
+    }
+
+    fn title_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let kinds = [Source::MusicBrainz, Source::OpenLibrary];
+        v_flex()
+            .w_full()
+            .max_w(rems(25.))
+            .pt_3()
+            .gap_1()
+            .items_center()
+            .child(Label::new("Search by title").text_sm())
+            .child(
+                h_flex().w_full().child(
+                    Input::new(&self.title)
+                        .id("scan-title")
+                        .aria_label("Title to search for"),
+                ),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .children(kinds.into_iter().enumerate().map(|(ix, source)| {
+                        let label = source.media_type().label();
+                        choice(("title-kind", ix), label, self.title_source == source).on_click(
+                            cx.listener(move |scan, _, window, cx| {
+                                scan.search_in(source, window, cx);
+                            }),
+                        )
+                    }))
+                    .child(
+                        Button::new("scan-title-search")
+                            .label("Search")
+                            .small()
+                            .on_click(cx.listener(|scan, _, window, cx| {
+                                scan.search_title(window, cx);
+                            })),
+                    ),
+            )
     }
 
     fn answer(&self, answer: &Answer, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -730,7 +881,7 @@ impl Render for Scan {
                         )
                         .child(
                             Label::new(
-                                "While this is on, each barcode you scan that isn't in your library is sent to one service: an ISBN to Open Library, and any other but an IMDb ID to MusicBrainz. The Cover Art Archive is asked for the cover of the music that is found.",
+                                "While this is on, each barcode you scan that isn't in your library is sent to one service: an ISBN to Open Library, and any other but an IMDb ID to MusicBrainz. The Cover Art Archive is asked for the cover of the music that is found. A title you search for is sent to MusicBrainz or Open Library.",
                             )
                             .text_sm()
                             .text_color(cx.theme().muted_foreground),
