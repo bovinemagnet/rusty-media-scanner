@@ -605,6 +605,18 @@ impl Batch {
         self.ask_next(cx);
     }
 
+    pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.save.is_none() {
+            self.act(window, cx, Queue::undo);
+        }
+    }
+
+    pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.save.is_none() {
+            self.act(window, cx, Queue::redo);
+        }
+    }
+
     fn keep(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(kept) = self.item(id).map(batches::kept) else {
             return;
@@ -714,8 +726,13 @@ impl Batch {
 
     /// Saves all that is ready, one after another.
     pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ready = self.ready().map(|item| item.id.clone()).collect();
+        self.save_these(ready, window, cx);
+    }
+
+    /// Saves these items, which are ready, one after another.
+    fn save_these(&mut self, left: VecDeque<String>, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.field, cx);
-        let left: VecDeque<_> = self.ready().map(|item| item.id.clone()).collect();
         if self.save.is_some() || left.is_empty() {
             return;
         }
@@ -1029,6 +1046,17 @@ impl Batch {
                         .toggled(is_choosing)
                         .on_click(cx.listener(move |batch, _, window, cx| {
                             batch.show_matches(&id, window, cx);
+                        })),
+                )
+            })
+            .when(item.status == Status::Confirmed, |buttons| {
+                let id = id.clone();
+                let place = place(self.wishlist);
+                buttons.child(
+                    button("batch-save-one", "Save")
+                        .accessibility_label(format!("Save to your {place}: {name}"))
+                        .on_click(cx.listener(move |batch, _, window, cx| {
+                            batch.save_these([id.clone()].into(), window, cx);
                         })),
                 )
             })
@@ -1371,7 +1399,7 @@ impl Render for Batch {
                             .label("Undo")
                             .disabled(!can_undo)
                             .on_click(cx.listener(|batch, _, window, cx| {
-                                batch.act(window, cx, Queue::undo);
+                                batch.undo(window, cx);
                             })),
                     )
                     .child(
@@ -1380,7 +1408,7 @@ impl Render for Batch {
                             .label("Redo")
                             .disabled(!can_redo)
                             .on_click(cx.listener(|batch, _, window, cx| {
-                                batch.act(window, cx, Queue::redo);
+                                batch.redo(window, cx);
                             })),
                     )
                     .when(!unasked.is_empty(), |buttons| {

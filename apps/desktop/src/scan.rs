@@ -11,7 +11,7 @@ use gpui_kit::component::{
     ActiveTheme, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants},
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{self, Input, InputEvent, InputState},
     label::Label,
     scroll::ScrollableElement as _,
     switch::Switch,
@@ -693,6 +693,21 @@ impl Scan {
         cx.notify();
     }
 
+    /// Undo and Redo, by their keys or from the menu bar, once the field has nothing of its own to take
+    /// back: Kit passes them on then.
+    fn step(
+        &mut self,
+        step: impl FnOnce(&mut Batch, &mut Window, &mut Context<Batch>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.batch.update(cx, |batch, cx| {
+            if batch.is_on {
+                step(batch, window, cx);
+            }
+        });
+    }
+
     fn search_in(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
         self.title_source = source;
         window.focus(&self.focus_handle(cx), cx);
@@ -970,11 +985,20 @@ impl Render for Scan {
                         .text_sm(),
                 )
                 .child(
-                    h_flex().w_full().max_w(rems(25.)).child(
-                        Input::new(&self.input)
-                            .id("scan-field")
-                            .aria_label("Barcode, ISBN or IMDb ID"),
-                    ),
+                    h_flex()
+                        .w_full()
+                        .max_w(rems(25.))
+                        .on_action(cx.listener(|scan, _: &input::Undo, window, cx| {
+                            scan.step(Batch::undo, window, cx);
+                        }))
+                        .on_action(cx.listener(|scan, _: &input::Redo, window, cx| {
+                            scan.step(Batch::redo, window, cx);
+                        }))
+                        .child(
+                            Input::new(&self.input)
+                                .id("scan-field")
+                                .aria_label("Barcode, ISBN or IMDb ID"),
+                        ),
                 )
                 .children(answer)
                 .children(online)
