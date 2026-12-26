@@ -302,7 +302,7 @@ impl MissingCovers {
                 );
                 let service = match source {
                     Source::MusicBrainz => "MusicBrainz or the Cover Art Archive",
-                    Source::OpenLibrary => source.label(),
+                    _ => source.label(),
                 };
                 let why = went_wrong(service, &trouble, "look for covers");
                 return self.end(Some(why), true, cx);

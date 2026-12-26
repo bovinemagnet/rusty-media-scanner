@@ -47,6 +47,12 @@ pub struct Service {
     ask: Ask,
     /// The least time from one request to the next.
     every: Duration,
+    /// How long it is left alone if it is busy and doesn't say.
+    pub rest: Duration,
+    /// The longest that it is left alone, whatever it says.
+    pub longest_rest: Duration,
+    /// The statuses that say that it doesn't know what it was asked for.
+    pub nothing: &'static [u16],
     clock: Clock,
     turns: Mutex<Turns>,
 }
@@ -62,6 +68,9 @@ impl Service {
         Self {
             ask,
             every,
+            rest: REST,
+            longest_rest: LONGEST_REST,
+            nothing: &[404],
             clock,
             turns: Mutex::default(),
         }
@@ -80,10 +89,12 @@ impl Service {
             200..=299 => serde_json::from_str(&reply.body)
                 .map(Some)
                 .map_err(|_| Trouble::Unreadable),
-            404 => Ok(None),
+            status if self.nothing.contains(&status) => Ok(None),
             401 | 403 => Err(Trouble::Refused),
             429 | 503 => {
-                let again_in = rest(reply.retry_after.as_deref(), Timestamp::now());
+                let again_in = rest(reply.retry_after.as_deref(), Timestamp::now())
+                    .unwrap_or(self.rest)
+                    .clamp(Duration::from_secs(1), self.longest_rest);
                 self.turns().resting_until = Some((self.clock.now)() + again_in);
                 Err(Trouble::Busy { again_in })
             }
@@ -125,16 +136,12 @@ impl Service {
 }
 
 /// How long a service asks to be left alone: a number of seconds, or a date.
-fn rest(header: Option<&str>, now: Timestamp) -> Duration {
-    let asked = header.map(str::trim).and_then(|header| {
-        header.parse().map(Duration::from_secs).ok().or_else(|| {
-            let until = rfc2822::parse(header).ok()?.timestamp();
-            Some(Duration::try_from(until.duration_since(now)).unwrap_or_default())
-        })
-    });
-    asked
-        .unwrap_or(REST)
-        .clamp(Duration::from_secs(1), LONGEST_REST)
+fn rest(header: Option<&str>, now: Timestamp) -> Option<Duration> {
+    let header = header?.trim();
+    header.parse().map(Duration::from_secs).ok().or_else(|| {
+        let until = rfc2822::parse(header).ok()?.timestamp();
+        Some(Duration::try_from(until.duration_since(now)).unwrap_or_default())
+    })
 }
 
 #[cfg(test)]
@@ -253,24 +260,65 @@ pub mod tests {
     }
 
     #[test]
+    fn a_service_can_have_its_own_rest_and_its_own_nothing() {
+        let (clock, _) = clock();
+        for (status, asked, expected) in [
+            (429, None, 60),
+            (429, Some("7200"), 7200),
+            (429, Some("99999999"), 86400),
+        ] {
+            let ask: Ask = Arc::new(move |_| {
+                Ok(Reply {
+                    retry_after: asked.map(String::from),
+                    ..reply(status, "")
+                })
+            });
+            let mut service = Service::new(ask, Duration::ZERO, clock.clone());
+            service.rest = Duration::from_secs(60);
+            service.longest_rest = Duration::from_secs(86400);
+            let again_in = Duration::from_secs(expected);
+            assert_eq!(
+                service.get::<i64>("https://a.example/", &RUNNING),
+                Err(Trouble::Busy { again_in }),
+                "{asked:?}"
+            );
+        }
+        let mut service = Service::new(Arc::new(|_| Ok(reply(400, ""))), Duration::ZERO, clock);
+        service.nothing = &[400, 404];
+        assert_eq!(service.get::<i64>("https://a.example/", &RUNNING), Ok(None));
+    }
+
+    #[test]
     fn a_wait_is_seconds_or_a_date_and_never_absurd() {
         let now = "2026-12-26T07:28:00Z".parse().unwrap();
         for (header, seconds) in [
-            (None, 10),
-            (Some("120"), 120),
-            (Some(" 5 "), 5),
-            (Some("Sat, 26 Dec 2026 07:29:30 GMT"), 90),
-            (Some("Sat, 26 Dec 2026 07:27:00 GMT"), 1),
-            (Some("0"), 1),
-            (Some("-4"), 10),
-            (Some("soon"), 10),
-            (Some("99999999"), 900),
-            (Some("99999999999999999999999"), 10),
+            (None, None),
+            (Some("120"), Some(120)),
+            (Some(" 5 "), Some(5)),
+            (Some("Sat, 26 Dec 2026 07:29:30 GMT"), Some(90)),
+            (Some("Sat, 26 Dec 2026 07:27:00 GMT"), Some(0)),
+            (Some("-4"), None),
+            (Some("soon"), None),
+            (Some("99999999999999999999999"), None),
         ] {
             assert_eq!(
                 rest(header, now),
-                Duration::from_secs(seconds),
+                seconds.map(Duration::from_secs),
                 "{header:?}"
+            );
+        }
+        for (asked, seconds) in [("0", 1), ("99999999", 900)] {
+            let ask: Ask = Arc::new(move |_| {
+                Ok(Reply {
+                    retry_after: Some(asked.into()),
+                    ..reply(429, "")
+                })
+            });
+            let service = Service::new(ask, Duration::ZERO, clock().0);
+            let again_in = Duration::from_secs(seconds);
+            assert_eq!(
+                service.get::<i64>("https://a.example/", &RUNNING),
+                Err(Trouble::Busy { again_in })
             );
         }
     }

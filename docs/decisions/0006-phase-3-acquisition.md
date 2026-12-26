@@ -40,7 +40,7 @@ What Phase 3 starts from:
 - A batch survives a restart. Its undo and redo don't.
 - Missing covers are looked for by barcode, then by title. Only a single, certain match is used, never one of several.
 
-**Sources that MyMediaScanner asks without a key:** MusicBrainz, the Cover Art Archive, Open Library and Google Books (a key is optional there, but see [Slices](#slices)). **Sources that need one:** TMDB, Discogs and UPCitemdb. Film, TV and game barcodes therefore find nothing until there are keys.
+**Sources that MyMediaScanner asks without a key:** MusicBrainz, the Cover Art Archive, Open Library and Google Books (a key is optional there, but see [Slices](#slices)). **Sources that it asks only with one:** TMDB, Discogs and UPCitemdb. Film, TV and game barcodes therefore find nothing there until there are keys. UPCitemdb's trial plan, whose address MyMediaScanner uses, needs none (slice 6a).
 
 **Found by reading the source, not by running it, and not to be copied:**
 
@@ -269,9 +269,31 @@ An item whose stored address leads to nothing has a cover as far as this is conc
 
 **Not tried:** any real request, so how often a cover is found for a real collection isn't known.
 
+### Slice 6a: UPCitemdb (2026-12-26)
+
+The part of slice 6 that needs no key. TMDB and Discogs wait for question 3.
+
+**What its documentation says** (read on 2026-12-26; the service itself wasn't asked): the trial plan needs no key and no sign-up. It allows 100 requests a day and 6 a minute, counted for each internet address. Asking while it refuses makes it refuse for longer. Its terms allow use "solely for Customer's operations", and don't mention apps that are given to others, keeping answers, naming the source, or the pictures. That is question 8.
+
+Choices made while building it:
+
+1. **It is asked last, and only if the service before it doesn't know the barcode:** after MusicBrainz, or after Open Library for an ISBN. It isn't asked about an IMDb ID, which is on nothing that a shop sells; MyMediaScanner does ask.
+2. **Trouble isn't "doesn't know it".** If MusicBrainz can't be reached, UPCitemdb isn't asked: a shop's name for an album would be kept for seven days in place of its details. MyMediaScanner goes on in both cases.
+3. **If UPCitemdb is the one in trouble, both are said,** and the title can still be searched for. With 100 requests a day that will happen, and it must leave things no worse than without it.
+4. **One request every ten seconds.** A 429 is obeyed for as long as it says, up to a day, or for 15 minutes if it doesn't say. That is forgotten when the app quits, so it is asked once more after a restart. A 400 means that the number can't be a barcode, so it counts as "doesn't know it".
+5. **In a batch it comes after everything else that waits,** so that it doesn't hold up the music. "Look up" goes on with the service that failed, and doesn't ask the one before again.
+6. **MyMediaScanner's reading, field for field:** the shop's title as it is, the brand as the publisher, the kind of thing guessed from the category, and a kept answer in its form. It wasn't run to compare. **Two differences:** a UPC-A is recognised among several answers (there it never is, because UPCitemdb gives 13 digits), and the first picture with an HTTPS address is taken as the cover, because no other is ever fetched.
+7. **In a batch, what it finds is ready to save,** as in MyMediaScanner, even if it isn't known what kind of thing it is. The row shows the shop's title first.
+8. **Its search by title isn't used.** It allows 40 a day, and finds shops' names.
+9. **The switch is the same,** and the text under it now says that a barcode can go on to UPCitemdb. The Covers dialog says that a cover may come from a shop's website. The switch has never been in a release, so nobody has agreed to less (slice 4, item 1).
+
+SHOWNBY
+
+**Not tried:** any real request. The documentation gives no example of a category, so whether the guess fits what it sends isn't known.
+
 ## For the owner to decide
 
-Slices 1 to 4 and 7 to 10 were built without them; slice 2 took the cautious side of the first two, and slice 8 the proposal of the fourth.
+Slices 1 to 4, 6a and 7 to 10 were built without them; slice 2 took the cautious side of the first two, and slice 8 the proposal of the fourth.
 
 1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. And one switch for all the services, or one for each? Slice 4 has one, and slice 10 shows it in the Covers dialog too, where turning it on also turns on the lookups for a scan. It is still called "Look up barcodes online", though a title or a MusicBrainz ID may be sent, as the text under it says. Before slice 2.
 2. **The repository's address in requests** (decision 6)? The repository is public, but its address contains the owner's account name. The alternative is the app's name alone, which MusicBrainz may slow down or refuse. Before slice 2.
@@ -280,6 +302,7 @@ Slices 1 to 4 and 7 to 10 were built without them; slice 2 took the cautious sid
 5. **Which MyMediaScanner to follow.** It has 58 commits since the audit. One of them (`ea61c07`) gives TMDB titles their genres, which slice 6 would want. Proposed: keep the audited commit, and look at the later changes to each part as its slice starts.
 6. **A USB scanner to test with.** The exit gate needs one real scanner tried by hand.
 7. **Google Books only with a key.** Its documentation asks for one, and for "powered by Google" and a link beside the results. Proposed, and how the slices above are now ordered: Open Library alone in slice 4, and Google Books in slice 5. The alternative is to ask without a key, as MyMediaScanner does. Before slice 5.
+8. **UPCitemdb without a key?** Its trial plan is meant for trying it out, and its terms don't say whether an app that is given to others may use it. It is a company, and gets the barcodes that MusicBrainz and Open Library don't know. Without it, those find nothing until there are keys. Built in slice 6a, and easy to take out. Before a release.
 
 ## Open
 

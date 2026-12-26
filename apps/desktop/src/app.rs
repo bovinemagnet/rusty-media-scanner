@@ -513,7 +513,7 @@ impl CatalogueApp {
                         )
                         .child(
                             Label::new(
-                                "Covers come from the services that supplied each item's details, such as TMDB, Open Library and the Cover Art Archive. While this is on, the app asks them for the covers of the items on screen, so they can tell which items you are looking at.",
+                                "Covers come from the services that supplied each item's details, such as TMDB, Open Library and the Cover Art Archive, or from the shops that UPCitemdb names. While this is on, the app asks them for the covers of the items on screen, so they can tell which items you are looking at.",
                             )
                             .text_sm(),
                         )
@@ -9058,27 +9058,20 @@ mod tests {
             assert_eq!(online(cx, handle), [""; 0], "{code}");
         }
         assert!(asked.lock().unwrap().is_empty());
-        for (code, service, said) in [
-            ("96385074", "musicbrainz.org", "MusicBrainz has it."),
-            (ISBN, "//openlibrary.org", "Open Library has it."),
+        let art = "coverartarchive.org";
+        for (code, services, said) in [
+            ("96385074", &[MUSIC, MUSIC, art][..], "MusicBrainz has it."),
+            (ISBN, &[BOOKS], "Open Library has it."),
             (
                 "0330258648",
-                "//openlibrary.org",
-                "Open Library doesn't know it.",
+                &[BOOKS, SHOPS],
+                "Open Library and UPCitemdb don't know it.",
             ),
         ] {
             asked.lock().unwrap().clear();
             scan(cx, handle, code);
             assert_eq!(online(cx, handle)[0], said, "{code}");
-            let asked = asked.lock().unwrap();
-            let own = |address: &String| {
-                address.contains(service)
-                    || (service == "musicbrainz.org" && address.contains("coverartarchive.org"))
-            };
-            assert!(
-                !asked.is_empty() && asked.iter().all(own),
-                "{code}: {asked:?}"
-            );
+            assert_eq!(hosts(&asked), services, "{code}");
         }
     }
 
@@ -9181,7 +9174,10 @@ mod tests {
         look_up_online(cx, handle);
         let before = stored(&data, kept);
         scan(cx, handle, UNKNOWN);
-        assert_eq!(online(cx, handle), ["MusicBrainz doesn't know it."]);
+        assert_eq!(
+            online(cx, handle),
+            ["MusicBrainz and UPCitemdb don't know it."]
+        );
         asked.lock().unwrap().clear();
         search_title(cx, handle, "  Made-up Title ");
         assert_eq!(
@@ -9505,7 +9501,7 @@ mod tests {
         for (answer, said) in [
             (
                 reply(200, r#"{"releases":[]}"#),
-                vec!["MusicBrainz doesn't know it."],
+                vec!["MusicBrainz and UPCitemdb don't know it."],
             ),
             (
                 reply(200, two),
@@ -9721,11 +9717,11 @@ mod tests {
         assert_eq!(asked.lock().unwrap().len(), 0);
         // Scanned while they were on, and then they were turned off and on.
         scan(cx, handle, "4006381333931");
-        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!(hosts(&asked), [MUSIC, SHOPS]);
         look_up_online(cx, handle);
         look_up_online(cx, handle);
         read_again(cx);
-        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!(hosts(&asked), [MUSIC, SHOPS]);
     }
 
     #[gpui_kit::test]
@@ -9735,7 +9731,7 @@ mod tests {
         let asked = answer_lookups(cx, &app, |_| reply(200, r#"{"releases":[]}"#));
         look_up_online(cx, handle);
         scan(cx, handle, "4006381333931");
-        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!(hosts(&asked), [MUSIC, SHOPS]);
         // Something else is added, and so everything is read again.
         turn(cx, handle, |window, cx| {
             window.click("add-item", cx);
@@ -9744,8 +9740,11 @@ mod tests {
             window.click("form-save", cx);
         });
         cx.executor().advance_clock(SECOND);
-        assert_eq!(online(cx, handle), ["MusicBrainz doesn't know it."]);
-        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!(
+            online(cx, handle),
+            ["MusicBrainz and UPCitemdb don't know it."]
+        );
+        assert_eq!(hosts(&asked), [MUSIC, SHOPS]);
         // Once the library has it, what the service said is no longer the point.
         turn(cx, handle, |window, cx| window.click("scan-add", cx));
         turn(cx, handle, |window, cx| {
@@ -10990,7 +10989,7 @@ mod tests {
             [
                 format!("{FOUND} · 4006381333931 · Ready to save"),
                 "3333333333332 · 2 possible matches. Choose yours.".into(),
-                "5555555555553 · MusicBrainz doesn't know it".into(),
+                "5555555555553 · MusicBrainz and UPCitemdb don't know it".into(),
                 format!("{FOUND} · 4444444444441 · Ready to save"),
             ]
         );
@@ -12650,5 +12649,189 @@ mod tests {
             stored(&data, COVERS_NOW),
             ["album https://covers.example/album.png 1, bare - 0, book - 0, film - 0"]
         );
+    }
+    /// MusicBrainz knows no barcode, and UPCitemdb knows one film.
+    fn a_shop_has_it(address: &str) -> Result<Reply, Trouble> {
+        if address.starts_with("https://api.upcitemdb.com/prod/trial/lookup?upc=5555555555553") {
+            reply(
+                200,
+                r#"{"items":[{"ean":"5555555555553","title":"Made-up Film (DVD)","brand":"A Studio","category":"Media > DVDs & Videos"}]}"#,
+            )
+        } else if address.contains("upcitemdb") {
+            reply(404, "")
+        } else {
+            reply(200, r#"{"releases":[]}"#)
+        }
+    }
+
+    fn hosts(asked: &Asked) -> Vec<String> {
+        let host = |address: &String| address.split('/').nth(2).unwrap_or_default().to_string();
+        asked.lock().unwrap().iter().map(host).collect()
+    }
+
+    const MUSIC: &str = "musicbrainz.org";
+    const BOOKS: &str = "openlibrary.org";
+    const SHOPS: &str = "api.upcitemdb.com";
+
+    #[gpui_kit::test]
+    fn shops_are_asked_what_musicbrainz_doesnt_know(cx: &mut TestAppContext) {
+        let (log, _guard) = crate::logging::tests::capture();
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = scanning(cx, &data);
+        let asked = answer_lookups(cx, &app, a_shop_has_it);
+        look_up_online(cx, handle);
+        scan(cx, handle, "5555555555553");
+        let found = ["UPCitemdb has it.", "Made-up Film (DVD) · A Studio"];
+        assert_eq!(online(cx, handle), found);
+        assert_eq!(hosts(&asked), [MUSIC, SHOPS]);
+        // It was kept, and is found again under its own service.
+        cx.executor().advance_clock(SECOND);
+        scan(cx, handle, "5555555555553");
+        assert_eq!(online(cx, handle), found);
+        assert_eq!(hosts(&asked).len(), 2);
+        turn(cx, handle, |window, cx| window.click("scan-use", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "form-title"), "Made-up Film (DVD)");
+            window.click("form-save", cx);
+        });
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT media_type || ' ' || source_apis || ' ' || title FROM media_items WHERE barcode = '5555555555553'"
+            ),
+            [r#"film ["upcitemdb"] Made-up Film (DVD)"#]
+        );
+        // Nobody knows this one.
+        cx.executor().advance_clock(SECOND);
+        scan(cx, handle, UNKNOWN);
+        assert_eq!(
+            online(cx, handle),
+            ["MusicBrainz and UPCitemdb don't know it."]
+        );
+        let log = log.own_lines().join("\n");
+        for private in ["5555555555553", UNKNOWN, "Made-up", "A Studio"] {
+            assert!(!log.contains(private), "{private} is in the log: {log}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn trouble_is_never_taken_for_an_answer_by_the_next_service(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        // Whoever is asked first can't be reached: the shops' name would be kept in place of its answer.
+        let asked = answer_lookups(cx, &app, |address| match address {
+            address if address.contains("upcitemdb") => a_shop_has_it(address),
+            _ => Err(Trouble::Unreachable),
+        });
+        look_up_online(cx, handle);
+        scan(cx, handle, "5555555555553");
+        assert_eq!(
+            online(cx, handle),
+            ["MusicBrainz couldn't be reached. Check the internet connection, then scan it again."]
+        );
+        assert_eq!(hosts(&asked), [MUSIC]);
+        // The shops' limit of the day is reached: the title can be searched for all the same.
+        let asked = answer_lookups(cx, &app, |address| match address {
+            address if address.contains("upcitemdb") => Ok(Reply {
+                retry_after: Some("10000".into()),
+                ..reply(429, "").unwrap()
+            }),
+            address => two_of_each_title(address),
+        });
+        cx.executor().advance_clock(SECOND);
+        scan(cx, handle, UNKNOWN);
+        assert_eq!(
+            online(cx, handle),
+            ["MusicBrainz doesn't know it. UPCitemdb is busy. Scan it again in 3 hours."]
+        );
+        assert_eq!(hosts(&asked), [MUSIC, SHOPS]);
+        search_title(cx, handle, "Made-up Title");
+        assert_eq!(
+            online(cx, handle)[0],
+            "MusicBrainz offers 2 releases. Choose yours, or change the title."
+        );
+    }
+
+    #[gpui_kit::test]
+    fn turning_lookups_off_stops_before_the_next_service(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, a_shop_has_it);
+        look_up_online(cx, handle);
+        scan_fast(cx, handle, &["5555555555553"]);
+        while asked.lock().unwrap().is_empty() {
+            assert!(cx.executor().tick(), "nobody was asked");
+        }
+        turn_off_lookups(cx, &app);
+        cx.run_until_parked();
+        assert_eq!(hosts(&asked), [MUSIC]);
+    }
+
+    fn turn_off_lookups(cx: &mut TestAppContext, app: &Entity<CatalogueApp>) {
+        cx.update(|cx| {
+            let scan = app.read(cx).scan.clone();
+            scan.update(cx, |scan, cx| scan.set_online(false, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_batch_asks_the_shops_last(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = batching(cx, &data);
+        let asked = answer_lookups(cx, &app, a_shop_has_it);
+        look_up_online(cx, handle);
+        scan_fast(cx, handle, &["5555555555553", UNKNOWN]);
+        assert_eq!(
+            batch(cx, handle),
+            [
+                "Made-up Film (DVD) · A Studio · 5555555555553 · Ready to save".to_string(),
+                format!("{UNKNOWN} · MusicBrainz and UPCitemdb don't know it"),
+            ]
+        );
+        assert_eq!(hosts(&asked), [MUSIC, MUSIC, SHOPS, SHOPS]);
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "batch-save", cx);
+            window.press("enter", cx);
+        });
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT media_type || ' ' || source_apis FROM media_items WHERE barcode = '5555555555553'"
+            ),
+            [r#"film ["upcitemdb"]"#]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_batch_goes_on_with_the_shops_where_they_failed(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = batching(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, |address| match address {
+            address if address.contains("upcitemdb") => Err(Trouble::Unreachable),
+            address => a_shop_has_it(address),
+        });
+        look_up_online(cx, handle);
+        scan_fast(cx, handle, &["5555555555553", UNKNOWN]);
+        let failed = batch(cx, handle);
+        for item in &failed {
+            assert!(item.contains("UPCitemdb couldn't be reached"), "{item}");
+        }
+        assert_eq!(
+            hosts(&asked),
+            [MUSIC, MUSIC, SHOPS],
+            "the second isn't tried"
+        );
+        let asked = answer_lookups(cx, &app, a_shop_has_it);
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "batch-look-up", cx);
+            window.press("enter", cx);
+        });
+        assert_eq!(
+            batch(cx, handle)[0],
+            "Made-up Film (DVD) · A Studio · 5555555555553 · Ready to save"
+        );
+        assert_eq!(hosts(&asked), [SHOPS, SHOPS], "MusicBrainz has said it");
     }
 }
