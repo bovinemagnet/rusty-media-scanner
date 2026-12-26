@@ -15,6 +15,7 @@ cargo run -- --data-dir DIR                            # show the library in DIR
 cargo run                                              # open the default library folder (your real library)
 cargo test -p scanner-domain                           # domain unit tests (no GPUI)
 cargo test -p scanner-storage                          # storage schema and migration tests (SQLite)
+cargo test -p scanner-integrations                     # online service tests (made-up answers, no network)
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests
 python3 tests/real-window/check.py                     # drive the real debug window (macOS desktop session)
 python3 tests/performance/measure.py                   # time the real release window (macOS desktop session)
@@ -42,6 +43,7 @@ In a sandbox, Cargo's network access can fail on DNS lookups.
 The GPUI interaction tests live in `apps/desktop/src/app.rs`.
 They are compiled only with `--features ui-tests`, which enables `gpui-kit/test-support`.
 Without the feature, `cargo test` on the desktop crate silently skips them.
+A UI test panics if anything asks the network.
 
 The library-mode tests cover these cases:
 
@@ -258,14 +260,20 @@ WARNING: Without `--data-dir` the harness uses the default data directory, which
 
 Every command is a separate process that opens the data directory through `DataDir`, so each run is a restart that first recovers any interrupted activation.
 
+=== Online lookup tests
+
+`cargo test -p scanner-integrations` runs on made-up answers and never uses the network.
+The lookup has been tested on made-up answers only: no real request has been made to MusicBrainz yet.
+
 === Real-window checks
 
 The `tests/real-window/check.py` script drives the real debug window, which the GPUI interaction tests cannot do.
 It builds the debug app with the desktop crate's `driver` feature, which forwards to GPUI Kit's `gpui-kit/driver` feature.
 It then runs the app with the environment variable `GPUI_KIT_DRIVER=stdin` and sends one line-protocol command per step: find, key, type, click, wait, screenshot and quit.
 It checks each JSON reply against the expected accessibility facts: role, label, value and focused state.
+The script starts the app with a proxy that isn't there, so nothing the app does can leave the computer.
 
-The script makes eight groups of runs, two groups at a time, because the steps wait for fixed times. They cover these behaviours:
+The script makes ten groups of runs, two groups at a time, because the steps wait for fixed times. They cover these behaviours:
 
 * Switching to the grid, moving in it with the arrow keys, scrolling it with the wheel, and switching back to the table with the selection kept.
 * ⌘F focuses the search input.
@@ -277,10 +285,12 @@ The script makes eight groups of runs, two groups at a time, because the steps w
 * "Larger text" raises the in-app text size to its maximum of 160%, and the window stays usable.
 * On a real library, a temporary import of the schema 26 fixture, deleting with the keyboard and with the button, Enter on Cancel, Trash and restoring all work, and the window shows the right counts. The script then starts the app again on the same folder and checks that the deleted item is still in Trash and the restored one is back. Last, it reads the database and checks that `sync_log` holds two deletes and an update for the items changed, in that order. After both runs it also reads `logs/rusty-media-scanner.log` and checks its events (two starts, the two library openings with their counts, two deletes and a restore by item ID) and that no fixture title, data folder or home folder is in it.
 * On a real library, the form edits an item and adds one by hand, and the window shows the result. The script then rates the added item (Solaris, 4 stars), checks the stored rating, the `sync_log` update row and the "item rated" log line, and checks that the rating is still shown after a restart.
+* The Scan screen is worked with keys, as a USB scanner would, on a temporary imported library. A code in the library, text that is no barcode and a new code are answered, and the new one is added from the form, where Enter does not save. The script checks the stored barcode and its type. It then turns "Look up music online" on, scans a barcode whose answer was put in the library beforehand and sees it shown, then scans another and sees that MusicBrainz can't be reached, because of the proxy that isn't there. Over the whole run, the log must have five barcode searches (one for each of the four scans and one after the item is saved) and no barcode or title.
 * The demo runs with `--demo`. A plain launch runs twice with `HOME` pointed at a temporary folder: the welcome screen, "Start an empty library", the files and log it makes, and then a second launch straight into the library.
 * A first run imports a backup: cancelled once, then done, then done again over the library it made. The script checks that the backup is unchanged, that `previous/` holds one library, that `work/` holds only the two reports, and what the log says.
 * A library is backed up from the window, changed and restored. The same backup is then restored on a first run and over a damaged library. The script checks that a second backup to the same name is refused, that the backup is unchanged by restoring, that `previous/` keeps the replaced and the damaged libraries, and what the log says.
 * The window is relaunched on the same folder, so that its size and place don't creep. The first launch starts an empty library, resizes to 900 × 620, chooses the grid, drags the detail panel wider, picks the Dark theme and larger text, and quits at once; the script checks the saved settings. The second launch checks the window size, the grid, the Dark theme and the 110% text, and the script checks that the file is byte for byte unchanged. The script then writes a new position into the file, and the third launch resizes the window; the saved position must be kept with the new width.
+* Quitting waits for the settings to be saved on a slow disk. A named pipe takes the place of `settings.json`, so that the save takes half a second. The script chooses the grid, quits at once and checks that the view was saved.
 * Covers are turned on in the grid and shown in the detail panel, in a temporary imported library. Five covers are already in its `covers/` folder, and the sixth is at a name that can never exist, so nobody is asked for a cover. The script checks that the setting is saved, that no other file was kept, and that the log says once that a cover couldn't be loaded, without addresses, titles, item IDs or the folder.
 * The keys for Quit end the app itself, not only its window. The demo is started, the script sends ⌘Q, and the process must exit with code 0 within 30 seconds.
 * The system clipboard works in both directions.
@@ -415,7 +425,7 @@ It measures the in-memory `query()` function only, so it is a prototype baseline
 
 `.github/workflows/ci.yml` runs on pushes to `main` and on every pull request.
 
-* A required job on Apple Silicon macOS runs clippy with `-D warnings` (with and without the UI test configuration), the domain tests and the GPUI interaction tests. It also runs the real-window checks as a non-blocking step.
+* A required job on Apple Silicon macOS runs clippy with `-D warnings` (with and without the UI test configuration), the domain, storage and integrations tests and the GPUI interaction tests. It also runs the real-window checks as a non-blocking step.
 * Blocking "<os> storage tests" jobs run `cargo test -p scanner-storage --locked --no-fail-fast` on `windows-latest` and `ubuntu-latest`. The storage crate has no GPUI dependency, so it needs no UI setup.
 * Windows and Linux jobs run `cargo check --workspace --all-targets` as compile probes. They stay non-blocking (`continue-on-error`), so read their logs rather than relying on a green tick.
 * A "Licences, advisories and sources" job on `ubuntu-latest` runs `cargo deny check` through `EmbarkStudios/cargo-deny-action`. See <<Dependency policy>>.

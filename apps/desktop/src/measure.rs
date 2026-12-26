@@ -424,8 +424,10 @@ impl Run {
             ("every item", |app, w, cx| app.type_text("synthetic", w, cx)),
             ("nothing", |app, w, cx| app.type_text("zzzz", w, cx)),
             ("cleared", |app, w, cx| app.type_text("", w, cx)),
-            ("films", |app, _, cx| app.filter(Some(MediaType::Film), cx)),
-            ("all types", |app, _, cx| app.filter(None, cx)),
+            ("films", |app, window, cx| {
+                app.filter(Some(MediaType::Film), window, cx)
+            }),
+            ("all types", |app, window, cx| app.filter(None, window, cx)),
             ("by title", |app, _, cx| app.sort(SortField::Title, cx)),
         ];
         let mut report = String::from(r#","results":{"#);

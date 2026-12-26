@@ -18,9 +18,11 @@ use jiff::{Timestamp, tz::TimeZone};
 use scanner_domain::catalogue::{
     self, CollectionQuery, Facets, MediaSummary, MediaType, SortField, TextMatch,
 };
+use scanner_domain::lookup::Found;
+use scanner_integrations::musicbrainz;
 use scanner_storage::{
-    BackupOptions, Cancel, DataDir, Database, ItemDetails, ItemMetadata, MediaItemRow, Recovery,
-    SharedClose, StorageError, backup_to_with, media_items,
+    BackupOptions, BarcodeMatch, Cancel, DataDir, Database, ItemDetails, ItemMetadata,
+    MediaItemRow, Recovery, SharedClose, StorageError, backup_to_with, barcode_cache, media_items,
 };
 
 /// Where the rows come from. Demo data and a library are never mixed (decision record 0005).
@@ -51,12 +53,13 @@ pub enum Change {
         before: Box<ItemMetadata>,
         after: Box<ItemMetadata>,
     },
-    Add(ItemMetadata),
-    /// Sets or removes the rating.
-    Rate {
-        id: String,
-        rating: Option<f64>,
+    /// Adds an item, with the barcode that was scanned for it if there was one.
+    Add {
+        item: ItemMetadata,
+        barcode: Option<String>,
     },
+    /// Sets or removes the rating.
+    Rate { id: String, rating: Option<f64> },
 }
 
 impl Change {
@@ -67,7 +70,7 @@ impl Change {
             | Change::Restore(id)
             | Change::Edit { id, .. }
             | Change::Rate { id, .. } => id,
-            Change::Add(_) => "new",
+            Change::Add { .. } => "new",
         }
     }
 }
@@ -593,10 +596,10 @@ impl CollectionRows {
             Change::Delete(_) => "deleted",
             Change::Restore(_) => "restored",
             Change::Edit { .. } => "edited",
-            Change::Add(_) => "added",
+            Change::Add { .. } => "added",
             Change::Rate { .. } => "rated",
         };
-        let added = matches!(change, Change::Add(_));
+        let added = matches!(change, Change::Add { .. });
         let edited = matches!(change, Change::Edit { .. });
         let rated = matches!(change, Change::Rate { .. });
         let work = cx.background_executor().spawn(async move {
@@ -609,7 +612,13 @@ impl CollectionRows {
                     Change::Edit { id, before, after } => {
                         Ok((media_items::edit(conn, &id, &before, &after, now)?, id))
                     }
-                    Change::Add(item) => Ok((true, media_items::add_by_hand(conn, &item, now)?)),
+                    Change::Add { item, barcode } => {
+                        let id = match barcode {
+                            Some(barcode) => media_items::add_scanned(conn, &item, &barcode, now)?,
+                            None => media_items::add_by_hand(conn, &item, now)?,
+                        };
+                        Ok((true, id))
+                    }
                     Change::Rate { id, rating } => {
                         Ok((media_items::rate(conn, &id, rating, now)?, id))
                     }
@@ -705,6 +714,69 @@ impl CollectionRows {
                     format!("The details couldn't be read: {e}")
                 })
         })
+    }
+
+    /// The live items with this barcode, or why they couldn't be read. `None` if no library is open.
+    pub fn with_barcode(
+        &self,
+        barcode: String,
+        cx: &gpui_kit::App,
+    ) -> Option<Task<Result<Vec<BarcodeMatch>, String>>> {
+        let database = self.database.clone()?;
+        Some(cx.background_executor().spawn(async move {
+            let found = database.call(move |conn| media_items::with_barcode(conn, &barcode));
+            match found {
+                Ok(found) => {
+                    tracing::info!(found = found.len(), "a barcode was looked for");
+                    Ok(found)
+                }
+                Err(e) => {
+                    let e = StorageError::from(e);
+                    tracing::error!(error = %e.for_log(), "a barcode couldn't be looked for");
+                    Err(format!("The barcode couldn't be looked for: {e}"))
+                }
+            }
+        }))
+    }
+
+    /// The answer that was kept for a barcode, if it is one that this app can read. Another
+    /// service's is left for MyMediaScanner's own order of asking, which isn't here yet.
+    pub fn kept_answer(&self, barcode: String, cx: &gpui_kit::App) -> Option<Task<Option<Found>>> {
+        let database = self.database.clone()?;
+        Some(cx.background_executor().spawn(async move {
+            let kept = database.call(move |conn| {
+                let kept = barcode_cache::kept(conn, &barcode, Timestamp::now().as_millisecond())?;
+                let Some(kept) = kept.filter(|kept| kept.source == musicbrainz::SOURCE) else {
+                    return Ok(None);
+                };
+                let found = musicbrainz::kept(&kept.json);
+                if found.is_none() {
+                    barcode_cache::forget(conn, &barcode)?;
+                }
+                Ok::<_, StorageError>(found)
+            });
+            kept.unwrap_or_else(|e| {
+                tracing::warn!(error = %e.for_log(), "a kept answer couldn't be read");
+                None
+            })
+        }))
+    }
+
+    /// Keeps an answer for the next time. Without it the service is only asked again.
+    pub fn keep_answer(&self, barcode: String, json: String, cx: &gpui_kit::App) {
+        let Some(database) = self.database.clone() else {
+            return;
+        };
+        let keeping = cx.background_executor().spawn(async move {
+            let kept = database.call(move |conn| {
+                let now = Timestamp::now().as_millisecond();
+                barcode_cache::keep(conn, &barcode, musicbrainz::SOURCE, "music", &json, now)
+            });
+            if let Err(e) = kept {
+                tracing::warn!(error = %StorageError::from(e).for_log(), "an answer couldn't be kept");
+            }
+        });
+        keeping.detach();
     }
 
     /// Reads an item's form fields for an edit. A failure, or an item that is no longer there, goes

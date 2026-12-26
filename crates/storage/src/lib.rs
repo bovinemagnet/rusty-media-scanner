@@ -1,6 +1,7 @@
 //! SQLite storage for Rusty Media Scanner: schema, migrations and (later) the database worker,
 //! repositories, import and backup. Only this crate depends on `rusqlite`.
 
+pub mod barcode_cache;
 pub mod cancel;
 pub mod data_dir;
 pub mod import;
@@ -21,7 +22,7 @@ pub use data_dir::{
 pub use import::{
     CopiedTable, ImportError, ImportOptions, ImportReport, import_snapshot, import_snapshot_with,
 };
-pub use media_items::{ItemDetails, ItemMetadata, MediaItemRow, NewMediaItem};
+pub use media_items::{BarcodeMatch, ItemDetails, ItemMetadata, MediaItemRow, NewMediaItem};
 pub use paths::{BUNDLE_ID, default_data_dir};
 pub use preview::{
     Attention, ImportPreview, ItemCounts, MediaCheck, preview_import, preview_import_with,

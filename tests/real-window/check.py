@@ -225,6 +225,70 @@ REOPENED_STEPS = [
 ]
 
 
+# The Scan screen, worked as a USB scanner would: keys and Enter, one code after another.
+SCAN_STEPS = [
+    ("wait 1500", None),
+    ("click id:open-scan", None),
+    ("wait 300", None),
+    ("find id:scan-field", {"role": "textinput", "label": "Barcode, ISBN or IMDb ID", "focused": True}),
+    # An 11-digit scan of an album stored with 12, sent twice.
+    ("type 12345678905", None),
+    ("key enter", None),
+    ("key enter", None),
+    ("wait 400", None),
+    ("find id:scan-answer", {"role": "status", "label": "012345678905 is in your collection."}),
+    ("find id:scan-field", {"value": "", "focused": True}),
+    ("screenshot {shots}/scan-found.png", None),
+    ("type not a barcode", None),
+    ("key enter", None),
+    ("wait 300", None),
+    ("find id:scan-answer", {"role": "alert", "label": "“not a barcode” isn't a barcode, an ISBN or an IMDb ID."}),
+    ("type 0000000000024", None),
+    ("key enter", None),
+    ("wait 400", None),
+    ("find id:scan-answer", {"label": "0000000000024 isn't in your collection."}),
+    ("find id:scan-field", {"value": "", "focused": True}),
+    ("find id:scan-online", {"visible": None}),
+    # The library was given an answer to this one, and no service can be reached.
+    ("find id:look-up-online", {"role": "switch", "checked": False}),
+    ("click id:look-up-online", None),
+    ("wait 300", None),
+    ("find id:look-up-online", {"checked": True}),
+    ("find id:scan-field", {"focused": True}),
+    ("type 4006381333931", None),
+    ("key enter", None),
+    ("wait 600", None),
+    ("find id:scan-online", {"role": "status", "label": "MusicBrainz has it."}),
+    ("screenshot {shots}/scan-looked-up.png", None),
+    ("type 0000000000024", None),
+    ("key enter", None),
+    ("wait 1500", None),
+    ("find id:scan-online", {"label": "MusicBrainz couldn't be reached. Check the internet connection, then scan it again."}),
+    ("find id:scan-answer", {"label": "0000000000024 isn't in your collection."}),
+    ("screenshot {shots}/scan-new.png", None),
+    ("click id:scan-add", None),
+    ("wait 600", None),
+    ("find id:form-barcode", {"value": "Barcode 0000000000024"}),
+    ("type Scanned", None),
+    ("key enter", None),
+    ("wait 600", None),
+    ("find id:form-title", {"value": "Scanned", "focused": True}),
+    ("screenshot {shots}/scan-form.png", None),
+    ("click id:form-save", None),
+    ("wait 1200", None),
+    ("find id:form-title", {"visible": None}),
+    ("find id:scan-answer", {"label": "0000000000024 is in your collection."}),
+    ("find id:scan-field", {"value": "", "focused": True}),
+    ("find id:collection-status", {"label": "7 items"}),
+    ("click id:filter-all", None),
+    ("wait 400", None),
+    ("find id:scan-field", {"visible": None}),
+    ("find id:table", {"focused": True}),
+    ("find id:detail-title", {"value": "Scanned"}),
+    ("quit", None),
+]
+
+
 FIRST_RUN_STEPS = [
     ("wait 800", None),
     ("find id:welcome-title", {"value": "Welcome to Rusty Media Scanner"}),
@@ -410,10 +474,11 @@ RESTORE_DAMAGED_STEPS = [
 def drive(steps, *args, home=None, choose=None, save=None):
     """Runs the app through the steps and returns how many there were and what went wrong. `choose` is
     the file the app takes as chosen, and `save` the new file it is given, because the driver can't
-    work the system's file panels."""
+    work the system's file panels. Nothing it asks for leaves this computer: its proxy isn't there."""
     steps = [(c, e) for c, e in steps if SHOTS or not c.startswith("screenshot")]
     script = "".join(command.format(shots=SHOTS) + "\n" for command, _ in steps)
-    env = dict(os.environ, GPUI_KIT_DRIVER="stdin", **({"HOME": str(home)} if home else {}), **({"RUSTY_MEDIA_OPEN_FILE": str(choose)} if choose else {}), **({"RUSTY_MEDIA_SAVE_FILE": str(save)} if save else {}))
+    env = {name: value for name, value in os.environ.items() if not name.lower().endswith("_proxy")}
+    env = dict(env, GPUI_KIT_DRIVER="stdin", ALL_PROXY="http://127.0.0.1:9", NO_PROXY="", **({"HOME": str(home)} if home else {}), **({"RUSTY_MEDIA_OPEN_FILE": str(choose)} if choose else {}), **({"RUSTY_MEDIA_SAVE_FILE": str(save)} if save else {}))
     run = subprocess.run([str(ROOT / "target/debug/rusty-media-scanner"), *args], input=script, capture_output=True, text=True, env=env, timeout=180)
     replies = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
     failures = []
@@ -490,6 +555,40 @@ def check_library():
             reopened.append(f"sync_log after the changes: expected {expected}, got {changes}")
         reopened += check_log(data, added)
         return first + second, failures + reopened
+
+
+def check_scan():
+    """Scans into a temporary library, and checks what was stored for the item added from a scan."""
+    with tempfile.TemporaryDirectory() as folder:
+        backup, data = Path(folder) / "backup.sqlite", Path(folder) / "data"
+        shutil.copy(ROOT / "tests/fixtures/flutter-schema-26-populated/snapshot.sqlite", backup)
+        data.mkdir()
+        storage = ["cargo", "run", "--locked", "-q", "-p", "scanner-storage", "--bin", "rms-storage", "--"]
+        subprocess.run([*storage, "--data-dir", str(data), "import", str(backup)], cwd=ROOT, check=True, capture_output=True)
+        db = sqlite3.connect(data / "library.sqlite")
+        answer = {"id": "made-up", "title": "Made-up Album with a Rather Long Title (Expanded Edition)", "date": "2001",
+                  "artist-credit": [{"name": "A Band"}], "media": [{"format": "CD"}]}
+        db.execute("INSERT INTO barcode_cache VALUES ('4006381333931', 'music', ?, 'musicbrainz', ?)",
+                   (json.dumps(answer), int(time.time() * 1000)))
+        db.commit()
+        db.close()
+        steps, failures = drive(SCAN_STEPS, "--data-dir", str(data))
+        db = sqlite3.connect(data / "library.sqlite")
+        stored = db.execute("SELECT title, barcode, barcode_type FROM media_items ORDER BY rowid DESC LIMIT 1").fetchall()
+        db.close()
+        if stored != [("Scanned", "0000000000024", "ean13")]:
+            failures.append(f"the scanned item is stored as {stored}")
+        text = (data / "logs" / "rusty-media-scanner.log").read_text()
+        if (searches := text.count("a barcode was looked for")) != 5:
+            failures.append(f"expected 5 searches, for four scans and the item saved, got {searches}")
+        lookups = [line.split("::scan: ")[-1].split(" ms=")[0] for line in text.splitlines() if "looked up" in line]
+        expected = ['a barcode was looked up source="musicbrainz" answer="one" was_kept=true',
+                    'a barcode couldn\'t be looked up source="musicbrainz" trouble=Unreachable']
+        if lookups != expected:
+            failures.append(f"lookups in the log: expected {expected}, got {lookups}")
+        failures += [f"the log holds {code!r}"
+                     for code in ("12345678905", "0000000000024", "4006381333931", "Scanned", "Made-up") if code in text]
+        return steps, failures
 
 
 def check_first_run():
@@ -743,7 +842,7 @@ def main():
     # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
     # computer would make them unreliable.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_quitting]))
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_scan, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_quitting]))
     failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))

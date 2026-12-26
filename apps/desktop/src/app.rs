@@ -6,6 +6,7 @@ use crate::{
     import::{self, Import, Kind, Step},
     item_form::{self, ItemForm},
     remembered::{Brightness, Remembered},
+    scan::{AddScanned, Scan, TurnedLookups},
 };
 #[cfg(feature = "measure")]
 #[path = "measure.rs"]
@@ -160,6 +161,10 @@ pub struct CatalogueApp {
     /// A second view over `table`'s rows and selection; only one of the two is on screen.
     grid: Entity<CollectionGrid>,
     show_grid: bool,
+    /// The Scan screen, kept from one visit to the next.
+    scan: Entity<Scan>,
+    /// The Scan screen is asked for in place of the collection; see `is_scanning`.
+    scanning: bool,
     /// The covers of the items on screen, shared by the grid and the detail panel.
     covers: Entity<Covers>,
     demo_cover: Arc<Image>,
@@ -244,6 +249,20 @@ impl CatalogueApp {
             CollectionRows::set_text_scale(table, text_scale, cx)
         });
         let grid = cx.new(|cx| CollectionGrid::new(table.clone(), covers.clone(), cx));
+        let scan = cx.new(|cx| Scan::new(table.clone(), window, cx));
+        scan.update(cx, |scan, _| {
+            scan.set_online(remembered.settings.look_up_online)
+        });
+        let lookups_turned = cx.subscribe(&scan, |app, _, turned: &TurnedLookups, cx| {
+            app.remembered.update(cx, |remembered, cx| {
+                remembered.keep_lookups(turned.0, cx);
+            });
+        });
+        let scan_events =
+            cx.subscribe_in(&scan, window, |app, _, event: &AddScanned, window, cx| {
+                app.clear_write_failure(cx);
+                app.open_form(None, Some(event.0.clone()), window, cx);
+            });
         let search_events = cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().to_string();
@@ -331,6 +350,8 @@ impl CatalogueApp {
             table,
             grid,
             show_grid,
+            scan,
+            scanning: false,
             covers,
             demo_cover: Arc::new(Image::from_bytes(
                 ImageFormat::Svg,
@@ -357,6 +378,8 @@ impl CatalogueApp {
             brightness,
             detail_width,
             _subscriptions: vec![
+                scan_events,
+                lookups_turned,
                 appearance,
                 search_events,
                 from_events,
@@ -387,7 +410,10 @@ impl CatalogueApp {
             address,
             height: (PANEL_COVER * window.scale_factor()) as u32,
         });
-        let no_cards = !self.show_grid || self.table.read(cx).delegate().rows.is_empty();
+        let scanning = self.is_scanning(cx);
+        let panel = panel.filter(|_| !scanning);
+        let no_cards =
+            scanning || !self.show_grid || self.table.read(cx).delegate().rows.is_empty();
         self.covers.update(cx, |covers, cx| {
             covers.want(Viewer::Panel, panel.into_iter().collect(), cx);
             if no_cards {
@@ -461,7 +487,36 @@ impl CatalogueApp {
         });
     }
 
-    fn filter(&mut self, kind: Option<MediaType>, cx: &mut Context<Self>) {
+    /// Whether the Scan screen is in the collection's place. Only an open library has one.
+    fn is_scanning(&self, cx: &gpui_kit::App) -> bool {
+        self.scanning && self.can_scan(cx)
+    }
+
+    fn can_scan(&self, cx: &gpui_kit::App) -> bool {
+        let data = self.table.read(cx).delegate();
+        data.can_add() && !data.source.is_demo()
+    }
+
+    fn open_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scanning = true;
+        // An edit still being read would open over the field.
+        self.opening = None;
+        self.scan.update(cx, |scan, cx| scan.start(window, cx));
+        cx.notify();
+    }
+
+    /// Back to the collection. The field goes away, so the results take the keys.
+    fn leave_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scanning {
+            self.scanning = false;
+            self.scan.update(cx, |scan, _| scan.forget_search());
+            window.focus(&self.results_focus(cx), cx);
+            cx.notify();
+        }
+    }
+
+    fn filter(&mut self, kind: Option<MediaType>, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_scan(window, cx);
         self.table.update(cx, |table, cx| {
             table.delegate_mut().query.media_type = kind;
             table.delegate_mut().request(cx);
@@ -470,6 +525,7 @@ impl CatalogueApp {
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.table.read(cx).delegate().query.media_type;
+        let scanning = self.is_scanning(cx);
         let source = self.table.read(cx).delegate().source.clone();
         let can_import = self.table.read(cx).delegate().can_add();
         let stress = matches!(source, Source::Demo { count } if count == STRESS_ROWS);
@@ -484,6 +540,17 @@ impl CatalogueApp {
             .p_4()
             .gap_2()
             .child(Label::new("RUSTY / MEDIA").text_sm())
+            .when(self.can_scan(cx), |nav| {
+                nav.child(
+                    Button::new("open-scan")
+                        .ghost()
+                        .label("Scan")
+                        .selected(scanning)
+                        .w_full()
+                        .mt_4()
+                        .on_click(cx.listener(|this, _, window, cx| this.open_scan(window, cx))),
+                )
+            })
             .child(
                 div()
                     .mt_6()
@@ -496,17 +563,19 @@ impl CatalogueApp {
                 Button::new("filter-all")
                     .ghost()
                     .label("All media")
-                    .selected(current.is_none())
+                    .selected(!scanning && current.is_none())
                     .w_full()
-                    .on_click(cx.listener(|this, _, _, cx| this.filter(None, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.filter(None, window, cx))),
             )
             .children(MediaType::ALL.into_iter().map(|kind| {
                 Button::new(SharedString::from(format!("filter-{}", kind.label())))
                     .ghost()
                     .label(kind.label())
-                    .selected(current == Some(kind))
+                    .selected(!scanning && current == Some(kind))
                     .w_full()
-                    .on_click(cx.listener(move |this, _, _, cx| this.filter(Some(kind), cx)))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.filter(Some(kind), window, cx)),
+                    )
             }));
         let footer = v_flex()
             .flex_shrink_0()
@@ -769,7 +838,7 @@ impl CatalogueApp {
     /// Down in the search box selects the first result (if nothing is selected) and hands focus to the table.
     /// During IME composition, Down belongs to the input method, so the key passes through.
     fn move_to_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.read(cx).is_composing() {
+        if self.is_scanning(cx) || self.search.read(cx).is_composing() {
             cx.propagate();
             return;
         }
@@ -784,8 +853,11 @@ impl CatalogueApp {
         window.focus(&self.results_focus(cx), cx);
     }
 
+    /// What takes the keys when nothing else has them: the results, or the field that waits for a scan.
     fn results_focus(&self, cx: &gpui_kit::App) -> FocusHandle {
-        if self.show_grid {
+        if self.is_scanning(cx) {
+            self.scan.focus_handle(cx)
+        } else if self.show_grid {
             self.grid.focus_handle(cx)
         } else {
             self.table.focus_handle(cx)
@@ -871,6 +943,7 @@ impl CatalogueApp {
     }
 
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_scan(window, cx);
         self.search.update(cx, |input, cx| input.focus(window, cx));
     }
 
@@ -1278,7 +1351,7 @@ impl CatalogueApp {
             self.clear_write_failure(cx);
             // An edit still being read would open over this form.
             self.opening = None;
-            self.open_form(None, window, cx);
+            self.open_form(None, None, window, cx);
         }
     }
 
@@ -1990,7 +2063,7 @@ impl CatalogueApp {
         self.opening = Some(cx.spawn_in(window, async move |this, cx| {
             if let Some(before) = read.await {
                 let _ = this.update_in(cx, |app, window, cx| {
-                    app.open_form(Some((id, before)), window, cx)
+                    app.open_form(Some((id, before)), None, window, cx)
                 });
             }
         }));
@@ -2000,15 +2073,18 @@ impl CatalogueApp {
     fn open_form(
         &mut self,
         editing: Option<(String, ItemMetadata)>,
+        barcode: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Whichever form it is, a scanner is likely to be in hand.
+        let scanning = self.is_scanning(cx);
         let (title, save_label) = if editing.is_some() {
             ("Edit item", "Save changes")
         } else {
             ("Add item by hand", "Save to collection")
         };
-        let form = cx.new(|cx| ItemForm::new(editing, window, cx));
+        let form = cx.new(|cx| ItemForm::new(editing, barcode, window, cx));
         self.form = Some(form.clone());
         let view = cx.entity();
         let shown = form.clone();
@@ -2057,9 +2133,11 @@ impl CatalogueApp {
                                 ),
                         ),
                 )
-                // Enter in a one-line box saves too. The form closes itself once it is saved.
+                // Enter in a one-line box saves too. The form closes itself once it is saved. On the
+                // Scan screen only the button does: the next scan would type into the form and press
+                // Enter.
                 .on_ok(move |_, window, cx| {
-                    if !composing.update(cx, |form, cx| form.is_composing(cx)) {
+                    if !scanning && !composing.update(cx, |form, cx| form.is_composing(cx)) {
                         confirm.update(cx, |app, cx| app.save_form(window, cx));
                     }
                     false
@@ -2095,7 +2173,10 @@ impl CatalogueApp {
                             before: before.into(),
                             after: after.into(),
                         }),
-                        None => Some(Change::Add(after)),
+                        None => Some(Change::Add {
+                            item: after,
+                            barcode: form.barcode.clone(),
+                        }),
                     })
                 }
             }
@@ -2110,7 +2191,7 @@ impl CatalogueApp {
             return self.close_form(window, cx);
         };
         form.update(cx, |form, _| form.saving = true);
-        let added = matches!(change, Change::Add(_));
+        let added = matches!(change, Change::Add { .. });
         let saving = self
             .table
             .update(cx, |table, cx| table.delegate_mut().change(change, cx));
@@ -2248,7 +2329,7 @@ impl CatalogueApp {
         } else if !data.can_add() {
             "No library is open. The window says how to begin, or what went wrong."
         } else {
-            "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash. Import and Backup are in the sidebar."
+            "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash. Scan, Import and Backup are in the sidebar."
         };
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
@@ -2403,6 +2484,7 @@ impl Render for CatalogueApp {
         let facet_summary = data.query.facets.summary();
         let write_failure = data.write_failure.clone();
         let first_run = data.first_run;
+        let scanning = self.is_scanning(cx);
         let failure = data.failure.clone();
         let notice = data.notice.clone();
         let status = if data.failure.is_some() {
@@ -2450,8 +2532,16 @@ impl Render for CatalogueApp {
                             .child(
                                 v_flex()
                                     .gap_1()
-                                    .child(Label::new("Your collection").text_2xl())
-                                    .when(roomy, |heading| {
+                                    .child(
+                                        Label::new(if scanning {
+                                            "Scan"
+                                        } else {
+                                            "Your collection"
+                                        })
+                                        .id("main-title")
+                                        .text_2xl(),
+                                    )
+                                    .when(roomy && !scanning, |heading| {
                                         heading.child(
                                             div()
                                                 .text_sm()
@@ -2483,55 +2573,60 @@ impl Render for CatalogueApp {
                                     .child(self.theme_menu(cx)),
                             ),
                     )
-                    .child(
-                        h_flex()
-                            .px_5()
-                            .pb_4()
-                            .gap_2()
-                            .child(
-                                div().flex_1().child(
-                                    Input::new(&self.search)
-                                        .id("search")
-                                        .aria_label("Search collection"),
-                                ),
-                            )
-                            .child(Button::new("clear-search").label("Clear search").on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.search
-                                        .update(cx, |input, cx| input.set_value("", window, cx));
-                                    this.table.update(cx, |table, cx| {
-                                        table.delegate_mut().query.text.clear();
-                                        table.delegate_mut().request(cx);
-                                    });
-                                }),
-                            ))
-                            .child(Button::new("more-filters").label("More filters").on_click(
-                                cx.listener(|this, _, window, cx| this.open_filters(window, cx)),
-                            )),
-                    )
-                    // The active filters and the sort have their own line: beside the search box they
-                    // squeezed it in a small window at large text sizes.
-                    .child(
-                        h_flex()
-                            .px_5()
-                            .pb_4()
-                            .gap_2()
-                            .child(div().flex_1().min_w_0().when(
-                                !facet_summary.is_empty(),
-                                |line| {
-                                    // One line at most: wrapped, it took the results' last rows in a
-                                    // small window at large text sizes.
-                                    line.truncate().child(
-                                        Label::new(format!("Filters: {facet_summary}"))
-                                            .id("facet-summary")
-                                            .text_sm()
-                                            .truncate(),
-                                    )
-                                },
-                            ))
-                            .child(self.sort_control(cx))
-                            .child(self.view_toggle(cx)),
-                    )
+                    .when(!scanning, |main| {
+                        main.child(
+                            h_flex()
+                                .px_5()
+                                .pb_4()
+                                .gap_2()
+                                .child(
+                                    div().flex_1().child(
+                                        Input::new(&self.search)
+                                            .id("search")
+                                            .aria_label("Search collection"),
+                                    ),
+                                )
+                                .child(Button::new("clear-search").label("Clear search").on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.search.update(cx, |input, cx| {
+                                            input.set_value("", window, cx)
+                                        });
+                                        this.table.update(cx, |table, cx| {
+                                            table.delegate_mut().query.text.clear();
+                                            table.delegate_mut().request(cx);
+                                        });
+                                    }),
+                                ))
+                                .child(Button::new("more-filters").label("More filters").on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.open_filters(window, cx)
+                                    }),
+                                )),
+                        )
+                        // The active filters and the sort have their own line: beside the search box they
+                        // squeezed it in a small window at large text sizes.
+                        .child(
+                            h_flex()
+                                .px_5()
+                                .pb_4()
+                                .gap_2()
+                                .child(div().flex_1().min_w_0().when(
+                                    !facet_summary.is_empty(),
+                                    |line| {
+                                        // One line at most: wrapped, it took the results' last rows in a
+                                        // small window at large text sizes.
+                                        line.truncate().child(
+                                            Label::new(format!("Filters: {facet_summary}"))
+                                                .id("facet-summary")
+                                                .text_sm()
+                                                .truncate(),
+                                        )
+                                    },
+                                ))
+                                .child(self.sort_control(cx))
+                                .child(self.view_toggle(cx)),
+                        )
+                    })
                     .children(write_failure.map(|message| {
                         h_flex()
                             .px_5()
@@ -2592,7 +2687,10 @@ impl Render for CatalogueApp {
                     .when_some(failure.clone(), |main, failure| {
                         main.child(refused(failure, cx))
                     })
-                    .when(!first_run && failure.is_none(), |main| {
+                    .when(scanning, |main| {
+                        main.child(div().flex_1().min_h_0().child(self.scan.clone()))
+                    })
+                    .when(!scanning && !first_run && failure.is_none(), |main| {
                         main.child(
                             div().flex_1().min_h_0().child(
                                 h_resizable("collection-split")
@@ -2671,6 +2769,8 @@ mod tests {
         AppContext, Entity, ScrollDelta, TestAppContext, WindowHandle, base, point, px, size,
         test::TestWindowExt,
     };
+    use scanner_domain::lookup::Trouble;
+    use scanner_integrations::service::Reply;
 
     fn mount(cx: &mut TestAppContext) -> WindowHandle<base::Root> {
         mount_view(cx).0
@@ -8510,5 +8610,963 @@ mod tests {
             app.read_with(cx, |app, cx| app.covers.read(cx).is_on()),
             "Enter on Done changes nothing"
         );
+    }
+
+    /// A library with its Scan screen open.
+    fn scanning(
+        cx: &mut TestAppContext,
+        data: &std::path::Path,
+    ) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
+        let (handle, app) = mount_source(cx, Source::Library(data.into()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-scan", cx));
+        (handle, app)
+    }
+
+    /// What a USB scanner does: it types the code and presses Enter, wherever the focus is.
+    fn scan(cx: &mut TestAppContext, handle: WindowHandle<base::Root>, code: &str) {
+        turn(cx, handle, |window, cx| {
+            window.input(code, cx);
+            window.press("enter", cx);
+        });
+    }
+
+    /// The answer, once the field is seen to be ready for the next scan.
+    fn answered(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) -> String {
+        let mut said = String::new();
+        turn(cx, handle, |window, _| {
+            let field = window.find("scan-field");
+            assert_eq!(field.focused(), Some(true), "ready for the next scan");
+            assert_eq!(field.value(), Some(""));
+            said = label(window, "scan-answer").unwrap_or_default();
+        });
+        said
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_says_whether_the_barcode_is_in_the_library(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = scanning(cx, &tmp.path().join("data"));
+        assert_eq!(answered(cx, handle), "", "nothing yet");
+        turn(cx, handle, |window, _| {
+            assert_eq!(value(window, "main-title"), "Scan");
+            assert!(window.try_find("search").is_none());
+        });
+        for (code, said, item) in [
+            (
+                "5012345678900",
+                "5012345678900 is in your collection.",
+                "Fixture Film 千と千尋 Café · Film · 2001",
+            ),
+            // A scanner that leaves out the first zero.
+            (
+                "12345678905",
+                "012345678905 is in your collection.",
+                "Fixture Album Ünïcødé · Music",
+            ),
+            (
+                "0000000000017",
+                "0000000000017 is in your collection.",
+                "Fixture Game · Game",
+            ),
+            (
+                "5000000000017",
+                "5000000000017 is on your wishlist.",
+                "Fixture Series 📺 · TV · Wishlist",
+            ),
+            // In the trash.
+            (
+                "5012345678917",
+                "5012345678917 isn't in your collection.",
+                "",
+            ),
+            (
+                "978-0-00-000000-2",
+                "9780000000002 is in your collection.",
+                "Fixture Novel — Ñandú · Book",
+            ),
+        ] {
+            scan(cx, handle, code);
+            assert_eq!(answered(cx, handle), said);
+            turn(cx, handle, |window, _| {
+                let found = window.try_find(("scan-match", 0usize));
+                let found = found.map(|item| item.label().unwrap_or_default().to_string());
+                assert_eq!(found.unwrap_or_default(), item);
+                assert!(window.try_find(("scan-match", 1usize)).is_none());
+            });
+        }
+    }
+
+    /// Answers lookups in place of the network, and lists what was asked. Nothing waits.
+    fn answer_lookups(
+        cx: &mut TestAppContext,
+        app: &Entity<CatalogueApp>,
+        reply: impl Fn(&str) -> Result<Reply, Trouble> + Send + Sync + 'static,
+    ) -> Asked {
+        let asked = Asked::default();
+        let list = asked.clone();
+        cx.update(|cx| {
+            let scan = app.read(cx).scan.clone();
+            scan.update(cx, |scan, _| {
+                scan.answer_with(std::sync::Arc::new(move |address| {
+                    list.lock().unwrap().push(address.into());
+                    reply(address)
+                }))
+            });
+        });
+        asked
+    }
+
+    fn reply(status: u16, body: &str) -> Result<Reply, Trouble> {
+        Ok(Reply {
+            status,
+            retry_after: None,
+            body: body.into(),
+        })
+    }
+
+    const ONE_RELEASE: &str = r#"{"releases":[{"id":"r-1","title":"Made-up Album","status":"Official",
+        "date":"2001-08-27","country":"GB","artist-credit":[{"name":"A Band"}],
+        "label-info":[{"catalog-number":"FIX 101","label":{"name":"A Label"}}],
+        "media":[{"format":"CD","track-count":9}]}]}"#;
+
+    fn one_release(address: &str) -> Result<Reply, Trouble> {
+        if address.contains("/release/?") {
+            reply(200, ONE_RELEASE)
+        } else if address.contains("musicbrainz.org/ws/2/release/r-1") {
+            let release = ONE_RELEASE.trim_start_matches(r#"{"releases":["#);
+            reply(200, release.strip_suffix("]}").unwrap())
+        } else {
+            reply(404, "")
+        }
+    }
+
+    fn look_up_online(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) {
+        turn(cx, handle, |window, cx| window.click("look-up-online", cx));
+    }
+
+    fn online(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) -> Vec<String> {
+        answered(cx, handle);
+        let mut said = Vec::new();
+        turn(cx, handle, |window, _| {
+            said.extend(label(window, "scan-online"));
+            said.extend((0usize..).map_while(|ix| {
+                let release = window.try_find(("scan-release", ix))?;
+                release.label().map(String::from)
+            }));
+        });
+        said
+    }
+
+    #[gpui_kit::test]
+    fn nobody_is_asked_about_a_barcode_until_lookups_are_turned_on(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = scanning(cx, &data);
+        let asked = answer_lookups(cx, &app, one_release);
+        scan(cx, handle, "4006381333931");
+        assert_eq!(online(cx, handle), [""; 0]);
+        look_up_online(cx, handle);
+        assert_eq!(online(cx, handle), [""; 0], "turning it on is not a scan");
+        assert!(asked.lock().unwrap().is_empty());
+        cx.executor().advance_clock(SECOND);
+
+        scan(cx, handle, "4006381333931");
+        assert_eq!(
+            online(cx, handle),
+            [
+                "MusicBrainz has it.",
+                "Made-up Album · A Band · 2001 · CD · A Label"
+            ]
+        );
+        assert_eq!(asked.lock().unwrap().len(), 3);
+        assert!(asked.lock().unwrap()[0].contains("barcode%3A4006381333931"));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(saved_settings(&data).unwrap()["look_up_online"], true);
+
+        // It is remembered, and so is the answer.
+        let mut again = cx.clone();
+        let (handle, app) = scanning(&mut again, &data);
+        let asked = answer_lookups(&mut again, &app, |_| Err(Trouble::Unreachable));
+        scan(&mut again, handle, "4006381333931");
+        assert_eq!(online(&mut again, handle).len(), 2);
+        assert!(asked.lock().unwrap().is_empty(), "it was kept");
+        look_up_online(&mut again, handle);
+        assert_eq!(online(&mut again, handle), [""; 0]);
+        scan(&mut again, handle, "4006381333948");
+        assert_eq!(online(&mut again, handle), [""; 0]);
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn only_what_may_be_music_and_is_not_in_the_library_is_looked_up(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        for code in [
+            "5012345678900",
+            "5000000000017",
+            "9780141036144",
+            "tt0133093",
+            "rubbish",
+        ] {
+            scan(cx, handle, code);
+            assert_eq!(online(cx, handle), [""; 0], "{code}");
+        }
+        assert!(asked.lock().unwrap().is_empty());
+        scan(cx, handle, "96385074");
+        assert_eq!(online(cx, handle).len(), 2, "an EAN-8");
+    }
+
+    #[gpui_kit::test]
+    fn each_kind_of_answer_is_told_apart(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        look_up_online(cx, handle);
+        let two = r#"{"releases":[
+            {"id":"b","title":"B","status":"Official","score":90},
+            {"id":"a","title":"A","status":"Official","score":100,"country":"US"}]}"#;
+        let busy = || {
+            Ok(Reply {
+                retry_after: Some("61".into()),
+                ..reply(503, "").unwrap()
+            })
+        };
+        for (answer, said) in [
+            (
+                reply(200, r#"{"releases":[]}"#),
+                vec!["MusicBrainz doesn't know it."],
+            ),
+            (
+                reply(200, two),
+                vec![
+                    "MusicBrainz has 2 releases with this barcode.",
+                    "A · US",
+                    "B",
+                ],
+            ),
+            (
+                Err(Trouble::Unreachable),
+                vec![
+                    "MusicBrainz couldn't be reached. Check the internet connection, then scan it again.",
+                ],
+            ),
+            (
+                reply(200, "<html>"),
+                vec!["MusicBrainz sent an answer that can't be read."],
+            ),
+            (reply(403, ""), vec!["MusicBrainz refused to answer."]),
+            (
+                busy(),
+                vec!["MusicBrainz is busy. Scan it again in 2 minutes."],
+            ),
+            (
+                reply(503, ""),
+                vec!["MusicBrainz is busy. Scan it again in 10 seconds."],
+            ),
+        ] {
+            answer_lookups(cx, &app, move |_| answer.clone());
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(300));
+            scan(cx, handle, "4006381333931");
+            assert_eq!(online(cx, handle), said);
+            turn(cx, handle, |window, _| {
+                let role = window.find("scan-online").role();
+                let failed = !said[0].contains("know") && !said[0].contains("releases");
+                assert_eq!(role == Some(gpui_kit::Role::Alert), failed, "{role:?}");
+                assert!(
+                    window.try_find("scan-add").is_some(),
+                    "by hand it still can be added"
+                );
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_that_comes_too_late_is_dropped(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.input("4006381333931", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        // All of it has been answered, and nothing done with that yet.
+        while asked.lock().unwrap().len() < 3 {
+            assert!(cx.executor().tick(), "it was never asked");
+        }
+        assert!(cx.read(|cx| app.read(cx).scan.read(cx).is_asking()));
+        scan(cx, handle, "5012345678900");
+        assert_eq!(answered(cx, handle), "5012345678900 is in your collection.");
+        assert_eq!(online(cx, handle), [""; 0]);
+    }
+
+    #[gpui_kit::test]
+    fn a_lookup_nobody_waits_for_any_more_asks_nobody(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        look_up_online(cx, handle);
+        // Leaving the screen, turning lookups off, and another scan, before it is asked.
+        for (id, code) in [
+            ("filter-all", ""),
+            ("look-up-online", ""),
+            ("", "5012345678900"),
+        ] {
+            let asked = answer_lookups(cx, &app, one_release);
+            cx.executor().advance_clock(SECOND);
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.input("4006381333931", cx);
+                window.press("enter", cx);
+            })
+            .unwrap();
+            while !cx.read(|cx| app.read(cx).scan.read(cx).is_asking()) {
+                assert!(cx.executor().tick(), "{id}{code}: it was never asked");
+            }
+            if code.is_empty() {
+                turn(cx, handle, |window, cx| window.click(id, cx));
+            } else {
+                scan(cx, handle, code);
+            }
+            assert_eq!(*asked.lock().unwrap(), [""; 0], "{id}{code}");
+            if id == "filter-all" {
+                turn(cx, handle, |window, cx| window.click("open-scan", cx));
+            } else if id == "look-up-online" {
+                look_up_online(cx, handle);
+            }
+            assert_eq!(online(cx, handle), [""; 0], "{id}{code}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_kept_by_mymediascanner_is_used_and_a_damaged_one_is_not(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let conn = scanner_storage::open(&data.join("library.sqlite")).unwrap();
+        for (barcode, source, json) in [
+            (
+                "4006381333931",
+                "musicbrainz",
+                r#"{"id":"k","title":"Kept","score":null}"#,
+            ),
+            ("4006381333948", "musicbrainz", "damaged"),
+            (
+                "4006381333955",
+                "discogs",
+                r#"{"id":1,"title":"Not ours to read yet"}"#,
+            ),
+        ] {
+            let row = format!(
+                "INSERT INTO barcode_cache VALUES ('{barcode}', 'music', '{json}', '{source}', {now})"
+            );
+            conn.execute_batch(&row).unwrap();
+        }
+        drop(conn);
+        let (handle, app) = scanning(cx, &data);
+        let asked = answer_lookups(cx, &app, |_| Err(Trouble::Unreachable));
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        assert_eq!(online(cx, handle), ["MusicBrainz has it.", "Kept"]);
+        assert_eq!(asked.lock().unwrap().len(), 0);
+        for (ix, code) in ["4006381333948", "4006381333955"].into_iter().enumerate() {
+            scan(cx, handle, code);
+            assert!(
+                online(cx, handle)[0].contains("couldn't be reached"),
+                "{code}"
+            );
+            assert_eq!(asked.lock().unwrap().len(), ix + 1);
+        }
+        // The damaged one is gone, and another service's isn't ours to drop.
+        let left = "SELECT group_concat(source_api, ' ') FROM
+            (SELECT * FROM barcode_cache WHERE barcode LIKE '4006381%' ORDER BY barcode)";
+        assert_eq!(stored(&data, left), ["musicbrainz discogs"]);
+    }
+
+    #[gpui_kit::test]
+    fn only_a_scan_asks_and_not_a_library_read_again(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, |_| reply(200, r#"{"releases":[]}"#));
+        let read_again = |cx: &mut TestAppContext| {
+            turn(cx, handle, |window, cx| {
+                window.click("add-item", cx);
+                window.render_frame(cx);
+                window.input("By hand", cx);
+                window.click("form-save", cx);
+            });
+            cx.executor().advance_clock(SECOND);
+            answered(cx, handle);
+        };
+        // Scanned before lookups were turned on.
+        scan(cx, handle, "4006381333931");
+        look_up_online(cx, handle);
+        read_again(cx);
+        assert_eq!(asked.lock().unwrap().len(), 0);
+        // Turned on while the library is still being searched for a scan.
+        look_up_online(cx, handle);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.input("4006381333948", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.click("look-up-online", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            answered(cx, handle),
+            "4006381333948 isn't in your collection."
+        );
+        assert_eq!(asked.lock().unwrap().len(), 0);
+        // Scanned while they were on, and then they were turned off and on.
+        scan(cx, handle, "4006381333931");
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        look_up_online(cx, handle);
+        look_up_online(cx, handle);
+        read_again(cx);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_library_read_again_does_not_ask_again(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, |_| reply(200, r#"{"releases":[]}"#));
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // Something else is added, and so everything is read again.
+        turn(cx, handle, |window, cx| {
+            window.click("add-item", cx);
+            window.render_frame(cx);
+            window.input("By hand", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(online(cx, handle), ["MusicBrainz doesn't know it."]);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // Once the library has it, what the service said is no longer the point.
+        turn(cx, handle, |window, cx| window.click("scan-add", cx));
+        turn(cx, handle, |window, cx| {
+            window.input("Found it", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(answered(cx, handle), "4006381333931 is in your collection.");
+        assert_eq!(online(cx, handle), [""; 0]);
+    }
+
+    #[gpui_kit::test]
+    fn the_log_says_how_a_lookup_went_and_not_of_what(cx: &mut TestAppContext) {
+        let (log, _guard) = crate::logging::tests::capture();
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        answer_lookups(cx, &app, |_| reply(200, "<html>"));
+        scan(cx, handle, "4006381333948");
+        let log = log.text();
+        for part in [
+            "a barcode was looked up",
+            "answer=\"one\"",
+            "Unreadable",
+            "musicbrainz",
+        ] {
+            assert!(log.contains(part), "{part}: {log}");
+        }
+        for private in ["40063813339", "Made-up", "A Band", "https"] {
+            assert!(!log.contains(private), "{private}: {log}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_item_added_from_a_scan_keeps_its_barcode(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = scanning(cx, &data);
+        scan(cx, handle, "12345678912");
+        assert_eq!(
+            answered(cx, handle),
+            "012345678912 isn't in your collection."
+        );
+        turn(cx, handle, |window, cx| window.click("scan-add", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "form-barcode"), "Barcode 012345678912");
+            window.input("Vespertine", cx);
+            window.click(("form-type", 2usize), cx);
+            window.render_frame(cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none());
+            assert_eq!(window.find("collection-status").label(), Some("7 items"));
+        });
+        // The answer follows what was saved, and the next scan can come at once.
+        assert_eq!(answered(cx, handle), "012345678912 is in your collection.");
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT title, barcode, barcode_type, media_type FROM media_items ORDER BY rowid DESC LIMIT 1"
+            ),
+            ["Vespertine", "012345678912", "upcA", "music"]
+        );
+        // Another copy, after a warning by the words on the button.
+        turn(cx, handle, |window, cx| {
+            assert_eq!(label(window, "scan-add").as_deref(), Some("Add anyway"));
+            window.click("scan-add", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            window.input("Vespertine again", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find(("scan-match", 1usize)).is_some());
+        });
+        // An item added without a scan still gets a made-up barcode.
+        turn(cx, handle, |window, cx| {
+            window.click("add-item", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("form-barcode").is_none());
+            window.input("By hand", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        answered(cx, handle);
+        let last = stored(
+            &data,
+            "SELECT barcode_type FROM media_items WHERE title = 'By hand'",
+        );
+        assert_eq!(last, ["MANUAL"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_scanner_that_sends_twice_is_heard_once(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let searches = || {
+            let lines = log.own_lines();
+            lines.iter().filter(|line| line.contains("barcode")).count()
+        };
+        // Enter twice, then the whole code twice.
+        scan(cx, handle, "5012345678900");
+        turn(cx, handle, |window, cx| window.press("enter", cx));
+        assert_eq!(searches(), 1);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(299));
+        scan(cx, handle, "5012345678900");
+        assert_eq!(searches(), 1);
+        assert_eq!(answered(cx, handle), "5012345678900 is in your collection.");
+        // Another code is never a repeat, however soon.
+        scan(cx, handle, "5012345678924");
+        assert_eq!(searches(), 2);
+        // Nor is the same one, later.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        scan(cx, handle, "5012345678924");
+        assert_eq!(searches(), 3);
+        // It is looked for again only when the library has been read again.
+        app.update(cx, |app, cx| app.table.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        assert_eq!(searches(), 3);
+    }
+
+    #[gpui_kit::test]
+    fn the_latest_scan_is_the_one_answered(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = scanning(cx, &tmp.path().join("data"));
+        // The second comes before anything is done about the first.
+        for code in ["5012345678900", "0000000000017"] {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.input(code, cx);
+                window.press("enter", cx);
+            })
+            .unwrap();
+        }
+        cx.run_until_parked();
+        assert_eq!(answered(cx, handle), "0000000000017 is in your collection.");
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_that_is_no_barcode_is_refused_and_a_wrong_digit_only_warned_of(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = imported_library();
+        let (handle, _) = scanning(cx, &tmp.path().join("data"));
+        scan(cx, handle, "https://example.com/5012345678900");
+        assert_eq!(
+            answered(cx, handle),
+            "“https://example.com/5012345678900” isn't a barcode, an ISBN or an IMDb ID."
+        );
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("scan-add").is_none());
+        });
+        scan(cx, handle, &"long ".repeat(200));
+        assert!(answered(cx, handle).chars().count() < 120);
+        // Nothing typed is no answer at all: the last one stays.
+        scan(cx, handle, "5012345678901");
+        turn(cx, handle, |window, cx| window.press("enter", cx));
+        assert_eq!(
+            answered(cx, handle),
+            "5012345678901 isn't in your collection."
+        );
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                value(window, "scan-warning"),
+                "Its last digit doesn't fit the others. If you typed it, check it."
+            );
+            assert!(window.try_find("scan-add").is_some(), "only a warning");
+        });
+        scan(cx, handle, "5012345678900");
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("scan-warning").is_none());
+        });
+        // Escape empties the field and keeps it ready.
+        turn(cx, handle, |window, cx| {
+            window.input("50123", cx);
+            window.press("escape", cx);
+        });
+        answered(cx, handle);
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_anywhere_else_saves_nothing(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let items = "SELECT CAST(count(*) AS TEXT), CAST(sum(updated_at) AS TEXT) FROM media_items";
+        let before = stored(&data, items);
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        // The results, and the search box.
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+        });
+        scan(cx, handle, "5012345678900");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("collection-status").label(), Some("6 items"));
+            window.click("search", cx);
+        });
+        scan(cx, handle, "5012345678900");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "search"), "5012345678900", "only text");
+            window.click("open-scan", cx);
+        });
+        // The ordinary form, opened where a scanner is likely to be in hand.
+        turn(cx, handle, |window, cx| window.click("add-item", cx));
+        scan(cx, handle, "5012345678900");
+        turn(cx, handle, |window, cx| window.click("form-cancel", cx));
+        cx.executor().advance_clock(SECOND);
+        // The form a scan opened: the next two scans land in its title.
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| window.click("scan-add", cx));
+        scan(cx, handle, "5012345678900");
+        scan(cx, handle, "5012345678924");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                value(window, "form-title"),
+                "50123456789005012345678924",
+                "to be seen, and not saved"
+            );
+            window.click("form-cancel", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(
+            answered(cx, handle),
+            "4006381333931 isn't in your collection."
+        );
+        assert_eq!(stored(&data, items), before);
+    }
+
+    #[gpui_kit::test]
+    fn the_scan_screen_is_left_for_the_collection(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = scanning(cx, &tmp.path().join("data"));
+        scan(cx, handle, "5012345678900");
+        // Down goes to the results only from the search box.
+        turn(cx, handle, |window, cx| window.press("down", cx));
+        answered(cx, handle);
+        turn(cx, handle, |window, cx| window.click("filter-all", cx));
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("detail-title").is_none(), "none selected");
+            window.click("open-scan", cx);
+        });
+        turn(cx, handle, |window, cx| window.click("filter-Music", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("scan-field").is_none());
+            assert_eq!(value(window, "main-title"), "Your collection");
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
+            assert_eq!(window.find("table").focused(), Some(true));
+        });
+        turn(cx, handle, |window, cx| window.click("open-scan", cx));
+        assert_eq!(answered(cx, handle), "", "a fresh start");
+        turn(cx, handle, |window, cx| window.press("secondary-f", cx));
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("search").focused(), Some(true));
+            assert!(window.try_find("scan-field").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn only_an_open_library_offers_a_scan(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let damaged = tmp.path().join("damaged");
+        std::fs::create_dir(&damaged).unwrap();
+        std::fs::write(damaged.join("library.sqlite"), vec![0xAB; 8192]).unwrap();
+        for source in [
+            Source::Demo { count: 8 },
+            Source::Library(tmp.path().join("fresh")),
+            Source::Library(damaged),
+        ] {
+            let (handle, _) = mount_source(cx, source);
+            cx.run_until_parked();
+            turn(cx, handle, |window, _| {
+                assert!(window.try_find("open-scan").is_none());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_library_swapped_in_answers_the_scan_again(cx: &mut TestAppContext) {
+        let (_tmp, data, backup) = own_library();
+        let (handle, _) = scanning(cx, &data);
+        scan(cx, handle, "5012345678900");
+        assert_eq!(
+            answered(cx, handle),
+            "5012345678900 isn't in your collection."
+        );
+        choose(cx, handle, "open-import", Some(&backup));
+        turn(cx, handle, |window, cx| window.click("import-confirm", cx));
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |_, _| {});
+        assert_eq!(answered(cx, handle), "5012345678900 is in your collection.");
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_that_cannot_be_looked_for_says_so_and_the_log_names_no_barcode(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, _) = scanning(cx, &data);
+        scan(cx, handle, "5012345678900");
+        in_library(&data, "ALTER TABLE media_items RENAME TO gone");
+        scan(cx, handle, "4006381333931");
+        let said = answered(cx, handle);
+        assert!(
+            said.starts_with("The barcode couldn't be looked for: "),
+            "{said}"
+        );
+        assert_eq!(
+            log.own_lines()[2..],
+            [
+                "INFO rusty_media_scanner::collection_table: a barcode was looked for found=1",
+                "ERROR rusty_media_scanner::collection_table: a barcode couldn't be looked for error=SQLite error 1 (SQL logic error)",
+            ]
+        );
+        for text in ["5012345678900", "4006381333931", "Fixture"] {
+            assert!(!log.text().contains(text), "{text} in {}", log.text());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn no_cover_is_asked_for_behind_the_scan_screen(cx: &mut TestAppContext) {
+        let library = long_library();
+        let data = with_covers(&library);
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        let asked = answer(cx, &app, |_| Ok(a_cover()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("view-grid", cx);
+            window.render_frame(cx);
+            window.click(("card", 0usize), cx);
+            window.render_frame(cx);
+            window.click("open-scan", cx);
+        });
+        turn(cx, handle, |_, cx| {
+            app.update(cx, |app, cx| app.show_covers(true, cx));
+        });
+        turn(cx, handle, |_, _| {});
+        assert_eq!(asked_now(&asked), [""; 0]);
+        // Nor those the grid had begun to ask for, but for the ones under way.
+        turn(cx, handle, |window, cx| {
+            app.update(cx, |app, cx| {
+                app.leave_scan(window, cx);
+            });
+            window.render_frame(cx);
+            app.update(cx, |app, cx| app.open_scan(window, cx));
+            window.render_frame(cx);
+        });
+        let begun = asked_now(&asked).len();
+        assert!(begun <= 4, "{begun}");
+        turn(cx, handle, |window, cx| {
+            app.update(cx, |app, cx| app.leave_scan(window, cx));
+        });
+        turn(cx, handle, |_, _| {});
+        assert!(asked_now(&asked).len() > 4, "there were more to ask for");
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_works_from_the_keyboard_in_a_small_window_at_large_text(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.run_until_parked();
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "open-scan", cx);
+            window.press("enter", cx);
+        });
+        scan(cx, handle, "4006381333932");
+        answered(cx, handle);
+        for id in ["scan-field", "scan-answer", "scan-warning"] {
+            turn(cx, handle, |window, _| {
+                let shown = window.find(id);
+                let bounds = shown.bounds();
+                assert!(
+                    shown.visible() && bounds.right() <= px(800.) && bounds.bottom() <= px(500.),
+                    "{id} {bounds:?}"
+                );
+            });
+        }
+        turn(cx, handle, |window, cx| tab_to(window, "scan-add", cx));
+        turn(cx, handle, |window, cx| {
+            let button = window.find("scan-add").bounds();
+            assert!(button.bottom() <= px(500.), "in view: {button:?}");
+            window.press("enter", cx);
+        });
+        // Changing your mind gives the keys back to the field, not to the button.
+        turn(cx, handle, |window, cx| window.press("escape", cx));
+        cx.executor().advance_clock(SECOND);
+        answered(cx, handle);
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "scan-add", cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            window.input("From the keyboard", cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert!(
+                window.try_find("form-title").is_some(),
+                "Enter saves nothing"
+            );
+            tab_to(window, "form-save", cx);
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(answered(cx, handle), "4006381333932 is in your collection.");
+    }
+
+    #[gpui_kit::test]
+    fn lookups_can_be_turned_on_from_the_keyboard_in_a_small_window_at_large_text(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        answer_lookups(cx, &app, one_release);
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        // With an answer above it, the switch is further down than the window is tall.
+        scan(cx, handle, "4006381333932");
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "look-up-online", cx)
+        });
+        turn(cx, handle, |window, cx| {
+            let switch = window.find("look-up-online").bounds();
+            assert!(
+                switch.top() >= px(0.) && switch.bottom() <= px(500.),
+                "in view: {switch:?}"
+            );
+            window.press("space", cx);
+        });
+        scan(cx, handle, "4006381333931");
+        assert_eq!(online(cx, handle).len(), 2);
+        turn(cx, handle, |window, _| {
+            for id in ["scan-online", "look-up-online"] {
+                let bounds = window.find(id).bounds();
+                assert!(bounds.right() <= px(800.), "{id} {bounds:?}");
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_field_keeps_the_focus_whatever_is_clicked_beside_it(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = scanning(cx, &tmp.path().join("data"));
+        for (id, opens) in [
+            ("help", true),
+            ("toggle-theme", true),
+            ("open-trash", true),
+            ("open-covers", true),
+            ("open-backup", true),
+            ("add-item", true),
+            ("text-larger", false),
+            ("text-smaller", false),
+        ] {
+            turn(cx, handle, |window, cx| window.click(id, cx));
+            turn(cx, handle, |window, cx| {
+                if opens {
+                    window.press("escape", cx);
+                }
+            });
+            cx.executor().advance_clock(SECOND);
+            answered(cx, handle);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn nothing_is_looked_for_once_the_scan_screen_is_left(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        scan(cx, handle, "5012345678900");
+        turn(cx, handle, |window, cx| window.click("filter-all", cx));
+        turn(cx, handle, |_, cx| {
+            app.update(cx, |app, cx| {
+                app.change(Change::Delete("med-dvd-legacy".into()), cx)
+            });
+        });
+        let lines = log.own_lines();
+        assert_eq!(
+            lines.last().unwrap(),
+            "INFO rusty_media_scanner::collection_table: item deleted item=med-dvd-legacy"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_field_still_composing_keeps_enter_for_itself(cx: &mut TestAppContext) {
+        use gpui_kit::{ElementInputHandler, test::TestInput};
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        turn(cx, handle, |window, cx| {
+            let input = app.read(cx).scan.read(cx).input.clone();
+            let bounds = window.find("scan-field").bounds();
+            TestInput::new(ElementInputHandler::new(bounds, input.clone()), window)
+                .compose_text(None, "せん", None, cx);
+            assert!(input.read(cx).is_composing());
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("scan-answer").is_none());
+            assert_eq!(value(window, "scan-field"), "せん");
+        });
     }
 }

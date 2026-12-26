@@ -40,6 +40,9 @@ pub struct Settings {
     /// Whether covers may be fetched from the services that supplied them. Off until it is turned
     /// on (owner, 2026-12-23). Not one of MyMediaScanner's keys: it always fetches them.
     pub show_covers: bool,
+    /// Whether a scanned barcode may be looked up at the services that know them. Off until it is
+    /// turned on (decision record 0006). Not one of MyMediaScanner's keys: it always looks them up.
+    pub look_up_online: bool,
     pub rip_view_mode: String,
     pub master_detail_split_ratio: f64,
     /// How wide the detail panel was dragged, in pixels; unset until it is. Not one of
@@ -83,6 +86,7 @@ impl Default for Settings {
             text_scale_factor: 1.0,
             collection_view_mode: None,
             show_covers: false,
+            look_up_online: false,
             rip_view_mode: "grid".into(),
             master_detail_split_ratio: 0.45,
             detail_panel_width: None,

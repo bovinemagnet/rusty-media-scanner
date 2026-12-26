@@ -1,0 +1,21 @@
+[package]
+name = "scanner-integrations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors = ["Paul Snow"]
+
+[dependencies]
+# Reads a Retry-After that is a date. Already in the build through gpui-component.
+jiff = "1"
+# HTTPS with the system's own certificates (decision record 0001).
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+scanner-domain.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "=3.6.0", default-features = false, features = ["platform-verifier", "rustls-no-provider"] }
+url = "2"
+
+[lints]
+workspace = true

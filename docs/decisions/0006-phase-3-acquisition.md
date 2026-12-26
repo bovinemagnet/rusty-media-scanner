@@ -6,7 +6,7 @@ Status: **proposed**. Date: 2026-12-26. Author: Paul Snow.
 
 Phase 3 (P3.1–P3.5 in the [implementation plan](../IMPLEMENTATION_PLAN.md)) lets a user scan or type a barcode, look it up, check what was found, and save it, one item at a time or in a batch. It covers F04 and F06, and the first part of F05.
 
-This record is a plan. Nothing in it is built yet. It was written from MyMediaScanner's source at the audited commit (`456c25d`), read only.
+This record is a plan; [Built](#built) says how far it has got. It was written from MyMediaScanner's source at the audited commit (`456c25d`), read only.
 
 What Phase 3 starts from:
 - `scanner_domain::barcode` already has MyMediaScanner's normalisation, cache key and type detection.
@@ -89,9 +89,59 @@ One pull request each, tests first. Each leaves the app usable.
 
 TVDB, IGDB, TheAudioDB and fanart.tv are Phase 5; the camera is Phase 7; saving to TMDB is Phase 6. Until Phase 5, a game barcode gives only what UPCitemdb knows.
 
+## Built
+
+### Slice 1: scan, offline (2026-12-26)
+
+Choices made while building it:
+
+1. **Scan is a screen in the collection's place, not a dialog.** The forms open over it as dialogs, and the batch queue will need the room. Only an open library has it.
+2. **The field has the focus after every answer,** and after the form it opens. A scanner is a keyboard: if a button had the focus, the next scan's Enter would press it. A click on another button of the window doesn't take the focus from the field; Tab does, and then the button keeps it, as keyboard users expect. Nothing listens for a scan anywhere else, so a scan with the focus elsewhere is only typing.
+3. **On the Scan screen, Enter doesn't save a form;** only its button does. The next scan would otherwise type into the title and save it. Over the collection, Enter still saves the Add and Edit forms, so a scan made into one of those saves its digits as text. That is how they already worked, and it is left as it is.
+4. **The field takes anything, and what it was given is checked on Enter.** MyMediaScanner drops every character but digits, X and T, so a web address with digits in it becomes a barcode. Here it is refused, and shown. Digits of any length are taken, as there, because EAN-8 and others have no type name.
+5. **A check digit that doesn't fit gives a warning,** for EAN-13, UPC-A and ISBNs, and doesn't stop anything. MyMediaScanner doesn't check it. An 8-digit code isn't checked, because EAN-8 and UPC-E can't be told apart by length.
+6. **One rule for the same barcode:** upper or lower case, dashes, spaces and leading zeroes don't matter. It is MyMediaScanner's rule inside a batch, used everywhere here. So an 11-digit scan, a UPC-A and the same code sent as an EAN-13 match. An ISBN-10 and its ISBN-13 don't.
+7. **The wishlist is searched too, and named; Trash isn't.** MyMediaScanner's search finds both kinds of live item but doesn't say which.
+8. **What is stored:** the normalised barcode, and MyMediaScanner's name for its type (`upcA`, `isbn13` and so on).
+9. **The log says that a barcode was looked for and how many items have it,** never the barcode.
+
+The search reads every live item, so that the rule is in one place (`scanner_domain::barcode::is_same`) and not also in SQL. On 100,000 items it took 36–38 ms in a release build on an M4 Pro (77–84 ms while SQLite sorted them first), on the background thread.
+
+Shown by three domain tests of the rules and one of the stored names, two storage tests, 15 UI tests (among them scans into both open forms, a repeat at 299 ms and at 300 ms, a swapped library, and the keyboard alone at 160% in an 800 × 500 window) and `check_scan` in the real window. Fifteen mutations of the rules were each caught. The real-window script's other steps passed too, but for the window's place, which can't be checked while the display is asleep, as it was.
+
+**Not tried:** a real USB scanner (question 6), and VoiceOver on this screen.
+
+### Slice 2: music lookup (2026-12-26)
+
+The owner's questions 1 and 2 weren't answered when it was built, so both take the cautious side: lookups are off until they are turned on, and a request names the app and its version (`RustyMediaScanner/0.1.0`) without an address. **No request has been made to a real service.** Everything below is shown on made-up answers.
+
+What the services' documentation says, read on 2026-12-26 (the MusicBrainz API, its rate limits, search and examples, the Cover Art Archive API, and the data licence):
+
+- One request a second on average, or every request gets a 503. `Retry-After` isn't mentioned. A User-Agent is needed, with "enough information" to reach the maintainers, so question 2 matters: MusicBrainz may refuse the name alone.
+- The web service is free for non-commercial use. Titles, artists, labels, dates, barcodes and catalogue numbers are CC0. **Tags are CC BY-NC-SA.** MyMediaScanner stores them as genres when only the search answered. The full release is asked for without them, there and here, so that is rare.
+
+Choices made while building it:
+
+1. **Only what the library doesn't have is looked up,** and only if it may be music: not an ISBN or an IMDb ID. MyMediaScanner's screen looks first in the collection too.
+2. **The switch is on the Scan screen,** with what is sent to whom under it. It is kept in `look_up_online`. Turning it on asks nothing before the next scan: only a scan leads to a request, never the library being read again, which looks for the last barcode once more.
+3. **What was found is shown, and can't be used yet;** that is slice 3. The cover's address is found already, because it is part of the answer.
+4. **MyMediaScanner's reading, field for field:** the same `extra_metadata`, byte for byte as worked out from its mapper, the same characters escaped in a search, the same ranking, and at most 5 choices. Its own unit tests' releases are the examples. It wasn't run to compare.
+5. **Two differences.** If only the full release can't be had, the short answer is shown but not kept (it is kept for 7 days there). And `inc=artist-credits` is asked for in place of `artists`, which the documentation doesn't list for a release.
+6. **A kept answer is MyMediaScanner's own row** (`MusicBrainzReleaseDto.toJson()`, checked against its generated code), so either app can read the other's. That settles the question about imported rows: a MusicBrainz row under 7 days old is used, one that can't be read is dropped, and another service's is neither used nor dropped, until an answer from MusicBrainz takes its place. As there, a kept answer has the archive's usual address for its cover, not the one found.
+7. **A request waits for its turn, and gives up if nobody wants it any more:** another scan, leaving the screen, or turning lookups off. One that was sent can't be stopped, and its answer is dropped.
+8. **429 and 503 rest the service** for as long as it says, between 1 second and 15 minutes, or 10 seconds if it doesn't say. Until then nobody asks it, and the screen says how long is left. MyMediaScanner sets a flag that nothing checks.
+9. **One guard for everything that uses the network.** The covers' rules (HTTPS and public addresses only, at each redirect) moved to `scanner_integrations::net`, and both use it.
+10. **The log has the service, the kind of answer, whether it was kept, and the time.** Never the barcode, a title or an address.
+
+Shown by 21 tests of the new crate, 3 of the ranking, one of the cache and 11 in the app's, and by `check_scan` in the real window, with a kept answer and a proxy that isn't there in place of the network. The rules were tried by mutation: 27 were each caught, six of them only after a test was added or made stronger. Most tests were first seen failing because the code wasn't there, and not one by one, so the mutations are the better evidence.
+
+**Not tried:** any real request, VoiceOver on the switch and the answers, and the real-window script's step for the window's place, which can't be checked while the display is asleep, as it was.
+
+**To check at the first real request,** because the documentation doesn't settle it: that the name alone is accepted, whether a UPC-A sent as an EAN-13 (with a zero in front) is found, whether the score is a number or text (both are read), and that every redirect of the archive is HTTPS.
+
 ## For the owner to decide
 
-Slice 1 needs none of these.
+Slices 1 and 2 were built without them; slice 2 took the cautious side of the first two.
 
 1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. Before slice 2.
 2. **The repository's address in requests** (decision 6)? The repository is public, but its address contains the owner's account name. The alternative is the app's name alone, which MusicBrainz may slow down or refuse. Before slice 2.
@@ -102,5 +152,4 @@ Slice 1 needs none of these.
 
 ## Open
 
-- **Cached answers from an import.** MyMediaScanner caches its own form of each answer, not the source's exact text, and they expire after 7 days. Proposed for slice 2: use only answers this app has cached, and leave imported rows as they are until they are replaced.
 - Each service's current terms, limits and addresses are checked when its slice starts, not taken from MyMediaScanner. In particular, UPCitemdb is asked at its trial address there, even with a key.

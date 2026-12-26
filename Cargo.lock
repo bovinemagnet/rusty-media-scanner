@@ -6539,8 +6539,8 @@ dependencies = [
  "gpui-kit",
  "image",
  "jiff 1.1.1",
- "rustls",
  "scanner-domain",
+ "scanner-integrations",
  "scanner-storage",
  "serde_json",
  "sha2 0.10.9",
@@ -6569,6 +6569,19 @@ dependencies = [
 [[package]]
 name = "scanner-domain"
 version = "0.1.0"
+
+[[package]]
+name = "scanner-integrations"
+version = "0.1.0"
+dependencies = [
+ "jiff 1.1.1",
+ "rustls",
+ "scanner-domain",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
+]
 
 [[package]]
 name = "scanner-storage"

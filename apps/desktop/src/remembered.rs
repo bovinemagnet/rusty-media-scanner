@@ -94,6 +94,7 @@ struct Changes {
     view: Option<&'static str>,
     text_scale: Option<f64>,
     covers: Option<bool>,
+    lookups: Option<bool>,
     brightness: Option<Brightness>,
     detail_width: Option<f64>,
 }
@@ -115,6 +116,9 @@ impl Changes {
         }
         if let Some(show) = self.covers {
             settings.show_covers = show;
+        }
+        if let Some(on) = self.lookups {
+            settings.look_up_online = on;
         }
         if let Some(brightness) = self.brightness {
             settings.theme_brightness = brightness.key().into();
@@ -198,6 +202,11 @@ impl Remembered {
 
     pub fn keep_covers(&mut self, show: bool, cx: &mut Context<Self>) {
         self.change(|changes| changes.covers = Some(show));
+        self.save_soon(cx);
+    }
+
+    pub fn keep_lookups(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.change(|changes| changes.lookups = Some(on));
         self.save_soon(cx);
     }
 
@@ -339,7 +348,7 @@ fn refusal(e: &StorageError) -> String {
         _ => "The window's settings (settings.json in the library's folder) can't be read",
     };
     format!(
-        "{why}, so the usual ones are used, and changes to the window, the view, the text size, the theme, the detail panel's width and covers won't be kept. The file wasn't changed."
+        "{why}, so the usual ones are used, and changes to the window, the view, the text size, the theme, the detail panel's width, covers and looking music up online won't be kept. The file wasn't changed."
     )
 }
 

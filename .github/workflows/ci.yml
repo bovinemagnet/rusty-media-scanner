@@ -57,6 +57,9 @@ jobs:
       - name: Storage tests
         run: cargo test -p scanner-storage --locked
 
+      - name: Integration tests (saved answers, no network)
+        run: cargo test -p scanner-integrations --locked
+
       - name: GPUI interaction tests
         run: cargo test -p rusty-media-scanner --features ui-tests --locked
 
