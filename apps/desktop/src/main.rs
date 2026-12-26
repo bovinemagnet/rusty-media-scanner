@@ -14,6 +14,7 @@ mod icons;
 mod import;
 mod item_form;
 mod logging;
+mod missing_covers;
 mod remembered;
 mod scan;
 

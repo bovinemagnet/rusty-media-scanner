@@ -9,7 +9,7 @@ pub mod service;
 
 use std::sync::atomic::AtomicBool;
 
-use scanner_domain::lookup::{Answer, Found, Source, Trouble};
+use scanner_domain::lookup::{Answer, Coverless, Found, Source, Trouble};
 
 /// The services, each with its own turn and rest.
 pub struct Services {
@@ -48,6 +48,14 @@ impl Services {
         match source {
             Source::MusicBrainz => self.music.by_title(title, stop),
             Source::OpenLibrary => self.books.by_title(title, stop),
+        }
+    }
+
+    /// Where there is a cover for an item, if the service has one that is certainly of it.
+    pub fn cover(&self, item: &Coverless, stop: &AtomicBool) -> Result<Option<String>, Trouble> {
+        match item.source {
+            Source::MusicBrainz => self.music.cover_for(item, stop),
+            Source::OpenLibrary => self.books.cover_for(item, stop),
         }
     }
 

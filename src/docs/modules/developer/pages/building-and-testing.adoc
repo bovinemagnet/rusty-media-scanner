@@ -273,7 +273,7 @@ It then runs the app with the environment variable `GPUI_KIT_DRIVER=stdin` and s
 It checks each JSON reply against the expected accessibility facts: role, label, value and focused state.
 The script starts the app with a proxy that isn't there, so nothing the app does can leave the computer.
 
-The script makes eleven groups of runs, two groups at a time, because the steps wait for fixed times. They cover these behaviours:
+The script makes twelve groups of runs, two groups at a time, because the steps wait for fixed times. They cover these behaviours:
 
 * Switching to the grid, moving in it with the arrow keys, scrolling it with the wheel, and switching back to the table with the selection kept.
 * ⌘F focuses the search input.
@@ -293,6 +293,7 @@ The script makes eleven groups of runs, two groups at a time, because the steps 
 * The window is relaunched on the same folder, so that its size and place don't creep. The first launch starts an empty library, resizes to 900 × 620, chooses the grid, drags the detail panel wider, picks the Dark theme and larger text, and quits at once; the script checks the saved settings. The second launch checks the window size, the grid, the Dark theme and the 110% text, and the script checks that the file is byte for byte unchanged. The script then writes a new position into the file, and the third launch resizes the window; the saved position must be kept with the new width.
 * Quitting waits for the settings to be saved on a slow disk. A named pipe takes the place of `settings.json`, so that the save takes half a second. The script chooses the grid, quits at once and checks that the view was saved.
 * Covers are turned on in the grid and shown in the detail panel, in a temporary imported library. Five covers are already in its `covers/` folder, and the sixth is at a name that can never exist, so nobody is asked for a cover. The script checks that the setting is saved, that no other file was kept, and that the log says once that a cover couldn't be loaded, without addresses, titles, item IDs or the folder.
+* Missing covers are looked for in a temporary imported library, with no service to be reached. The script checks that no item was changed, that the switch is kept as `look_up_online`, that the log says once that no cover could be asked for, and that it holds no title.
 * The keys for Quit end the app itself, not only its window. The demo is started, the script sends ⌘Q, and the process must exit with code 0 within 30 seconds.
 * The system clipboard works in both directions.
 The script puts a marker on the macOS pasteboard, and pasting it with ⌘V shows it in the search field.

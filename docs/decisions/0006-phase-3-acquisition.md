@@ -248,11 +248,32 @@ Shown by 2 new tests of the domain crate, 7 of the storage crate and 15 in the a
 
 **Not tried:** a batch with real answers, a real USB scanner, VoiceOver, a save that is cut off by a power failure (the tests stop the app's own work at each step, and make each write fail in turn), and a batch saved here and then opened in MyMediaScanner.
 
+### Slice 10: missing covers (2026-12-26)
+
+Choices made while building it:
+
+1. **The service follows the item's type, not the shape of its barcode,** because a film's barcode looks like an album's. So music and books can be looked for now. Films, TV and games are counted, and wait for slice 6. MyMediaScanner sends any barcode to the services for its shape.
+2. **An address is never made up.** For a release from MusicBrainz, MyMediaScanner stores the address where a cover would be, whether there is one or not, and so does this app when it saves a scan (slice 2). As an answer to "is there a cover?" that would always be yes. So looking for one takes only an address that the Cover Art Archive or Open Library listed.
+3. **The release it was saved from comes first.** `extra_metadata` has its MusicBrainz ID, so the archive is asked about that very release, or its group, and no search can pick another edition.
+4. **Otherwise the release with its barcode, then the only one with its title.** With several for one barcode, one is taken only if it is clearly the likeliest, by the rule for a scan (slice 2). A search finds titles that are merely like it, so the title must be the same, and the artist or author too where both are known. MyMediaScanner takes any single answer. Several with the title count as none; there is no choosing between them here.
+5. **Nothing of an item that was added by hand but its title is sent,** because its barcode is made up.
+6. **A cover is written only where there still is none.** That condition is in the `UPDATE` itself, so one that came meanwhile stays. Neither app lets the user choose or remove a cover, so there is no such choice yet to preserve. If one is added, a removed cover must be told apart from a missing one, and the schema has no place for that.
+7. **Trouble isn't "not found".** If a service can't be reached, is busy or refuses, looking stops, says why, and says how many weren't asked about. Those come first the next time, for as long as the app is open. An answer that can't be read concerns one item, and the others go on. MyMediaScanner counts all of these as not found.
+8. **It has the switch of the Scan screen,** in the dialog too, and nothing is sent before a button is pressed. The text says what is sent. The check is where the search starts, not only in the button, and turning lookups off ends one that is running.
+9. **It goes on when the dialog is closed.** Four requests for one album can take some seconds, so a large collection takes minutes. The collection is read again once, at the end.
+10. **The wishlist is included,** as in MyMediaScanner.
+
+An item whose stored address leads to nothing has a cover as far as this is concerned, as in MyMediaScanner. The Cover Art Archive was already asked for its listing when such an item was saved here, so asking again would seldom help.
+
+**Shown by** tests on made-up answers and temporary libraries: what may be asked for each type and barcode; the release's own cover, then the barcode, then the title; trouble told apart from "none"; a cover that came meanwhile kept; one log entry for each cover written; nothing asked while lookups are off, even past the button; the order after trouble; Stop, a closed dialog, lookups turned off and another library opened, each in the middle of a search; one item from its details; and a log without titles, barcodes or addresses. Of 26 deliberate faults, 19 were caught at once, five after a test was added, and two showed code that wasn't needed, which is gone. `check.py` looks for covers in the real window without a network, and nothing changes. Its last full run passed but for the window's place, which can't be checked while the display is asleep.
+
+**Not tried:** any real request, so how often a cover is found for a real collection isn't known.
+
 ## For the owner to decide
 
-Slices 1 to 4 and 7 to 9 were built without them; slice 2 took the cautious side of the first two, and slice 8 the proposal of the fourth.
+Slices 1 to 4 and 7 to 10 were built without them; slice 2 took the cautious side of the first two, and slice 8 the proposal of the fourth.
 
-1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. And one switch for all the services, or one for each? Slice 4 has one. Before slice 2.
+1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. And one switch for all the services, or one for each? Slice 4 has one, and slice 10 shows it in the Covers dialog too, where turning it on also turns on the lookups for a scan. It is still called "Look up barcodes online", though a title or a MusicBrainz ID may be sent, as the text under it says. Before slice 2.
 2. **The repository's address in requests** (decision 6)? The repository is public, but its address contains the owner's account name. The alternative is the app's name alone, which MusicBrainz may slow down or refuse. Before slice 2.
 3. **The login keychain now** (decision 3), or no source that needs a key until Phase 9? Before slice 5.
 4. **Several matches in a batch.** MyMediaScanner takes the first. Proposed: queue it for review, as P3.4 asks, because the first can be the wrong edition. It means more to go through afterwards. Slice 8 does that until it is decided.

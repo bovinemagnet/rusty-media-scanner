@@ -21,6 +21,7 @@ use scanner_domain::catalogue::{
 };
 use scanner_domain::lookup::{self, Found};
 use scanner_storage::batches::{Past, Saving};
+use scanner_storage::media_items::Missing;
 use scanner_storage::{
     BackupOptions, BarcodeMatch, Cancel, DataDir, Database, ItemDetails, ItemMetadata,
     MediaItemRow, Recovery, SharedClose, StorageError, backup_to_with, barcode_cache, batches,
@@ -873,6 +874,45 @@ impl CollectionRows {
                 let e = StorageError::from(e);
                 tracing::error!(error = %e.for_log(), "the past batches couldn't be read");
                 format!("The past batches couldn't be read: {e}")
+            })
+        }))
+    }
+
+    /// The items without a cover. `None` if no library is open.
+    pub fn without_cover(&self, cx: &gpui_kit::App) -> Option<Task<Result<Missing, String>>> {
+        let database = self.database.clone()?;
+        Some(cx.background_executor().spawn(async move {
+            let missing = database.call(|conn| media_items::without_cover(conn));
+            missing.map_err(|e| {
+                let e = StorageError::from(e);
+                tracing::error!(error = %e.for_log(), "the items without a cover couldn't be read");
+                format!("The items without a cover couldn't be read: {e}")
+            })
+        }))
+    }
+
+    /// Gives an item the cover that was found for it, unless it has one by now. `read_again` shows it.
+    pub fn set_missing_cover(
+        &self,
+        id: String,
+        address: String,
+        cx: &gpui_kit::App,
+    ) -> Option<Task<Result<bool, String>>> {
+        let database = self.database.clone()?;
+        Some(cx.background_executor().spawn(async move {
+            let now = Timestamp::now().as_millisecond();
+            let item = id.clone();
+            let saved =
+                database.call(move |conn| media_items::set_missing_cover(conn, &id, &address, now));
+            match &saved {
+                Ok(true) => tracing::info!(%item, "a missing cover was found"),
+                Ok(false) => tracing::info!(%item, "the item needs no cover any more"),
+                Err(_) => {}
+            }
+            saved.map_err(|e| {
+                let e = StorageError::from(e);
+                tracing::error!(%item, error = %e.for_log(), "a cover couldn't be saved");
+                e.to_string()
             })
         }))
     }

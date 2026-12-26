@@ -3,7 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, ToSql, Transaction, params};
 use scanner_domain::barcode;
 use scanner_domain::catalogue::{MediaSummary, MediaType, one_decimal};
-use scanner_domain::lookup::Found;
+use scanner_domain::lookup::{Coverless, Found};
 
 use crate::sync_log::{Entity, Operation, logged_change, record_change};
 
@@ -639,4 +639,60 @@ pub fn summaries(conn: &Connection) -> rusqlite::Result<Vec<MediaSummary>> {
         Ok(item)
     })?
     .collect()
+}
+
+/// The items without a cover.
+#[derive(Debug, Default, PartialEq)]
+pub struct Missing {
+    pub items: Vec<Coverless>,
+    /// How many others there are, of types that no service here knows.
+    pub others: usize,
+}
+
+/// The items without a cover, the newest first, those on the wishlist included.
+pub fn without_cover(conn: &Connection) -> rusqlite::Result<Missing> {
+    let mut items = conn.prepare(
+        "SELECT id, media_type, barcode, title, subtitle, extra_metadata FROM media_items
+         WHERE deleted = 0 AND coalesce(cover_url, '') = '' ORDER BY date_added DESC, id DESC",
+    )?;
+    let mut rows = items.query([])?;
+    let mut missing = Missing::default();
+    while let Some(row) = rows.next()? {
+        let media_type = MediaType::from_stored(&row.get::<_, String>(1)?);
+        let (id, barcode, title): (String, String, String) =
+            (row.get(0)?, row.get(2)?, row.get(3)?);
+        let Some(mut item) = Coverless::new(&id, media_type, &barcode, &title) else {
+            missing.others += 1;
+            continue;
+        };
+        let creator: Option<String> = row.get(4)?;
+        item.creator = creator.filter(|creator| !creator.trim().is_empty());
+        let extra: serde_json::Value =
+            serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or_default();
+        let id = |key: &str| extra.get(key)?.as_str().map(Into::into);
+        item.release = id("musicbrainz_release_id");
+        item.release_group = id("musicbrainz_release_group_id");
+        missing.items.push(item);
+    }
+    Ok(missing)
+}
+
+/// Gives an item the cover that was found for it. Returns false, and changes nothing, if it has one by
+/// now or is no longer there.
+pub fn set_missing_cover(
+    conn: &mut Connection,
+    id: &str,
+    address: &str,
+    now_ms: i64,
+) -> rusqlite::Result<bool> {
+    logged_change(
+        conn,
+        "UPDATE media_items SET cover_url = ?1, updated_at = ?2
+         WHERE id = ?3 AND deleted = 0 AND coalesce(cover_url, '') = ''",
+        params![address, now_ms, id],
+        Entity::MediaItem,
+        id,
+        Operation::Update,
+        now_ms,
+    )
 }

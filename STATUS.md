@@ -76,7 +76,8 @@ Implement the Flutter-to-Rust/GPUI port described in `docs/PRD.md` and `docs/IMP
    - **#85, #86 and #87 reach `main` with #88:** each was merged into the branch below it after that had already been merged. Give every pull request `main` as its base.
    - **Slice 8 (the batch queue) is built (2026-12-26, #89, branch `phase3/batch-queue`):** scans go one after another into a batch that survives a restart, each is looked up in its turn, and duplicates, several matches and what nobody knows wait for the user, with undo and redo. A batch imported from MyMediaScanner goes on here. It took question 4's proposed default.
    - **Slice 9 (saving a batch) is built (2026-12-26, #90, branch `phase3/batch-save`):** all that is ready is saved one item at a time, with progress and Stop; each item and its mark are one transaction, so nothing is saved twice, whatever stops it. What the library has by now is left out until it is kept. A batch ends when it is all saved, or is discarded after a question, and past ones are shown.
-   - **Next: slice 10 (missing covers).** Slices 5 (keys, and Google Books) and 6 (film, TV and the rest) wait for questions 3 and 7. The first real request waits for question 2; what to look at then is in the record.
+   - **Slice 10 (missing covers) is built for music and books (2026-12-26, branch `phase3/missing-covers`):** for one item from its details, or for all from "Covers…", with progress and Stop. Only an address that the service listed is taken, only if it is certainly of that item, and only where there still is no cover.
+   - **Next: the owner's answers.** Slices 5 (keys, and Google Books) and 6 (film, TV and the rest) wait for questions 3 and 7, and the first real request for question 2; what to look at then is in the record. Without them, only slice 11 (evidence for the exit gate) can be prepared.
 
 ## Phase 0 exit checklist (closed 2026-12-19)
 
