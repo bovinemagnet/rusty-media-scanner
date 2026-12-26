@@ -137,6 +137,22 @@ impl Queue {
         place.is_some()
     }
 
+    /// The library has it now. No step may take that back, so the ones about it are forgotten.
+    pub fn saved(&mut self, id: &str) -> bool {
+        let place = self.place(id);
+        if let Some(place) = place {
+            self.items[place].status = Status::Saved;
+            self.undo.retain(|step| step.id != id);
+            self.redo.retain(|step| step.id != id);
+        }
+        place.is_some()
+    }
+
+    /// Whether there was something, and all of it is saved.
+    pub fn is_done(&self) -> bool {
+        !self.items.is_empty() && self.items.iter().all(|i| i.status == Status::Saved)
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -310,5 +326,41 @@ mod tests {
         queue.remove("a");
         assert!(!queue.can_redo());
         assert_eq!(ids(&queue), "bc");
+    }
+
+    #[test]
+    fn what_was_saved_stays_saved_whatever_is_undone() {
+        let mut queue = three();
+        queue.change(item("a", "a", Status::Confirmed));
+        queue.change(item("b", "b", Status::Confirmed));
+        queue.remove("c");
+        queue.undo();
+        assert!(queue.saved("a"));
+        assert!(!queue.saved("x"));
+        assert!(queue.can_redo(), "the steps of the others stay");
+        queue.undo();
+        assert_eq!(queue.items()[1].status, Status::NotFound);
+        assert!(!queue.can_undo(), "the only step left was of the saved one");
+        while queue.redo() {}
+        let now: Vec<_> = queue.items().iter().map(|i| (&*i.id, i.status)).collect();
+        assert_eq!(now, [("a", Status::Saved), ("b", Status::Confirmed)]);
+        // Nor by doing again what was undone before it was saved.
+        queue.remove("b");
+        queue.undo();
+        queue.saved("b");
+        assert!(!queue.redo());
+        assert!(queue.is_done());
+        assert_eq!(queue.items().len(), 2);
+    }
+
+    #[test]
+    fn a_batch_is_done_when_all_of_it_is_saved() {
+        assert!(!Queue::default().is_done(), "nothing was in it");
+        let mut queue = three();
+        for id in ["a", "b", "c"] {
+            assert!(!queue.is_done());
+            queue.saved(id);
+        }
+        assert!(queue.is_done());
     }
 }

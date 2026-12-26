@@ -18,7 +18,7 @@ The target order is:
 == Current status
 
 Phase 1 (the Rust foundation and data safety) is closed, and the owner closed Phase 2 (the offline collection vertical slice, with the app working on a real imported library) on 2026-12-26.
-Phase 3 (barcode intake, metadata lookup and batches) is in progress: scanning, music and book lookup, searching for them by title, checking and saving what was found, and scanning into a batch are built, but saving a batch, films, TV, games and keys are not.
+Phase 3 (barcode intake, metadata lookup and batches) is in progress: scanning, music and book lookup, searching for them by title, checking and saving what was found, and scanning into a batch and saving it are built, but films, TV, games and keys are not.
 Phase 0, the GPUI feasibility prototype, was signed off by the owner on 2026-12-19.
 
 Phase 1 built the `scanner-storage` crate: SQLite storage, importing MyMediaScanner backups, an import preview, backup and restore, and a command-line harness, `rms-storage`.
@@ -35,7 +35,7 @@ The window can say whether a typed or scanned barcode is in the library (see xre
 The window can add an item by hand or from a barcode lookup, edit an item, rate an item, write a review in the form, delete an item (a soft delete, so it can be restored from Trash) and restore it, import a MyMediaScanner backup, and back up and restore the library. Nothing else can be changed from the window yet.
 The window can show covers from the internet, which is xref:running-the-preview.adoc#covers[off until you turn it on].
 The Scan screen can look barcodes up online, music at MusicBrainz and books at Open Library, which is xref:running-the-preview.adoc#lookup[off until you turn it on]. If a barcode isn't known, you can xref:running-the-preview.adoc#title-search[search by title].
-You can xref:running-the-preview.adoc#batch[scan several into a batch] and go through them, but a batch can't be saved to the library yet. You can check what is found and save it to the collection or the wishlist.
+You can xref:running-the-preview.adoc#batch[scan several into a batch], go through them and save them to the collection or the wishlist. You can check what is found and save it to the collection or the wishlist.
 xref:running-the-preview.adoc#import[An import] makes the backup the library.
 xref:running-the-preview.adoc#backup[Backup and restore] save the library to one file and bring it back.
 ====

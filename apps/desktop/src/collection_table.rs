@@ -20,6 +20,7 @@ use scanner_domain::catalogue::{
     self, CollectionQuery, Facets, MediaSummary, MediaType, SortField, TextMatch,
 };
 use scanner_domain::lookup::{self, Found};
+use scanner_storage::batches::{Past, Saving};
 use scanner_storage::{
     BackupOptions, BarcodeMatch, Cancel, DataDir, Database, ItemDetails, ItemMetadata,
     MediaItemRow, Recovery, SharedClose, StorageError, backup_to_with, barcode_cache, batches,
@@ -816,6 +817,70 @@ impl CollectionRows {
                 format!("The batch couldn't be saved: {e}")
             })
         }))
+    }
+
+    /// Saves an item of the batch to the library. `read_again` shows it, once all are saved.
+    pub fn save_batched(
+        &self,
+        id: String,
+        anyway: bool,
+        wishlist: bool,
+        cx: &gpui_kit::App,
+    ) -> Option<Task<Result<Saving, String>>> {
+        let database = self.database.clone()?;
+        Some(cx.background_executor().spawn(async move {
+            let now = Timestamp::now().as_millisecond();
+            let of = id.clone();
+            let saved =
+                database.call(move |conn| batches::save(conn, &id, anyway, wishlist, now));
+            match &saved {
+                Ok(Saving::Saved(item)) => tracing::info!(%item, "an item of the batch was saved"),
+                Ok(other) => tracing::info!(batched = %of, ?other, "an item of the batch wasn't saved"),
+                Err(_) => {}
+            }
+            saved.map_err(|e| {
+                let e = StorageError::from(e);
+                tracing::error!(batched = %of, error = %e.for_log(), "an item of the batch couldn't be saved");
+                e.to_string()
+            })
+        }))
+    }
+
+    /// Ends the batch, which then is in the history.
+    pub fn finish_batch(&self, cx: &gpui_kit::App) -> Option<Task<Result<(), String>>> {
+        let database = self.database.clone()?;
+        Some(cx.background_executor().spawn(async move {
+            let now = Timestamp::now().as_millisecond();
+            let finished = database.call(move |conn| batches::finish(conn, now));
+            finished.map_err(|e| {
+                let e = StorageError::from(e);
+                tracing::error!(error = %e.for_log(), "the batch couldn't be ended");
+                format!("The batch couldn't be ended: {e}")
+            })
+        }))
+    }
+
+    /// The batches that have ended, the newest first and no more than `most`.
+    pub fn past_batches(
+        &self,
+        most: usize,
+        cx: &gpui_kit::App,
+    ) -> Option<Task<Result<Vec<Past>, String>>> {
+        let database = self.database.clone()?;
+        Some(cx.background_executor().spawn(async move {
+            let past = database.call(move |conn| batches::history(conn, most));
+            past.map_err(|e| {
+                let e = StorageError::from(e);
+                tracing::error!(error = %e.for_log(), "the past batches couldn't be read");
+                format!("The past batches couldn't be read: {e}")
+            })
+        }))
+    }
+
+    /// Reads the library again, and keeps the list's place.
+    pub fn read_again(&mut self, cx: &mut Context<TableState<Self>>) {
+        self.keep_place = true;
+        self.load(cx);
     }
 
     /// The answer that was kept for a barcode, if it is of the service that would be asked. Another

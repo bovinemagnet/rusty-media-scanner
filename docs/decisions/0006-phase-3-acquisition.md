@@ -223,9 +223,34 @@ Shown by 7 tests of the domain crate, 12 of the storage crate and 18 in the app'
 
 **Not tried:** any real request, a real USB scanner, VoiceOver, and a batch written by a running MyMediaScanner. The committed snapshots have three queue items, none with JSON, so the JSON in the tests is written from its mapper's source and its own tests.
 
+### Slice 9: saving a batch (2026-12-26)
+
+Choices made while building it:
+
+1. **An item is saved in one transaction with everything about it:** the item, its series, their `sync_log` entries, and the batch row's status `saved`. So whatever stops the app, an item is either in the library and marked, or neither. MyMediaScanner stores the marks once the whole save is over, so if it is stopped before that, the next save adds the same items again. (This was found by reading its code, not by running it.)
+2. **What is saved stays so.** The batch in memory is written whole, so an older copy could reach the database after a save. `batches::store` therefore never changes or deletes a row that is `saved`, and `batches::save` looks at the stored row, not at the copy. Undo and redo forget their steps about a saved item; the others keep theirs.
+3. **One writer, in turns** (`Batch::go_on`): end a discarded batch, else store what changed, else save the next item, else end a batch that is all saved. Items are saved one at a time, so "Stop" and closing the window wait for one item, not for the batch.
+4. **The library is looked in again before each item is saved,** by barcode, and by title and year. What is there by now becomes a duplicate, with no question in between; "Keep" and another save add it all the same. MyMediaScanner asks about each before it saves any, and one "no" cancels the whole save. Of two items in a batch with the same title and year, the second waits in this way, because the first is in the library by then; they may be two editions. That something was kept isn't stored, so after a restart it is checked once more.
+5. **A failure stops the save** and names the item. That stays on the screen while more is scanned, until the next save or the next batch. The ones before it are saved, the others wait. A full disk or a damaged file would fail for the rest too.
+6. **The button says where the items go** ("Save 2 items to your wishlist"). It follows "Save to", the same two buttons as for a single scan, and one choice holds for the whole save. MyMediaScanner saves a batch as owned whatever was chosen.
+7. **A batch ends when all of it is saved,** or when it is discarded, which asks first. MyMediaScanner ends one only as "Save all" runs, so one whose leftovers were removed afterwards stays open there. If the app is stopped between the last item and the end, the end is made up for at the next start.
+8. **A scan is never lost to the end of a batch.** One that comes while a save runs joins the batch; one that comes while it ends, or right after "Discard the batch", begins the next.
+9. **What is written is what MyMediaScanner writes:** "Unknown" for a missing title, and the row's own barcode type.
+10. **The history is read-only,** twenty batches at a time. How many were saved is counted from the items, because MyMediaScanner calls some batches completed that weren't all saved (the committed snapshot has one). A status that this app doesn't know is shown as it is.
+
+MyMediaScanner can also save one row by itself; here only all that is ready is saved together. An item that nobody knows can still only be removed. To fill it in by hand, scan it with the batch switched off.
+
+If the batch can't be stored during a save, the save stops after the item in hand and says how far it came.
+
+Shown by 2 new tests of the domain crate, 7 of the storage crate and 15 in the app's, and by `check_batch` in the real window, whose second run now saves, discards and reads the history. They were written first, except the few that the mutations led to. Among them, a save is stopped, and the window closed, at each item in turn, and a scan comes at each step of a batch's end; then the items and their log entries are counted.
+
+39 mutations of the rules were tried: 31 were caught at once and 5 after a test was added. The other 3 showed code that wasn't needed, which has gone. They also led to two faults: when the batch couldn't be stored during a save, nothing said what had been saved, and the collection didn't show it; and a batch that was all saved came back as unfinished work. Reading the code again showed a third: a scan right after "Discard the batch" could be lost with it. A last review found that the button didn't say where the items go, and that the next scan took the report of a failure away. Each now has a test that failed before.
+
+**Not tried:** a batch with real answers, a real USB scanner, VoiceOver, a save that is cut off by a power failure (the tests stop the app's own work at each step, and make each write fail in turn), and a batch saved here and then opened in MyMediaScanner.
+
 ## For the owner to decide
 
-Slices 1 to 4, 7 and 8 were built without them; slice 2 took the cautious side of the first two, and slice 8 the proposal of the fourth.
+Slices 1 to 4 and 7 to 9 were built without them; slice 2 took the cautious side of the first two, and slice 8 the proposal of the fourth.
 
 1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. And one switch for all the services, or one for each? Slice 4 has one. Before slice 2.
 2. **The repository's address in requests** (decision 6)? The repository is public, but its address contains the owner's account name. The alternative is the app's name alone, which MusicBrainz may slow down or refuse. Before slice 2.

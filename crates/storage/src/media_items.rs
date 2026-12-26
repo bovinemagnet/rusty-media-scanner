@@ -1,6 +1,6 @@
 //! Media item repository: each mutation and its `sync_log` entry commit together.
 
-use rusqlite::{Connection, OptionalExtension, ToSql, params};
+use rusqlite::{Connection, OptionalExtension, ToSql, Transaction, params};
 use scanner_domain::barcode;
 use scanner_domain::catalogue::{MediaSummary, MediaType, one_decimal};
 use scanner_domain::lookup::Found;
@@ -89,12 +89,25 @@ fn insert(
     wishlist: bool,
     now_ms: i64,
 ) -> rusqlite::Result<String> {
+    let tx = conn.transaction()?;
+    let id = insert_in(&tx, item, found, wishlist, now_ms)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+/// [`insert`] as a part of a transaction that does more.
+pub(crate) fn insert_in(
+    tx: &Transaction,
+    item: &NewMediaItem,
+    found: Option<&Found>,
+    wishlist: bool,
+    now_ms: i64,
+) -> rusqlite::Result<String> {
     let id = uuid::Uuid::now_v7().to_string();
     let list = |texts: &[String]| serde_json::to_string(texts).expect("texts are always JSON");
-    let tx = conn.transaction()?;
     let series = match found.map(|found| (&found.series_id, &found.series_name)) {
         Some((Some(external_id), Some(name))) if !name.is_empty() => {
-            Some(series(&tx, external_id, name, &item.media_type, now_ms)?)
+            Some(series(tx, external_id, name, &item.media_type, now_ms)?)
         }
         _ => None,
     };
@@ -113,8 +126,7 @@ fn insert(
             found.and_then(|found| found.critic_source.as_ref()),
         ],
     )?;
-    record_change(&tx, Entity::MediaItem, &id, Operation::Insert, now_ms)?;
-    tx.commit()?;
+    record_change(tx, Entity::MediaItem, &id, Operation::Insert, now_ms)?;
     Ok(id)
 }
 

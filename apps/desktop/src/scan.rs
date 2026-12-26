@@ -692,6 +692,7 @@ impl Scan {
 
     fn save_to(&mut self, wishlist: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.wishlist = wishlist;
+        self.batch.update(cx, |batch, _| batch.wishlist = wishlist);
         window.focus(&self.focus_handle(cx), cx);
         cx.notify();
     }
@@ -914,22 +915,19 @@ impl Render for Scan {
                 )
                 .children(answer)
                 .children(online)
-                .when(!is_batch, |screen| {
-                    let places = [(0usize, "Collection"), (1, "Wishlist")];
-                    screen.child(
-                        h_flex()
-                            .gap_1()
-                            .child(Label::new("Save to").text_sm())
-                            .children(places.map(|(ix, label)| {
-                                let wishlist = ix == 1;
-                                choice(("save-to", ix), label, self.wishlist == wishlist).on_click(
-                                    cx.listener(move |scan, _, window, cx| {
-                                        scan.save_to(wishlist, window, cx);
-                                    }),
-                                )
-                            })),
-                    )
-                })
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(Label::new("Save to").text_sm())
+                        .children([(0usize, "Collection"), (1, "Wishlist")].map(|(ix, label)| {
+                            let wishlist = ix == 1;
+                            choice(("save-to", ix), label, self.wishlist == wishlist).on_click(
+                                cx.listener(move |scan, _, window, cx| {
+                                    scan.save_to(wishlist, window, cx);
+                                }),
+                            )
+                        })),
+                )
                 .child(
                     v_flex()
                         .w_full()
