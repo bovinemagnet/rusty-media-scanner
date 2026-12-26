@@ -9,6 +9,7 @@ use crate::{
     organised,
     remembered::{Brightness, Remembered},
     scan::{self, Scan, Scanned, TurnedLookups},
+    tags::Tags,
 };
 #[cfg(feature = "measure")]
 #[path = "measure.rs"]
@@ -809,9 +810,15 @@ impl CatalogueApp {
                 .when(!demo && item.is_some(), |heading| {
                     heading.child(
                         h_flex()
+                            .flex_wrap()
                             .gap_2()
                             .child(Button::new("edit-item").small().label("Edit").on_click(
                                 cx.listener(|this, _, window, cx| this.edit_item(window, cx)),
+                            ))
+                            .child(Button::new("edit-tags").small().label("Tags").on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.open_tags(window, cx);
+                                }),
                             ))
                             .child(Button::new("delete-item").small().label("Delete").on_click(
                                 cx.listener(|this, _, window, cx| {
@@ -2470,6 +2477,34 @@ impl CatalogueApp {
         });
     }
 
+    /// The tags of the selected item, and all the others to choose from.
+    fn open_tags(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Tags>> {
+        let id = self.selected_id(cx)?;
+        let tags = cx.new(|cx| Tags::new(self.table.clone(), id, window, cx));
+        let shown = tags.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let enter = shown.clone();
+            dialog
+                .title(Label::new("Tags").id("tags-title"))
+                .child(shown.clone())
+                .footer(
+                    h_flex().key_context(DIALOG_BUTTONS).justify_end().child(
+                        Button::new("tags-done")
+                            .primary()
+                            .label("Done")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+                )
+                // Enter belongs to the fields, and never closes the dialog.
+                .on_ok(move |_, window, cx| {
+                    enter.update(cx, |tags, cx| tags.enter(window, cx));
+                    false
+                })
+        });
+        tags.update(cx, |tags, cx| tags.focus(window, cx));
+        Some(tags)
+    }
+
     /// The deleted items, each with a way back. Deleting for good comes with P4.4.
     fn open_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_write_failure(cx);
@@ -3004,8 +3039,8 @@ mod tests {
     use gpui_kit::component::ActiveTheme as _;
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
     use gpui_kit::{
-        AppContext, Entity, ScrollDelta, TestAppContext, WindowHandle, base, point, px, size,
-        test::TestWindowExt,
+        AppContext, Entity, ScrollDelta, SharedString, TestAppContext, WindowHandle, base, point,
+        px, size, test::TestWindowExt,
     };
     use scanner_domain::lookup::Trouble;
     use scanner_integrations::service::Reply;
@@ -5656,6 +5691,300 @@ mod tests {
         let one = height("med-film-1", cx);
         let two = height("med-book-1", cx);
         assert!(two > one * 1.9, "{one:?} {two:?}");
+    }
+
+    /// The Tags dialog of an imported library's film, which has "favourite ⭐".
+    fn tags_of_the_film(
+        cx: &mut TestAppContext,
+        data: &std::path::Path,
+    ) -> WindowHandle<base::Root> {
+        let (handle, app) = mount_source(cx, Source::Library(data.to_path_buf()));
+        cx.run_until_parked();
+        turn(cx, handle, |_, cx| select(&app, "med-film-1", cx));
+        turn(cx, handle, |window, cx| window.click("edit-tags", cx));
+        turn(cx, handle, |_, _| {});
+        handle
+    }
+
+    fn tag(what: &str, id: &str) -> SharedString {
+        format!("tag-{what}-{id}").into()
+    }
+
+    /// The live tags of the film, by name.
+    fn tags_stored(data: &std::path::Path) -> String {
+        let sql = "SELECT group_concat(name, '|') FROM (SELECT t.name FROM media_item_tags i
+                   JOIN tags t ON t.id = i.tag_id AND t.deleted = 0
+                   WHERE i.media_item_id = 'med-film-1' AND i.deleted = 0 ORDER BY t.name)";
+        stored(data, sql).remove(0)
+    }
+
+    #[gpui_kit::test]
+    fn tags_are_switched_on_and_off_and_new_ones_added(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let handle = tags_of_the_film(cx, &data);
+        turn(cx, handle, |window, cx| {
+            let (fav, watch) = (tag("on", "tag-fav"), tag("on", "tag-watch"));
+            assert_eq!(window.find("new-tag").focused(), Some(true));
+            assert_eq!(window.find(fav.clone()).checked(), Some(true));
+            assert_eq!(
+                window.find(fav.clone()).label(),
+                Some("favourite ⭐, on 2 items")
+            );
+            assert_eq!(window.find(watch.clone()).checked(), Some(false));
+            assert_eq!(
+                window.find(watch.clone()).label(),
+                Some("to-watch, on 1 item")
+            );
+            assert!(window.try_find(tag("on", "tag-old")).is_none(), "deleted");
+            window.click(watch, cx);
+        });
+        assert_eq!(tags_stored(&data), "favourite ⭐|to-watch");
+        turn(cx, handle, |window, cx| {
+            let watch = tag("on", "tag-watch");
+            assert_eq!(window.find(watch.clone()).checked(), Some(true));
+            assert_eq!(window.find(watch).label(), Some("to-watch, on 2 items"));
+            assert_eq!(value(window, "detail-Tags"), "favourite ⭐, to-watch");
+            window.click(tag("on", "tag-fav"), cx);
+        });
+        assert_eq!(tags_stored(&data), "to-watch");
+        // Enter adds, and so does the button. The field is ready for the next.
+        turn(cx, handle, |window, cx| {
+            window.click("new-tag", cx);
+            window.input("  Gift ", cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "new-tag"), "");
+            assert_eq!(window.find("new-tag").focused(), Some(true));
+            window.press("enter", cx);
+            window.input("   ", cx);
+            window.click("add-tag", cx);
+        });
+        assert_eq!(tags_stored(&data), "Gift|to-watch", "nothing adds nothing");
+        turn(cx, handle, |window, cx| {
+            replace(window, "new-tag", "favourite ⭐", cx);
+            window.click("add-tag", cx);
+        });
+        assert_eq!(tags_stored(&data), "Gift|favourite ⭐|to-watch");
+        turn(cx, handle, |window, cx| window.click("tags-done", cx));
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("new-tag").is_none());
+            assert_eq!(value(window, "detail-Tags"), "favourite ⭐, Gift, to-watch");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_tag_is_renamed_and_deleted_after_a_question(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let handle = tags_of_the_film(cx, &data);
+        let name = "SELECT name FROM tags WHERE id = 'tag-fav'";
+        turn(cx, handle, |window, cx| {
+            window.click(tag("rename", "tag-fav"), cx)
+        });
+        let rename = |text: &str, cx: &mut TestAppContext| {
+            turn(cx, handle, |window, cx| {
+                replace(window, "tag-name", text, cx);
+                window.press("enter", cx);
+            });
+            turn(cx, handle, |_, _| {});
+        };
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("tag-name").focused(), Some(true));
+            assert_eq!(value(window, "tag-name"), "favourite ⭐");
+        });
+        for (text, said) in [
+            ("to-watch", "Another tag has that name."),
+            (
+                "retired",
+                "A deleted tag has that name. Add a tag with the name to bring that one back.",
+            ),
+            (" ", "Enter a name for the tag."),
+        ] {
+            rename(text, cx);
+            turn(cx, handle, |window, _| {
+                assert_eq!(window.find("tags-error").label(), Some(said));
+                assert!(window.try_find("tag-name").is_some(), "to be corrected");
+            });
+            assert_eq!(stored(&data, name), ["favourite ⭐"]);
+        }
+        rename("Best", cx);
+        assert_eq!(stored(&data, name), ["Best"]);
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("tags-error").is_none());
+            assert!(window.try_find("tag-name").is_none());
+            assert_eq!(window.find("new-tag").focused(), Some(true));
+            assert_eq!(value(window, "detail-Tags"), "Best");
+            window.click(tag("delete", "tag-fav"), cx);
+        });
+        let deleted = "SELECT CAST(deleted AS TEXT) FROM tags WHERE id = 'tag-fav'";
+        turn(cx, handle, |window, cx| {
+            let said = "Delete “Best”? It is taken off 2 items.";
+            assert_eq!(window.find("tag-question").label(), Some(said));
+            // The question has the focus, so that a second Space or Enter answers nothing.
+            window.press("space", cx);
+            window.press("enter", cx);
+            window.click("tag-keep", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("tag-question").is_none());
+            assert_eq!(stored(&data, deleted), ["0"]);
+            window.click(tag("delete", "tag-fav"), cx);
+        });
+        turn(cx, handle, |window, cx| window.click("tag-delete-yes", cx));
+        assert_eq!(stored(&data, deleted), ["1"]);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find(tag("on", "tag-fav")).is_none());
+            assert!(window.try_find("detail-Tags").is_none());
+            assert_eq!(window.find("new-tag").focused(), Some(true));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn enter_while_composing_adds_no_tag(cx: &mut TestAppContext) {
+        use gpui_kit::{ElementInputHandler, test::TestInput};
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |_, cx| select(&app, "med-film-1", cx));
+        let mut field = None;
+        turn(cx, handle, |window, cx| {
+            let tags = app.update(cx, |app, cx| app.open_tags(window, cx));
+            field = Some(tags.unwrap().read(cx).name.clone());
+        });
+        let field = field.unwrap();
+        turn(cx, handle, |window, cx| {
+            let bounds = window.find("new-tag").bounds();
+            TestInput::new(ElementInputHandler::new(bounds, field.clone()), window)
+                .compose_text(None, "せん", None, cx);
+            assert!(field.read(cx).is_composing());
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("new-tag").is_some(), "still open");
+        });
+        assert_eq!(tags_stored(&data), "favourite ⭐");
+    }
+
+    #[gpui_kit::test]
+    fn a_tag_that_cannot_be_saved_says_so_and_the_log_has_no_names(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log WHEN NEW.operation <> 'update'
+             BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+        );
+        let (log, _guard) = crate::logging::tests::capture();
+        let handle = tags_of_the_film(cx, &data);
+        turn(cx, handle, |window, cx| {
+            window.input("Hunter", cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            let said = window.find("tags-error").label().unwrap().to_string();
+            assert!(said.starts_with("The tag couldn't be saved: "), "{said}");
+            assert_eq!(value(window, "new-tag"), "Hunter", "nothing typed is lost");
+            window.click(tag("rename", "tag-fav"), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            replace(window, "tag-name", "Hunters", cx);
+            window.click("tag-save", cx);
+        });
+        turn(cx, handle, |_, _| {});
+        assert_eq!(tags_stored(&data), "Hunters");
+        let lines = log.own_lines();
+        let lines: Vec<_> = lines.iter().filter(|line| line.contains(" tag")).collect();
+        assert_eq!(
+            lines,
+            [
+                "ERROR rusty_media_scanner::collection_table: a tag couldn't be saved change=add item=med-film-1 error=SQLite error 1811 (constraint failed)",
+                "INFO rusty_media_scanner::collection_table: a tag was saved change=rename tag=tag-fav",
+            ]
+        );
+        assert!(!log.text().contains("Hunter"));
+    }
+
+    #[gpui_kit::test]
+    fn tags_work_from_the_keyboard_in_a_small_window_at_large_text(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
+             INSERT INTO tags (id, name, updated_at)
+             SELECT 't' || i, printf('A tag with a rather long name, number %02d', i), 1 FROM n",
+        );
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        turn(cx, handle, |_, cx| select(&app, "med-film-1", cx));
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "edit-tags", cx);
+            window.press("space", cx);
+        });
+        turn(cx, handle, |_, _| {});
+        turn(cx, handle, |window, cx| {
+            tab_to(window, tag("on", "tag-watch"), cx)
+        });
+        turn(cx, handle, |window, cx| {
+            let row = window.find(tag("on", "tag-watch"));
+            let done = window.find("tags-done");
+            assert!(row.visible() && row.bounds().bottom() <= done.bounds().top());
+            assert!(done.visible() && done.bounds().bottom() <= px(500.));
+            for what in ["rename", "delete"] {
+                let button = window.find(tag(what, "tag-watch"));
+                assert!(button.visible(), "{what}");
+                assert!(button.bounds().right() <= px(800.), "{what}");
+            }
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            let row = window.find(tag("on", "tag-watch"));
+            assert_eq!(row.checked(), Some(true));
+            assert_eq!(row.focused(), Some(true), "it keeps the focus");
+            window.press("enter", cx);
+        });
+        assert_eq!(
+            tags_stored(&data),
+            "favourite ⭐",
+            "Enter switched it off again"
+        );
+        turn(cx, handle, |window, cx| {
+            tab_to(window, tag("delete", "tag-watch"), cx);
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("tag-keep").focused(), Some(true));
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, cx| window.press("escape", cx));
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("tags-done").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_has_no_tags(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.press("down", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("detail-title").is_some());
+            assert!(window.try_find("edit-tags").is_none());
+        });
     }
 
     #[gpui_kit::test]

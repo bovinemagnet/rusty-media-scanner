@@ -218,6 +218,35 @@ LIBRARY_STEPS = [
     ("wait 300", None),
     ("find id:detail-Condition", {"value": "Near Mint", "visible": True}),
     ("screenshot {shots}/lent.png", None),
+    # Its tags, at the size of CI's display.
+    ("resize 1024 700", None),
+    ("wait 400", None),
+    ("scroll id:detail-panel 0 900", None),
+    ("wait 300", None),
+    ("click id:edit-tags", None),
+    ("wait 600", None),
+    ("find id:new-tag", {"focused": True}),
+    ("find id:tag-on-tag-fav", {"role": "button", "label": "favourite ⭐, on 2 items", "checked": True}),
+    ("find id:tag-on-tag-watch", {"label": "to-watch, on 1 item", "checked": False}),
+    ("type Gift for Zoë", None),
+    ("key enter", None),
+    ("wait 800", None),
+    ("find id:new-tag", {"value": "", "focused": True}),
+    ("click id:tag-on-tag-watch", None),
+    ("wait 800", None),
+    ("find id:tag-on-tag-watch", {"checked": True}),
+    ("click id:tag-on-tag-fav", None),
+    ("wait 800", None),
+    ("screenshot {shots}/tags.png", None),
+    ("click id:tag-delete-tag-watch", None),
+    ("wait 300", None),
+    ("find id:tag-question", {"role": "alert", "label": "Delete “to-watch”? It is taken off 2 items."}),
+    ("screenshot {shots}/tag-question.png", None),
+    ("click id:tag-keep", None),
+    ("wait 300", None),
+    ("click id:tags-done", None),
+    ("wait 600", None),
+    ("find id:detail-Tags", {"value": "Gift for Zoë, to-watch"}),
     ("quit", None),
 ]
 # The app started again on the same folder.
@@ -664,11 +693,14 @@ def check_log(data, added):
         "item edited item=med-dvd-legacy",
         f"item added item={added}",
         f"item rated item={added}",
+        "a tag was saved change=add item=med-film-1",
+        "a tag was saved change=assign tag=tag-watch item=med-film-1",
+        "a tag was saved change=remove tag=tag-fav item=med-film-1",
         "log file started",
         "library opened items=6 trash=2",
     ]
     failures = [] if events == expected else [f"log: expected {expected}, got {events}"]
-    return failures + [f"the log holds {private!r}" for private in ("Fixture", "Edited", "Solaris", str(data), str(Path.home())) if private in text]
+    return failures + [f"the log holds {private!r}" for private in ("Fixture", "Edited", "Solaris", "Gift", str(data), str(Path.home())) if private in text]
 
 
 def check_library():
@@ -699,8 +731,10 @@ def check_library():
         added = stored[0][0] if stored else None
         if [row[1:] for row in stored] != [("film", "Blu-ray", '{"resolution":"1080p"}', "MANUAL-")]:
             reopened.append(f"the added item is stored as {stored}")
+        [(gift,)] = rows("SELECT id FROM tags WHERE name = 'Gift for Zoë'") or [(None,)]
         expected = [("med-dvd-legacy", "delete"), ("med-game-1", "delete"), ("med-dvd-legacy", "update"),
-                    ("med-dvd-legacy", "update"), (added, "insert"), (added, "update")]
+                    ("med-dvd-legacy", "update"), (added, "insert"), (added, "update"),
+                    (gift, "insert"), (f"med-film-1|{gift}", "insert"), ("med-film-1|tag-watch", "insert"), ("med-film-1|tag-fav", "delete")]
         if changes != expected:
             reopened.append(f"sync_log after the changes: expected {expected}, got {changes}")
         reopened += check_log(data, added)

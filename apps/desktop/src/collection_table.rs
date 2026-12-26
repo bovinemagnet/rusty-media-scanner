@@ -23,6 +23,7 @@ use scanner_domain::catalogue::{
 use scanner_domain::lookup::{self, Found};
 use scanner_storage::batches::{Past, Saving};
 use scanner_storage::media_items::Missing;
+use scanner_storage::tags::{self, Renamed, Tag};
 use scanner_storage::{
     BackupOptions, BarcodeMatch, Cancel, DataDir, Database, ItemDetails, ItemMetadata,
     MediaItemRow, Recovery, SharedClose, StorageError, backup_to_with, barcode_cache, batches,
@@ -85,6 +86,43 @@ impl Change {
         match self {
             Change::Add { scanned, .. } => !scanned.as_ref().is_some_and(|scan| scan.wishlist),
             _ => false,
+        }
+    }
+}
+
+/// A change to the tags, by ID. Each is logged for sync as MyMediaScanner logs it.
+#[derive(Debug)]
+pub enum TagChange {
+    /// Makes a tag, unless there is one with the name, and puts it on the item.
+    Add {
+        name: String,
+        item: String,
+    },
+    Assign {
+        tag: String,
+        item: String,
+    },
+    Remove {
+        tag: String,
+        item: String,
+    },
+    Rename {
+        tag: String,
+        name: String,
+    },
+    Delete(String),
+}
+
+impl TagChange {
+    /// What it does, to which tag and which item, for the log. Never a name.
+    fn said(&self) -> (&'static str, Option<String>, Option<String>) {
+        let some = |id: &String| Some(id.clone());
+        match self {
+            TagChange::Add { item, .. } => ("add", None, some(item)),
+            TagChange::Assign { tag, item } => ("assign", some(tag), some(item)),
+            TagChange::Remove { tag, item } => ("remove", some(tag), some(item)),
+            TagChange::Rename { tag, .. } => ("rename", some(tag), None),
+            TagChange::Delete(tag) => ("delete", some(tag), None),
         }
     }
 }
@@ -690,6 +728,97 @@ impl CollectionRows {
         });
         cx.notify();
         saving
+    }
+
+    /// Every tag, and whether this item has it, or why they couldn't be read.
+    pub fn tags(
+        &self,
+        item: String,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Result<Vec<Tag>, String>> {
+        let Some(database) = self.database.clone() else {
+            return Task::ready(Ok(Vec::new()));
+        };
+        cx.background_executor().spawn(async move {
+            let read = database.call(move |conn| tags::list(conn, &item));
+            read.map_err(|e| {
+                let e = StorageError::from(e);
+                tracing::error!(error = %e.for_log(), "the tags couldn't be read");
+                format!("The tags couldn't be read: {e}")
+            })
+        })
+    }
+
+    /// Writes a change to the tags in the background, then reads the library again. The answer is
+    /// why it couldn't be done, for whoever asked: it isn't a `write_failure`.
+    pub fn change_tag(
+        &mut self,
+        change: TagChange,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Result<(), String>> {
+        let Some(database) = self.database.clone() else {
+            return Task::ready(Err("No library is open.".into()));
+        };
+        let now = Timestamp::now().as_millisecond();
+        let work = cx.background_executor().spawn(async move {
+            let (what, tag, item) = change.said();
+            let saved = database.call(move |conn| -> Result<Result<(), String>, StorageError> {
+                // An item that has the tag already, or a tag that is gone already, is as it was wished.
+                Ok(match change {
+                    TagChange::Add { name, item } => {
+                        let added = tags::add(conn, &name, &item, now)?;
+                        added.map(|_| ()).ok_or(format!("The item couldn't be tagged: {GONE}"))
+                    }
+                    TagChange::Assign { tag, item } => {
+                        tags::assign(conn, &tag, &item, now)?;
+                        Ok(())
+                    }
+                    TagChange::Remove { tag, item } => {
+                        tags::remove(conn, &tag, &item, now)?;
+                        Ok(())
+                    }
+                    TagChange::Rename { tag, name } => match tags::rename(conn, &tag, &name, now)? {
+                        Renamed::Done => Ok(()),
+                        Renamed::Taken => Err("Another tag has that name.".into()),
+                        Renamed::TakenByDeleted => Err("A deleted tag has that name. Add a tag with the name to bring that one back.".into()),
+                        Renamed::Gone => Err(format!("The tag couldn't be renamed: {GONE}")),
+                    },
+                    TagChange::Delete(tag) => {
+                        tags::delete(conn, &tag, now)?;
+                        Ok(())
+                    }
+                })
+            });
+            let (tag, item) = (
+                tag.map(tracing::field::display),
+                item.map(tracing::field::display),
+            );
+            match saved {
+                Ok(Ok(())) => {
+                    tracing::info!(change = %what, tag, item, "a tag was saved");
+                    Ok(())
+                }
+                Ok(Err(message)) => {
+                    tracing::warn!(change = %what, tag, item, "a tag wasn't saved");
+                    Err(message)
+                }
+                Err(e) => {
+                    let error = e.for_log();
+                    tracing::error!(change = %what, tag, item, %error, "a tag couldn't be saved");
+                    Err(format!("The tag couldn't be saved: {e}"))
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let saved = work.await;
+            if saved.is_ok() {
+                let _ = this.update(cx, |table, cx| {
+                    table.delegate_mut().keep_place = true;
+                    table.delegate_mut().load(cx);
+                });
+            }
+            saved
+        })
     }
 
     /// Holds the database as a task still using it would.
