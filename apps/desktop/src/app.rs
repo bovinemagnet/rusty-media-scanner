@@ -9540,7 +9540,7 @@ mod tests {
             replace(window, "form-year", "2002", cx);
             window.click("form-save", cx);
         });
-        turn(cx, handle, |window, cx| {
+        turn(cx, handle, |window, _| {
             assert!(
                 window.try_find("form-duplicate").is_some(),
                 "asked about 2002 too"
