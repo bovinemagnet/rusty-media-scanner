@@ -321,7 +321,7 @@ The online services. Its dependencies point inward to the domain crate.
 `Services` holds the services and routes by `scanner_domain::lookup::Source`, and `scanner_integrations::kept(source, json)` reads a kept answer.
 `Services::cover` finds a `Coverless` item's cover, and returns an address only for a cover that the service says it has; `Found::cover_url` for music is a guess, as in MyMediaScanner, and isn't used for this.
 `Services::by_title(source, title, stop)` searches by title. `Candidate::found` holds a book whole, so choosing one makes no second request.
-Requests to MusicBrainz are at least 1.1 seconds apart, and so are requests to Open Library, within its limit of one a second for a program without a contact in its User-Agent. A busy MusicBrainz or Open Library (429 or 503) is left alone for as long as it says, up to 15 minutes, or 10 seconds if it doesn't say. An answer must be complete within 20 seconds.
+Requests to MusicBrainz are at least 1.1 seconds apart, and so are requests to Open Library, within its limit of one a second for a program without a contact in its User-Agent. A busy MusicBrainz or Open Library (429 or 503) is left alone for as long as it says, up to 15 minutes, or 10 seconds if it doesn't say. `Service::get` asks again after a 503, up to three times, if the rest is no more than five seconds, because an overloaded MusicBrainz refuses many requests in this way. It never asks again after a 429, which means that the app asked too often. An answer must be complete within 20 seconds.
 
 `rusty-media-scanner` (`apps/desktop`)::
 The GPUI composition root and user interface.

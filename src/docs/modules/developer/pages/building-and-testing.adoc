@@ -263,7 +263,21 @@ Every command is a separate process that opens the data directory through `DataD
 === Online lookup tests
 
 `cargo test -p scanner-integrations` runs on made-up answers and never uses the network.
-The lookup has been tested on made-up answers only: no real request has been made to MusicBrainz, Open Library or UPCitemdb yet.
+The automated tests of the lookup run on made-up answers only.
+
+A manual check asks the real services, to see that they still answer as the crate expects:
+
+[source,sh]
+----
+cargo test -p scanner-integrations --test live -- --ignored --nocapture
+----
+
+Its tests are ignored, so it is never run by default or in CI.
+It uses the network and makes a few requests to MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb, and prints the answers to be read.
+UPCitemdb allows 100 requests a day.
+MusicBrainz can be busy at times; try again later.
+
+On 2026-12-26 the four services were asked a few times in this way, through the app's own code but not from the window.
 
 === Real-window checks
 
