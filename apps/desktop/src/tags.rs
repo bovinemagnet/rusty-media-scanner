@@ -29,13 +29,12 @@ pub struct Tags {
     /// The field for a new tag.
     pub name: Entity<InputState>,
     /// The tag that is being renamed, or that the question is about.
-    open: Option<Open>,
+    pub open: Option<Open>,
     error: Option<SharedString>,
-    saving: bool,
     task: Option<Task<()>>,
 }
 
-enum Open {
+pub enum Open {
     Rename(String, Entity<InputState>),
     /// Takes the focus with the question, so that no key that was on its way answers it.
     Delete(String, FocusHandle),
@@ -55,7 +54,6 @@ impl Tags {
             name: cx.new(|cx| InputState::new(window, cx).placeholder("New tag")),
             open: None,
             error: None,
-            saving: false,
             task: None,
         };
         tags.read(cx);
@@ -117,11 +115,8 @@ impl Tags {
         self.change(TagChange::Rename { tag, name }, window, cx);
     }
 
+    /// Doing the same again changes nothing, so a second press needs no guard.
     fn change(&mut self, change: TagChange, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
-            return;
-        }
-        self.saving = true;
         let is_new = matches!(change, TagChange::Add { .. });
         let closes = matches!(change, TagChange::Rename { .. } | TagChange::Delete(_));
         let table = self.table.clone();
@@ -130,7 +125,6 @@ impl Tags {
             let saved = saving.await;
             let failure = saved.as_ref().err().cloned();
             let shown = this.update_in(cx, |this, window, cx| {
-                this.saving = false;
                 this.error = saved.err().map(Into::into);
                 if this.error.is_none() && is_new {
                     (this.name).update(cx, |name, cx| name.set_value("", window, cx));

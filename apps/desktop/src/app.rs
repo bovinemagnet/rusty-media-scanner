@@ -3036,6 +3036,7 @@ mod tests {
     use crate::collection_table::{Change, Source};
     use crate::covers;
     use crate::remembered::{Brightness, Remembered};
+    use crate::tags::Open;
     use gpui_kit::component::ActiveTheme as _;
     use gpui_kit::component::table::{ColumnSort, TableDelegate};
     use gpui_kit::{
@@ -5843,31 +5844,110 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn enter_while_composing_adds_no_tag(cx: &mut TestAppContext) {
+    fn enter_while_composing_saves_no_tag(cx: &mut TestAppContext) {
         use gpui_kit::{ElementInputHandler, test::TestInput};
         let tmp = imported_library();
         let data = tmp.path().join("data");
         let (handle, app) = mount_source(cx, Source::Library(data.clone()));
         cx.run_until_parked();
         turn(cx, handle, |_, cx| select(&app, "med-film-1", cx));
-        let mut field = None;
+        let mut tags = None;
         turn(cx, handle, |window, cx| {
-            let tags = app.update(cx, |app, cx| app.open_tags(window, cx));
-            field = Some(tags.unwrap().read(cx).name.clone());
+            tags = app.update(cx, |app, cx| app.open_tags(window, cx));
         });
-        let field = field.unwrap();
+        let tags = tags.unwrap();
+        for id in ["new-tag", "tag-name"] {
+            if id == "tag-name" {
+                turn(cx, handle, |window, cx| {
+                    window.click(tag("rename", "tag-fav"), cx)
+                });
+            }
+            turn(cx, handle, |window, cx| {
+                let field = match &tags.read(cx).open {
+                    Some(Open::Rename(_, name)) => name.clone(),
+                    _ => tags.read(cx).name.clone(),
+                };
+                let bounds = window.find(id).bounds();
+                TestInput::new(ElementInputHandler::new(bounds, field.clone()), window)
+                    .compose_text(None, "せん", None, cx);
+                assert!(field.read(cx).is_composing());
+                window.press("enter", cx);
+            });
+            cx.executor().advance_clock(SECOND);
+            turn(cx, handle, |window, _| {
+                assert!(window.try_find(id).is_some(), "{id} is still open");
+            });
+            assert_eq!(tags_stored(&data), "favourite ⭐", "{id}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn two_quick_clicks_change_two_tags_and_the_list_keeps_its_place(cx: &mut TestAppContext) {
+        let tmp = long_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "INSERT INTO tags (id, name, updated_at) VALUES ('a', 'A', 1), ('b', 'B', 1)",
+        );
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
         turn(cx, handle, |window, cx| {
-            let bounds = window.find("new-tag").bounds();
-            TestInput::new(ElementInputHandler::new(bounds, field.clone()), window)
-                .compose_text(None, "せん", None, cx);
-            assert!(field.read(cx).is_composing());
-            window.press("enter", cx);
+            window.click("search", cx);
+            app.update(cx, |app, cx| {
+                app.table
+                    .update(cx, |table, cx| table.set_selected_row(200, cx))
+            });
+            window.press("down", cx);
+        });
+        turn(cx, handle, |window, cx| window.press("up", cx));
+        let seen = |cx: &mut TestAppContext| {
+            cx.update(|cx| app.read(cx).table.read(cx).visible_range().rows().clone())
+        };
+        let before = seen(cx);
+        turn(cx, handle, |window, cx| window.click("edit-tags", cx));
+        turn(cx, handle, |window, cx| {
+            window.click(tag("on", "a"), cx);
+            window.click(tag("on", "b"), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            for id in ["a", "b"] {
+                assert_eq!(window.find(tag("on", id)).checked(), Some(true), "{id}");
+            }
+            window.click(tag("on", "a"), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "detail-Tags"), "B");
+            window.click(tag("delete", "a"), cx);
+        });
+        turn(cx, handle, |window, _| {
+            let said = "Delete “A”? No item has it.";
+            assert_eq!(window.find("tag-question").label(), Some(said));
+        });
+        assert!(before.contains(&200), "{before:?}");
+        assert_eq!(seen(cx), before);
+    }
+
+    #[gpui_kit::test]
+    fn a_tag_that_fails_after_the_dialog_is_closed_is_said_in_the_window(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let handle = tags_of_the_film(cx, &data);
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+             BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+        );
+        turn(cx, handle, |window, cx| {
+            window.click(tag("on", "tag-watch"), cx);
+            window.click("tags-done", cx);
+            window.render_frame(cx);
         });
         cx.executor().advance_clock(SECOND);
         turn(cx, handle, |window, _| {
-            assert!(window.try_find("new-tag").is_some(), "still open");
+            assert!(window.try_find("tags-done").is_none());
+            let said = label(window, "write-error").unwrap_or_default();
+            assert!(said.starts_with("The tag couldn't be saved: "), "{said}");
         });
-        assert_eq!(tags_stored(&data), "favourite ⭐");
     }
 
     #[gpui_kit::test]
