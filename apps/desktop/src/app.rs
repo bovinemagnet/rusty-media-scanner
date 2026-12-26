@@ -1,5 +1,6 @@
 use crate::{
     backup::{self, Backup},
+    batch::Settled,
     collection_grid::{self, CollectionGrid},
     collection_table::{Change, CollectionRows, Failure, Source, trashed_label},
     covers::{self, Covers, Viewer, Wanted},
@@ -283,14 +284,19 @@ impl CatalogueApp {
         });
         let grid = cx.new(|cx| CollectionGrid::new(table.clone(), covers.clone(), cx));
         let scan = cx.new(|cx| Scan::new(table.clone(), window, cx));
-        scan.update(cx, |scan, _| {
-            scan.set_online(remembered.settings.look_up_online)
+        scan.update(cx, |scan, cx| {
+            scan.set_online(remembered.settings.look_up_online, cx)
         });
         let lookups_turned = cx.subscribe(&scan, |app, _, turned: &TurnedLookups, cx| {
             app.remembered.update(cx, |remembered, cx| {
                 remembered.keep_lookups(turned.0, cx);
             });
         });
+        let batch = scan.read(cx).batch.clone();
+        let batch_stored =
+            cx.subscribe_in(&batch, window, |app, _, stored: &Settled, window, cx| {
+                app.leave(stored.failed, window, cx);
+            });
         let scan_events = cx.subscribe_in(&scan, window, |app, _, event: &Scanned, window, cx| {
             app.clear_write_failure(cx);
             app.open_form(None, Some(event.clone()), window, cx);
@@ -350,7 +356,7 @@ impl CatalogueApp {
         window.on_window_should_close(cx, {
             let this = this.clone();
             move |window, cx| {
-                this.update(cx, |app, _| app.may_close(window))
+                this.update(cx, |app, cx| app.may_close(window, cx))
                     .unwrap_or(true)
             }
         });
@@ -362,7 +368,7 @@ impl CatalogueApp {
                 let _ = handle.update(cx, |_, window, cx| {
                     // The app quits with its last window (`main`).
                     if this
-                        .update(cx, |app, _| app.may_close(window))
+                        .update(cx, |app, cx| app.may_close(window, cx))
                         .unwrap_or(true)
                     {
                         window.remove_window();
@@ -411,6 +417,7 @@ impl CatalogueApp {
             detail_width,
             _subscriptions: vec![
                 scan_events,
+                batch_stored,
                 lookups_turned,
                 appearance,
                 search_events,
@@ -1571,11 +1578,25 @@ impl CatalogueApp {
     }
 
     /// Whether the window can close now. A backup being saved is cancelled first, so that no
-    /// unfinished file is left, and the window closes once that has stopped.
-    fn may_close(&mut self, window: &mut Window) -> bool {
-        self.leaving = matches!(self.backup, Some(Backup::Saving(_)));
+    /// unfinished file is left, and the last scans of a batch are stored. The window closes once both
+    /// are done.
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.leaving = self.must_wait(cx);
         self.cancel_backup(window);
         !self.leaving
+    }
+
+    fn must_wait(&self, cx: &gpui_kit::App) -> bool {
+        matches!(self.backup, Some(Backup::Saving(_)))
+            || self.scan.read(cx).batch.read(cx).is_storing()
+    }
+
+    /// Closes a window that waited to, unless something `failed`: that is still to be read.
+    fn leave(&mut self, failed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaving &= !failed;
+        if self.leaving && !self.must_wait(cx) {
+            window.remove_window();
+        }
     }
 
     fn set_backup(&mut self, backup: Option<Backup>, window: &mut Window) {
@@ -1621,19 +1642,16 @@ impl CatalogueApp {
         });
         cx.spawn_in(window, async move |this, cx| {
             let saved = saving.await;
-            let _ = this.update_in(cx, |app, window, _| {
+            let _ = this.update_in(cx, |app, window, cx| {
                 let state = match saved {
                     // A cancel that came too late: the file is there, so say so.
                     Ok(()) => Backup::Saved(place),
                     Err(scanner_storage::StorageError::Cancelled) => Backup::Cancelled,
                     Err(e) => Backup::Failed(backup::failure(&e)),
                 };
-                // One that failed is still to be read.
                 let failed = matches!(state, Backup::Failed(_));
                 app.set_backup(Some(state), window);
-                if std::mem::take(&mut app.leaving) && !failed {
-                    window.remove_window();
-                }
+                app.leave(failed, window, cx);
             });
         })
         .detach();
@@ -8210,7 +8228,7 @@ mod tests {
             cx.update_window(handle.into(), |_, window, cx| {
                 app.update(cx, |app, cx| app.save_backup(to, window, cx));
                 window.render_frame(cx);
-                let kept = app.update(cx, |app, _| !app.may_close(window));
+                let kept = app.update(cx, |app, cx| !app.may_close(window, cx));
                 assert!(kept, "the backup is still being saved");
                 window.render_frame(cx);
                 assert_eq!(
@@ -8257,7 +8275,7 @@ mod tests {
         std::fs::write(&taken, "mine").unwrap();
         cx.update_window(handle.into(), |_, window, cx| {
             app.update(cx, |app, cx| app.save_backup(taken, window, cx));
-            app.update(cx, |app, _| app.may_close(window));
+            app.update(cx, |app, cx| app.may_close(window, cx));
         })
         .unwrap();
         cx.run_until_parked();
@@ -8830,11 +8848,12 @@ mod tests {
         let list = asked.clone();
         cx.update(|cx| {
             let scan = app.read(cx).scan.clone();
-            scan.update(cx, |scan, _| {
-                scan.answer_with(std::sync::Arc::new(move |address| {
+            scan.update(cx, |scan, cx| {
+                let ask = std::sync::Arc::new(move |address: &str| {
                     list.lock().unwrap().push(address.into());
                     reply(address)
-                }))
+                });
+                scan.answer_with(ask, cx)
             });
         });
         asked
@@ -9932,7 +9951,7 @@ mod tests {
         });
         turn(cx, handle, |_, cx| {
             app.update(cx, |app, cx| {
-                app.scan.update(cx, |scan, _| scan.set_online(false));
+                app.scan.update(cx, |scan, cx| scan.set_online(false, cx));
                 app.table
                     .update(cx, |table, cx| table.delegate_mut().load(cx));
             });
@@ -10689,5 +10708,605 @@ mod tests {
             assert!(window.try_find("scan-answer").is_none());
             assert_eq!(value(window, "scan-field"), "せん");
         });
+    }
+
+    /// A library with its Scan screen open, where scans go into a batch.
+    fn batching(
+        cx: &mut TestAppContext,
+        data: &std::path::Path,
+    ) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
+        let (handle, app) = scanning(cx, data);
+        turn(cx, handle, |window, cx| window.click("batch-mode", cx));
+        (handle, app)
+    }
+
+    /// What the batch shows, in the order it was scanned, once the field is seen to be ready.
+    fn batch(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) -> Vec<String> {
+        answered(cx, handle);
+        let mut said = Vec::new();
+        turn(cx, handle, |window, _| {
+            said.extend((0usize..).map_while(|ix| {
+                let item = window.try_find(("batch-item", ix))?;
+                item.label().map(String::from)
+            }));
+        });
+        said
+    }
+
+    fn batch_status(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) -> String {
+        let mut said = String::new();
+        turn(cx, handle, |window, _| {
+            said = label(window, "batch-status").unwrap_or_default();
+        });
+        said
+    }
+
+    const BATCH: &str =
+        "SELECT group_concat(barcode || ' ' || status, ', ') FROM (SELECT batch_queue_items.* FROM
+         batch_queue_items JOIN batch_sessions ON session_id = batch_sessions.id
+         WHERE batch_sessions.status = 'active' ORDER BY sort_order)";
+
+    #[gpui_kit::test]
+    fn scans_go_into_the_batch_one_after_another(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = batching(cx, &data);
+        let asked = answer_lookups(cx, &app, one_release);
+        assert_eq!(batch(cx, handle), [""; 0]);
+        scan(cx, handle, "4006381333931");
+        assert_eq!(
+            answered(cx, handle),
+            "4006381333931 was added to the batch."
+        );
+        // The scanner sent it twice.
+        scan(cx, handle, "4006381333931");
+        scan(cx, handle, "5012345678900");
+        scan(cx, handle, "rubbish");
+        assert!(answered(cx, handle).contains("isn't a barcode"));
+        cx.executor().advance_clock(SECOND);
+        scan(cx, handle, "04006381333931");
+        assert_eq!(
+            answered(cx, handle),
+            "04006381333931 was added to the batch, which has it already."
+        );
+        assert_eq!(
+            batch(cx, handle),
+            [
+                "4006381333931 · Not looked up",
+                "5012345678900 · Already in your library, or scanned twice",
+                "04006381333931 · Already in the batch",
+            ]
+        );
+        assert_eq!(
+            batch_status(cx, handle),
+            "3 in the batch: 2 duplicates, 1 without details."
+        );
+        assert_eq!(
+            stored(&data, BATCH),
+            ["4006381333931 notFound, 5012345678900 duplicate, 04006381333931 duplicate"]
+        );
+        assert!(asked.lock().unwrap().is_empty(), "looking up is off");
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("scan-add").is_none(), "one at a time");
+            let (first, last) = (
+                window.find(("batch-item", 0usize)),
+                window.find(("batch-item", 2usize)),
+            );
+            assert!(
+                last.bounds().top() < first.bounds().top(),
+                "the newest is on top"
+            );
+        });
+        turn(cx, handle, |window, cx| window.click("batch-mode", cx));
+        cx.executor().advance_clock(SECOND);
+        scan(cx, handle, "4006381333931");
+        assert_eq!(
+            answered(cx, handle),
+            "4006381333931 isn't in your collection."
+        );
+        assert_eq!(batch(cx, handle), [""; 0]);
+        turn(cx, handle, |window, _| {
+            assert_eq!(value(window, "batch-waiting"), "3 items wait in the batch.");
+        });
+        assert_eq!(
+            stored(&data, BATCH)[0].matches(',').count(),
+            2,
+            "it is as it was"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_batch_is_there_after_a_restart(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = batching(cx, &data);
+        answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        scan(cx, handle, "tt0133093");
+        let shown = [
+            "Made-up Album · A Band · 2001 · CD · A Label · 4006381333931 · Ready to save",
+            "tt0133093 · Not looked up",
+        ];
+        assert_eq!(batch(cx, handle), shown);
+
+        let mut again = cx.clone();
+        let (handle, app) = scanning(&mut again, &data);
+        let asked = answer_lookups(&mut again, &app, one_release);
+        assert_eq!(batch(&mut again, handle), shown);
+        turn(&mut again, handle, |window, _| {
+            assert_eq!(window.find("batch-mode").checked(), Some(true));
+            assert_eq!(window.find("batch-undo").disabled(), Some(true));
+        });
+        scan(&mut again, handle, "5012345678900");
+        assert_eq!(batch(&mut again, handle).len(), 3);
+        assert!(asked.lock().unwrap().is_empty());
+        assert_eq!(
+            stored(&data, BATCH),
+            ["4006381333931 confirmed, tt0133093 notFound, 5012345678900 duplicate"]
+        );
+    }
+
+    /// A barcode that ends with 1 has one release, with 2 two, and any other none.
+    fn by_last_digit(address: &str) -> Result<Reply, Trouble> {
+        if address.contains("/release/?") {
+            match address
+                .split("barcode%3A")
+                .nth(1)
+                .and_then(|code| code.split('&').next())
+            {
+                Some(code) if code.ends_with('1') => one_release(address),
+                Some(code) if code.ends_with('2') => two_releases(address),
+                _ => reply(200, r#"{"releases":[]}"#),
+            }
+        } else if address.contains("/release/r-1") {
+            one_release(address)
+        } else {
+            two_releases(address)
+        }
+    }
+
+    /// Scans before anything that a scan starts has had the time to finish.
+    fn scan_fast(cx: &mut TestAppContext, handle: WindowHandle<base::Root>, codes: &[&str]) {
+        for code in codes {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.input(code, cx);
+                window.press("enter", cx);
+            })
+            .unwrap();
+        }
+    }
+
+    const FOUND: &str = "Made-up Album · A Band · 2001 · CD · A Label";
+
+    #[gpui_kit::test]
+    fn every_scan_of_a_batch_is_looked_up_however_fast_they_come(cx: &mut TestAppContext) {
+        let (log, _guard) = crate::logging::tests::capture();
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = batching(cx, &data);
+        let asked = answer_lookups(cx, &app, by_last_digit);
+        look_up_online(cx, handle);
+        scan_fast(
+            cx,
+            handle,
+            &[
+                "4006381333931",
+                "3333333333332",
+                "5555555555553",
+                "4444444444441",
+            ],
+        );
+        assert_eq!(
+            batch(cx, handle),
+            [
+                format!("{FOUND} · 4006381333931 · Ready to save"),
+                "3333333333332 · 2 possible matches. Choose yours.".into(),
+                "5555555555553 · MusicBrainz doesn't know it".into(),
+                format!("{FOUND} · 4444444444441 · Ready to save"),
+            ]
+        );
+        assert_eq!(
+            batch_status(cx, handle),
+            "4 in the batch: 2 ready to save, 1 to choose, 1 without details."
+        );
+        assert_eq!(
+            stored(&data, BATCH),
+            [
+                "4006381333931 confirmed, 3333333333332 conflict, 5555555555553 notFound, 4444444444441 confirmed"
+            ]
+        );
+        let searches = |asked: &Asked| {
+            let asked = asked.lock().unwrap();
+            asked.iter().filter(|a| a.contains("barcode%3A")).count()
+        };
+        assert_eq!(searches(&asked), 4);
+        // What was kept isn't asked for again.
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| {
+            window.click(("batch-remove", 0usize), cx);
+        });
+        scan(cx, handle, "4006381333931");
+        assert_eq!(
+            batch(cx, handle)[3],
+            format!("{FOUND} · 4006381333931 · Ready to save")
+        );
+        assert_eq!(searches(&asked), 4);
+        let log = log.own_lines().join("\n");
+        for private in ["4006381333931", "3333333333332", "Made-up", "A Band"] {
+            assert!(!log.contains(private), "{private} is in the log: {log}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn one_of_several_is_chosen_and_that_can_be_undone(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = batching(cx, &data);
+        let asked = answer_lookups(cx, &app, by_last_digit);
+        look_up_online(cx, handle);
+        scan(cx, handle, "3333333333332");
+        let waits = "3333333333332 · 2 possible matches. Choose yours.";
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find(("batch-match", 0usize)).is_none());
+            window.click(("batch-choose", 0usize), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            let label = |ix: usize| {
+                window
+                    .find(("batch-match", ix))
+                    .label()
+                    .unwrap()
+                    .to_string()
+            };
+            assert_eq!(
+                [label(0), label(1)],
+                ["Made-up Album · GB", "Made-up Album · JP"]
+            );
+            window.click(("batch-match", 1usize), cx);
+        });
+        let ready = "Made-up Album · 2002 · 3333333333332 · Ready to save";
+        assert_eq!(batch(cx, handle), [ready]);
+        turn(cx, handle, |window, _| {
+            assert!(
+                window.try_find(("batch-match", 0usize)).is_none(),
+                "it is done"
+            );
+        });
+        let metadata = "SELECT json_extract(metadata_json, '$.extraMetadata.musicbrainz_release_id'),
+            json_extract(metadata_json, '$.coverUrl') FROM batch_queue_items WHERE barcode = '3333333333332'";
+        assert_eq!(stored(&data, metadata), ["b", "https://example.com/b.jpg"]);
+        let so_far = asked.lock().unwrap().len();
+        for (button, shown, status) in [
+            ("batch-undo", vec![waits], "3333333333332 conflict"),
+            ("batch-redo", vec![ready], "3333333333332 confirmed"),
+            ("batch-undo", vec![waits], "3333333333332 conflict"),
+            ("batch-undo", vec![], "NULL"),
+            ("batch-redo", vec![waits], "3333333333332 conflict"),
+        ] {
+            turn(cx, handle, |window, cx| window.click(button, cx));
+            assert_eq!(batch(cx, handle), shown, "{button}");
+            assert_eq!(stored(&data, BATCH), [status], "{button}");
+        }
+        assert_eq!(asked.lock().unwrap().len(), so_far, "nobody is asked again");
+    }
+
+    #[gpui_kit::test]
+    fn a_duplicate_is_asked_about_only_once_it_is_kept(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = batching(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, |address| {
+            one_release(&address.replace("5012345678900", "1"))
+        });
+        look_up_online(cx, handle);
+        scan(cx, handle, "5012345678900");
+        assert!(asked.lock().unwrap().is_empty());
+        turn(cx, handle, |window, cx| {
+            window.click(("batch-keep", 0usize), cx)
+        });
+        let ready = format!("{FOUND} · 5012345678900 · Ready to save");
+        assert_eq!(batch(cx, handle), [&*ready]);
+        turn(cx, handle, |window, cx| window.click("batch-undo", cx));
+        assert_eq!(
+            batch(cx, handle),
+            ["5012345678900 · Already in your library, or scanned twice"]
+        );
+        turn(cx, handle, |window, cx| window.click("batch-redo", cx));
+        assert_eq!(batch(cx, handle), [&*ready], "with its answer");
+    }
+
+    #[gpui_kit::test]
+    fn an_item_that_is_removed_comes_back_with_undo(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = batching(cx, &data);
+        for code in ["4006381333931", "4006381333948", "4006381333955"] {
+            scan(cx, handle, code);
+        }
+        // With the keyboard, which leaves the focus on what it pressed.
+        turn(cx, handle, |window, cx| {
+            tab_to(window, ("batch-remove", 1usize), cx);
+            window.press("enter", cx);
+        });
+        let two = [
+            "4006381333931 · Not looked up",
+            "4006381333955 · Not looked up",
+        ];
+        assert_eq!(batch(cx, handle), two);
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "batch-undo", cx);
+            window.press("enter", cx);
+        });
+        assert_eq!(batch(cx, handle).len(), 3);
+        let all = "4006381333931 notFound, 4006381333948 notFound, 4006381333955 notFound";
+        assert_eq!(stored(&data, BATCH), [all]);
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "batch-redo", cx);
+            window.press("enter", cx);
+        });
+        assert_eq!(batch(cx, handle), two);
+    }
+
+    #[gpui_kit::test]
+    fn a_service_that_fails_is_not_asked_for_the_rest(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = batching(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, |_| Err(Trouble::Unreachable));
+        look_up_online(cx, handle);
+        scan_fast(cx, handle, &["4006381333931", "4444444444441"]);
+        let failed = "MusicBrainz couldn't be reached. Check the internet connection, then look it up again.";
+        assert_eq!(
+            batch(cx, handle),
+            [
+                format!("4006381333931 · {failed}"),
+                format!("4444444444441 · {failed}")
+            ]
+        );
+        assert_eq!(
+            asked.lock().unwrap().len(),
+            1,
+            "the other isn't asked about"
+        );
+        answer_lookups(cx, &app, by_last_digit);
+        turn(cx, handle, |window, cx| window.click("batch-look-up", cx));
+        assert_eq!(
+            batch(cx, handle),
+            [
+                format!("{FOUND} · 4006381333931 · Ready to save"),
+                format!("{FOUND} · 4444444444441 · Ready to save")
+            ]
+        );
+        turn(cx, handle, |window, _| {
+            assert!(
+                window.try_find("batch-look-up").is_none(),
+                "nothing is left"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_item_that_is_removed_or_a_switch_turned_off_ends_the_lookups(cx: &mut TestAppContext) {
+        for by_switch in [true, false] {
+            let tmp = imported_library();
+            let (handle, app) = batching(cx, &tmp.path().join("data"));
+            let asked = answer_lookups(cx, &app, by_last_digit);
+            look_up_online(cx, handle);
+            scan_fast(cx, handle, &["4006381333931", "4444444444441"]);
+            while asked.lock().unwrap().is_empty() {
+                assert!(cx.executor().tick(), "it was never asked");
+            }
+            turn(cx, handle, |window, cx| {
+                if by_switch {
+                    window.click("look-up-online", cx);
+                } else {
+                    window.click(("batch-remove", 0usize), cx);
+                }
+            });
+            let left = batch(cx, handle);
+            let asked = asked.lock().unwrap();
+            let of = |code: &str| asked.iter().filter(|a| a.contains(code)).count();
+            assert_eq!(of("4006381333931"), 1);
+            if by_switch {
+                assert_eq!(
+                    left,
+                    [
+                        "4006381333931 · Not looked up",
+                        "4444444444441 · Not looked up"
+                    ]
+                );
+                assert_eq!(of("4444444444441"), 0);
+            } else {
+                assert_eq!(left, [format!("{FOUND} · 4444444444441 · Ready to save")]);
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_batch_from_mymediascanner_goes_on_here(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            r#"INSERT INTO batch_queue_items
+               (id, session_id, barcode, barcode_type, status, scanned_at, metadata_json, scan_result_json, sort_order)
+               VALUES
+               ('q1', 'bs-active', '111', 'EAN-13', 'confirmed', 1, '{"title":"From Discogs","subtitle":"Someone","mediaType":"music","year":1999,"later":1,"sourceApis":["discogs"]}', NULL, 0),
+               ('q2', 'bs-active', '222', 'EAN-13', 'conflict', 2, NULL, '{"type":"multiMatch","barcode":"222","barcodeType":"EAN-13","candidates":[{"sourceApi":"discogs","sourceId":"9","title":"Option A"},{"sourceApi":"discogs","sourceId":"8","title":"Option B"}]}', 1),
+               ('q3', 'bs-active', '3333333333332', 'ean13', 'conflict', 3, NULL, '{"type":"multiMatch","barcode":"3333333333332","barcodeType":"ean13","candidates":[{"sourceApi":"musicbrainz","sourceId":"a","title":"One"},{"sourceApi":"musicbrainz","sourceId":"b","title":"Two"}]}', 2);"#,
+        );
+        let (handle, app) = scanning(cx, &data);
+        let asked = answer_lookups(cx, &app, by_last_digit);
+        assert_eq!(
+            batch(cx, handle),
+            [
+                "From Discogs · Someone · 1999 · 111 · Ready to save",
+                "222 · 2 possible matches, but this app can't ask discogs for them",
+                "3333333333332 · 2 possible matches. Choose yours.",
+            ]
+        );
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find(("batch-choose", 1usize)).is_none());
+        });
+        // Choosing asks the service, so not while that is off.
+        turn(cx, handle, |window, cx| {
+            window.click(("batch-choose", 2usize), cx)
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("batch-match", 1usize)).disabled(), Some(true));
+            window.click(("batch-match", 1usize), cx);
+        });
+        assert!(asked.lock().unwrap().is_empty());
+        look_up_online(cx, handle);
+        turn(cx, handle, |window, cx| {
+            window.click(("batch-match", 1usize), cx)
+        });
+        assert_eq!(
+            batch(cx, handle)[2],
+            "Made-up Album · 2002 · 3333333333332 · Ready to save"
+        );
+        let kept = "SELECT metadata_json FROM batch_queue_items WHERE id = 'q1'";
+        assert!(
+            stored(&data, kept)[0].contains(r#""later":1"#),
+            "nothing is lost"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_before_the_batch_was_read_joins_it(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = batching(cx, &data);
+        scan(cx, handle, "4006381333931");
+        let mut again = cx.clone();
+        let (handle, app) = mount_source(&mut again, Source::Library(data.clone()));
+        while !again.update(|cx| app.read(cx).can_scan(cx)) {
+            assert!(again.executor().tick(), "it never opened");
+        }
+        turn(&mut again, handle, |window, cx| {
+            window.click("open-scan", cx);
+            app.update(cx, |app, cx| {
+                app.scan.update(cx, |scan, cx| {
+                    scan.batch
+                        .update(cx, |batch, cx| batch.scan("4444444444441", cx))
+                });
+            });
+        });
+        assert_eq!(batch(&mut again, handle).len(), 2);
+        assert_eq!(
+            stored(&data, BATCH),
+            ["4006381333931 notFound, 4444444444441 notFound"]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_batch_that_cannot_be_read_takes_no_scans(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(&data, "ALTER TABLE batch_queue_items RENAME TO elsewhere");
+        let (handle, _) = batching(cx, &data);
+        scan(cx, handle, "4006381333931");
+        assert_eq!(
+            answered(cx, handle),
+            "4006381333931 wasn't added to the batch."
+        );
+        turn(cx, handle, |window, _| {
+            let said = label(window, "batch-error").unwrap();
+            assert!(said.starts_with("The batch couldn't be read: "), "{said}");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_batch_that_cannot_be_stored_says_so_until_it_is(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = batching(cx, &data);
+        in_library(
+            &data,
+            "CREATE TRIGGER no BEFORE INSERT ON batch_queue_items BEGIN SELECT raise(ABORT, 'no room'); END",
+        );
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, _| {
+            let said = label(window, "batch-error").unwrap();
+            assert!(said.starts_with("The batch couldn't be saved: "), "{said}");
+            assert!(said.contains("no room"), "{said}");
+        });
+        assert_eq!(
+            batch(cx, handle).len(),
+            1,
+            "it is still there to go on with"
+        );
+        in_library(&data, "DROP TRIGGER no");
+        scan(cx, handle, "4444444444441");
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("batch-error").is_none());
+        });
+        assert_eq!(
+            stored(&data, BATCH),
+            ["4006381333931 notFound, 4444444444441 notFound"]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_window_waits_for_the_last_scan_to_be_stored(cx: &mut TestAppContext) {
+        for in_backup in [false, true] {
+            let (tmp, data, _) = own_library();
+            let (handle, app) = batching(cx, &data);
+            cx.update_window(handle.into(), |_, window, cx| {
+                if in_backup {
+                    let to = tmp.path().join("b.sqlite");
+                    app.update(cx, |app, cx| app.save_backup(to, window, cx));
+                }
+            })
+            .unwrap();
+            scan_fast(cx, handle, &["4006381333931", "4444444444441"]);
+            assert!(!may_close(cx, handle), "the scans aren't stored yet");
+            cx.run_until_parked();
+            assert!(!is_open(cx, handle), "it closes once they are");
+            assert_eq!(
+                stored(&data, BATCH),
+                ["4006381333931 notFound, 4444444444441 notFound"]
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn another_library_brings_its_own_batch(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = batching(cx, &data);
+        scan(cx, handle, "4006381333931");
+        // A copy of the library as it is now, with one more in its batch.
+        let staged = data.join("work/another/library.sqlite");
+        std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        let to = staged.to_str().unwrap();
+        in_library(&data, &format!("VACUUM INTO '{to}'"));
+        scanner_storage::open(&staged)
+            .unwrap()
+            .execute_batch(
+                "UPDATE batch_queue_items SET barcode = '96385074' WHERE barcode = '4006381333931'",
+            )
+            .unwrap();
+        cx.update(|cx| {
+            let table = app.read(cx).table.clone();
+            table.update(cx, |table, cx| {
+                let swap = table
+                    .delegate_mut()
+                    .replace_library(staged, "done".into(), cx);
+                swap.detach();
+            });
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(SECOND);
+        cx.run_until_parked();
+        assert_eq!(batch(cx, handle), ["96385074 · Not looked up"]);
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("batch-undo").disabled(), Some(true));
+        });
+        scan(cx, handle, "4444444444441");
+        assert_eq!(
+            stored(&data, BATCH),
+            ["96385074 notFound, 4444444444441 notFound"]
+        );
     }
 }
