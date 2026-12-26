@@ -5,6 +5,7 @@ use scanner_domain::barcode;
 use scanner_domain::catalogue::{MediaSummary, MediaType, one_decimal};
 use scanner_domain::lookup::{Coverless, Found};
 
+use crate::organised::{self, Organised};
 use crate::sync_log::{Entity, Operation, logged_change, record_change};
 
 /// The fields a new item starts with; everything else takes the schema's defaults.
@@ -54,6 +55,7 @@ pub struct ItemDetails {
     pub rows: Vec<(&'static str, String)>,
     /// The services the metadata came from.
     pub sources: Vec<String>,
+    pub organised: Organised,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -334,7 +336,7 @@ pub fn rate(
 
 /// A live item's details, or `None` if there is no such item.
 pub fn details(conn: &Connection, id: &str) -> rusqlite::Result<Option<ItemDetails>> {
-    conn.query_row(
+    let details = conn.query_row(
         "SELECT user_rating, user_review, critic_score, critic_source, description, format,
                 publisher, year, barcode, barcode_type, genres, media_type, extra_metadata, source_apis
          FROM media_items WHERE id = ?1 AND deleted = 0",
@@ -369,10 +371,15 @@ pub fn details(conn: &Connection, id: &str) -> rusqlite::Result<Option<ItemDetai
                     .filter_map(|(label, value)| Some((label, value.filter(|v| !v.is_empty())?)))
                     .collect(),
                 sources: string_list(&r.get::<_, String>(13)?),
+                organised: Organised::default(),
             })
         },
-    )
-    .optional()
+    );
+    let Some(mut details) = details.optional()? else {
+        return Ok(None);
+    };
+    details.organised = organised::read(conn, id)?;
+    Ok(Some(details))
 }
 
 /// MyMediaScanner writes every score as out of 10, but IGDB's are out of 100 (`igdb_mapper.dart`

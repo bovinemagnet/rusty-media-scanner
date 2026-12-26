@@ -1,6 +1,6 @@
 # Phased implementation plan
 
-Date: 2026-12-17. Status: Phases 0 and 1 closed by the owner (2026-12-19), Phase 2 on 2026-12-26, Phase 3 on 2026-12-27; Phase 4 is next. Current position: [STATUS.md](../STATUS.md). This plan implements the [PRD](PRD.md) using the [architecture and migration plan](ARCHITECTURE.md) and [source inventory](SOURCE_AUDIT.md).
+Date: 2026-12-17. Status: Phases 0 and 1 closed by the owner (2026-12-19), Phase 2 on 2026-12-26, Phase 3 on 2026-12-27; Phase 4 is in progress. Current position: [STATUS.md](../STATUS.md). This plan implements the [PRD](PRD.md) using the [architecture and migration plan](ARCHITECTURE.md) and [source inventory](SOURCE_AUDIT.md).
 
 ## 1. Delivery strategy
 

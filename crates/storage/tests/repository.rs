@@ -1121,6 +1121,109 @@ fn details_read_as_mymediascanners_metadata_section() {
 }
 
 #[test]
+fn details_have_what_an_item_belongs_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = scanner_storage::open(&imported(dir.path())).unwrap();
+    let organised = |id: &str| media_items::details(&conn, id).unwrap().unwrap().organised;
+
+    // Without the tag that was taken off, though its row is still there.
+    let film = organised("med-film-1");
+    assert_eq!(film.tags, ["favourite ⭐"]);
+    assert_eq!(film.shelves, ["Fixture Shelf ✨"]);
+    assert_eq!(
+        film.location,
+        Some(vec![
+            "Fixture Living Room 🛋".to_string(),
+            "Fixture Shelf A".into()
+        ])
+    );
+    let series = film.series.unwrap();
+    assert_eq!(
+        (series.name.as_str(), series.position, series.total),
+        ("Fixture Saga", Some(1), Some(3))
+    );
+    assert_eq!(film.condition.as_deref(), Some("nearMint"));
+    assert_eq!(
+        (film.price_paid, film.current_value),
+        (Some(12.5), Some(15.0))
+    );
+    assert_eq!(film.retailer.as_deref(), Some("Fixture Shop"));
+    assert_eq!(film.acquired_at, Some(1_762_408_000_000));
+    assert_eq!(film.current_value_as_of, Some(1_764_913_600_000));
+    assert_eq!(film.loans.len(), 1);
+    let loan = &film.loans[0];
+    assert_eq!(loan.borrower.as_deref(), Some("Fixture Borrower"));
+    assert_eq!(
+        (loan.lent_at, loan.due_at, loan.returned_at),
+        (1_765_000_000_000, Some(1_766_209_600_000), None)
+    );
+
+    // Taken off its shelf, half read, and brought back.
+    let book = organised("med-book-1");
+    assert!(book.shelves.is_empty());
+    assert_eq!(
+        (book.progress_current, book.progress_total),
+        (Some(120), Some(300))
+    );
+    assert_eq!(book.progress_unit.as_deref(), Some("page"));
+    assert!(book.started_at.is_some() && book.completed_at.is_none());
+    assert_eq!(book.loans[0].borrower.as_deref(), Some("Zoë Ñandú"));
+    assert!(book.loans[0].returned_at.is_some());
+
+    // Nothing at all.
+    assert_eq!(organised("med-film-3"), Default::default());
+}
+
+#[test]
+fn details_leave_out_what_is_deleted_and_say_what_is_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = scanner_storage::open(&imported(dir.path())).unwrap();
+    let organised = || {
+        media_items::details(&conn, "med-film-1")
+            .unwrap()
+            .unwrap()
+            .organised
+    };
+    let run = |sql: &str| conn.execute_batch(sql).unwrap();
+
+    // Several are in the order that MyMediaScanner's lists have them.
+    run("INSERT INTO media_item_tags VALUES ('med-film-1', 'tag-old', 1, 0);
+         INSERT INTO tags (id, name, updated_at) VALUES ('tag-b', 'Gift', 1);
+         INSERT INTO media_item_tags VALUES ('med-film-1', 'tag-b', 1, 0);
+         INSERT INTO shelf_items VALUES ('shelf-old', 'med-film-1', 0, 1, 0);
+         INSERT INTO shelves (id, name, sort_order, updated_at) VALUES ('shelf-0', 'Zed', -1, 1);
+         INSERT INTO shelf_items VALUES ('shelf-0', 'med-film-1', 0, 1, 0);
+         INSERT INTO loans (id, media_item_id, borrower_id, lent_at, updated_at, deleted)
+             VALUES ('loan-gone', 'med-film-1', 'bor-1', 9, 9, 1);
+         INSERT INTO loans (id, media_item_id, borrower_id, lent_at, returned_at, updated_at)
+             VALUES ('loan-later', 'med-film-1', 'no-such-borrower', 1766000000000, 1766000000001, 9);");
+    let film = organised();
+    assert_eq!(film.tags, ["favourite ⭐", "Gift"], "a deleted tag is gone");
+    assert_eq!(film.shelves, ["Zed", "Fixture Shelf ✨"]);
+    let borrowers: Vec<_> = film.loans.iter().map(|l| l.borrower.as_deref()).collect();
+    assert_eq!(
+        borrowers,
+        [None, Some("Fixture Borrower")],
+        "the latest first"
+    );
+
+    // A deleted borrower or location is still named. A deleted series isn't.
+    run(
+        "UPDATE borrowers SET deleted = 1; UPDATE locations SET deleted = 1; UPDATE series SET deleted = 1;",
+    );
+    let film = organised();
+    assert_eq!(film.loans[1].borrower.as_deref(), Some("Fixture Borrower"));
+    assert_eq!(film.location.unwrap().len(), 2);
+    assert_eq!(film.series, None);
+
+    // A circle ends, and a location that isn't there is an empty path.
+    run("UPDATE locations SET parent_id = 'loc-shelf' WHERE id = 'loc-root'");
+    assert_eq!(organised().location.unwrap().len(), 2);
+    run("UPDATE media_items SET location_id = 'no-such-place' WHERE id = 'med-film-1'");
+    assert_eq!(organised().location, Some(Vec::new()));
+}
+
+#[test]
 fn a_barcode_finds_every_live_item_that_has_it_however_it_was_written() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();

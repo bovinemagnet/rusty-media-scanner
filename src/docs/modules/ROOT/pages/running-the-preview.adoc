@@ -253,7 +253,13 @@ The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…"
 ** *Critic score:* shown as, for example, "87.0/100 fixture". A score above 10 is out of 100, and any other is out of 10.
 ** The sections are YOUR REVIEW, DESCRIPTION, DETAILS and SOURCES.
 ** DETAILS lists Format, Publisher, Year, Barcode with its type, and Genres. Film and TV add Director and Runtime. Music adds Artist and Label. Books add Author, Pages and ISBN.
-** Tags, purchase, value, location, progress and lending come in Phase 4.
+** Up to four more headings come between DESCRIPTION and DETAILS, and show what the item belongs to. Empty lines and headings are left out.
+*** ORGANISED: Tags, Shelves, Location as a path such as "Living room › Shelf A", and Series.
+*** PURCHASE: Condition, Price paid, Retailer, Acquired and Value. Amounts have no currency, because none is stored.
+*** PROGRESS: Reached.
+*** LENDING: Lent to and Before. A loan is overdue once the day it is due has passed. MyMediaScanner calls it overdue on that day already.
+** A deleted tag, shelf, series or loan isn't shown. A deleted location or borrower is still named.
+** These four headings are read only for now. Later parts of Phase 4 let you change them, except for Series and Value, which come from a lookup.
 ** A rating writes only the rating and its update time, and is logged for sync as an update. Rating the same value again writes nothing. The item stays selected.
 ** Tab reaches the stars and "Clear", and kbd:[Enter] or kbd:[Space] presses them. The panel scrolls the focused control into view.
 ** If the details cannot be read or a rating cannot be saved, the panel says so.

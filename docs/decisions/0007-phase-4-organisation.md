@@ -6,7 +6,7 @@ Status: **proposed**. Date: 2026-12-27. Author: Paul Snow.
 
 Phase 4 (P4.1–P4.6 in the [implementation plan](../IMPLEMENTATION_PLAN.md)) lets a user organise a collection, record what was paid and how far they have got, lend things out, tidy up, and bring lists in and out. It covers F07 and F08, and the local parts of F09 and F10.
 
-This record is a plan; nothing in it is built. It was written from MyMediaScanner's source at the audited commit (`456c25d`), read only. What was changed there since is named where it matters.
+This record is a plan; [Built](#built) says how far it has got. It was written from MyMediaScanner's source at the audited commit (`456c25d`), read only. What was changed there since is named where it matters.
 
 What Phase 4 starts from:
 - The library already has the tables for tags, shelves, locations, series, borrowers and loans, and an import brings their rows across. The window shows none of them.
@@ -48,6 +48,7 @@ Found while reading. Each is a rule here instead:
 8. **Rows without an ISBN or an IMDb ID aren't compared with the library,** so the same file imported twice adds them twice. They are stored with a made-up barcode, `import:<source>:<row>`, that would be enough to tell.
 9. **No notification is ever shown.** The app asks for permission, but nothing calls the function that shows one. See question 6.
 10. **Nothing in the window takes an item off a shelf or deletes a tag,** though the code for both is there. Here both have a button.
+11. **A loan is overdue on the very day it is due,** because that day is stored as its first minute. Here it is overdue once the day has passed, where the user is.
 
 ## Proposed decisions
 
@@ -69,7 +70,7 @@ One pull request each, with `main` as its base, tests first.
 | 3. Shelves | The list, create, rename, delete; add, remove, and reorder by keys and by dragging | Order kept across a restart; positions without gaps; the log (question 1) |
 | 4. Locations | The tree, create, rename, move, delete; an item's location | No circle; what is below a deleted one; a deep tree |
 | 5. Series | The list with owned of how many, and a series' items in order | The wishlist isn't counted; no total known |
-| 6. Tracking (P4.2) | Condition, price, shop, dates, value and progress; the wishlist and "Mark owned" | A price that isn't a number changes nothing; progress past the total; dates across time zones |
+| 6. Tracking (P4.2) | Condition, price, shop, dates and progress; the wishlist and "Mark owned". What an item is worth today is only shown: it comes from Discogs or PriceCharting, which need keys (Phase 5) | A price that isn't a number changes nothing; progress past the total; dates across time zones |
 | 7. Lending (P4.3) | Borrowers, lend, due date, return, history, overdue, a filter for what is lent | A second loan refused; a loan that becomes overdue while the window is open; restart |
 | 8. Tidying (P4.4) | Find duplicates; delete forever | Tags, shelves and loans of what is trashed or deleted; the full-text index after a real delete; 100,000 items |
 | 9. Export (P4.5) | CSV and JSON | Byte for byte as MyMediaScanner's; quotes, line breaks, formulas |
@@ -79,6 +80,22 @@ One pull request each, with `main` as its base, tests first.
 | 13. Evidence | The exit gate's table and the list of what is missing | |
 
 Slice 8 is where the full-text index first sees a real `DELETE`: until now items were only marked.
+
+## Built
+
+### Slice 1: see it (2026-12-27)
+
+The detail panel shows an item's tags, shelves, location, series, purchase, progress and loans, between the description and the details. It changes nothing. Empty lines and headings are left out, so an item that has none of it looks as before.
+
+- `scanner_storage::organised` reads it with the other details, in the background. `organised.rs` in the app puts it into words, as a pure function of what was read, the time and the time zone.
+- **What is deleted:** a tag, shelf, series or loan is left out. A location or borrower is still named, because the item or the loan still says so. MyMediaScanner does the same for a location, but calls such a borrower "Unknown".
+- **What is damaged:** a location that isn't there is "No longer in your library". Locations that contain each other end where the circle closes; MyMediaScanner would follow them for ever. Two loans at once are both shown.
+- **Money has no currency,** because none is stored. MyMediaScanner puts the sign of the computer's region before it.
+- Also shown, and not on MyMediaScanner's page for an item: its shelves and its series.
+
+**Shown by** two storage tests on the populated snapshot, five tests of the words, a window test and the real window. Of 16 deliberate faults, 15 were caught, and one showed a gap in a test, which is closed.
+
+**Not tried:** VoiceOver on the new lines, and a library that was used for years.
 
 ## For the owner to decide
 
