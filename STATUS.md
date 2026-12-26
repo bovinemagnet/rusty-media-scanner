@@ -79,7 +79,7 @@ Implement the Flutter-to-Rust/GPUI port described in `docs/PRD.md` and `docs/IMP
    - **Slice 10 (missing covers) is built for music and books (2026-12-26, branch `phase3/missing-covers`):** for one item from its details, or for all from "Covers…", with progress and Stop. Only an address that the service listed is taken, only if it is certainly of that item, and only where there still is no cover.
    - **Slice 6a (UPCitemdb) is built (2026-12-26, branch `phase3/upcitemdb`):** what MusicBrainz or Open Library doesn't know is asked of UPCitemdb, on its plan that needs no key. It is the first source for films, TV and games.
    - **Slice 11 (evidence) is begun (2026-12-26, branch `phase3/exit-evidence`, PR #93):** the plan has the exit gate's table, under Phase 3, and the list of what MyMediaScanner's scanning has and this doesn't. Two gaps found on the way are closed: saving one item of a batch, and keys for its undo and redo.
-   - **Next: the owner's answers.** Slice 5 (keys, and Google Books) and the rest of slice 6 (TMDB, Discogs) wait for questions 3 and 7, the first real request for question 2, and the exit gate for a real USB scanner (question 6). Question 8 is whether UPCitemdb may stay. "Look up as" waits for nobody, but matters most once TMDB is there.
+   - **Next: the owner's answers.** Slice 5 (keys, and Google Books) waits for questions 3 and 7, the rest of slice 6 for question 3 and for the terms of TMDB (question 9) and Discogs (question 10), the first real request for question 2, and the exit gate for a real USB scanner (question 6). Question 8 is whether UPCitemdb may stay. "Look up as" waits for nobody, but matters most once TMDB is there.
 
 ## Phase 0 exit checklist (closed 2026-12-19)
 

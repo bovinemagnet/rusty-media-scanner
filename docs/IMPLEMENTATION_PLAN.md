@@ -195,15 +195,15 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 | Offline operation (N07) | Lookups and covers are off until turned on, and everything else works without them; the real window runs with no way out | Done |
 | Live smoke test | None | **Open:** waits for question 2 |
 | F04 | Slice 1 | Done but for the real scanner |
-| F05 | MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb; title search; where an answer is from; the cache | **Partly:** TMDB, Discogs and Google Books wait for questions 3 and 7 |
+| F05 | MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb; title search; where an answer is from; the cache | **Partly:** TMDB, Discogs and Google Books wait for questions 3, 7, 9 and 10 |
 | F06 | Duplicates against the library and the batch, undo and redo, restart, partial save, history (slices 8, 9 and 11) | Done |
 
 **What MyMediaScanner's scanning has and this doesn't yet** (compared by reading its screens at the audited commit):
 
 | Missing | When |
 | --- | --- |
-| TMDB: a film's or series' own title, year, cast and cover, an IMDb ID, and its choices | Slice 6, after question 3 |
-| Discogs, for music that MusicBrainz doesn't have | Slice 6, after question 3 |
+| TMDB: a film's or series' own title, year, cast and cover, an IMDb ID, and its choices | Slice 6, after questions 3 and 9 |
+| Discogs, for music that MusicBrainz doesn't have | Slice 6, after questions 3 and 10 |
 | Google Books, before Open Library | Slice 5, after question 7 |
 | A screen for the services' keys | Slice 5, after question 3 |
 | "Look up as", which switches CD, DVD/Blu-ray, TV, book and game on and off for a lookup, and its ISBN mode, which takes any barcode for a book's. Here the barcode's own shape decides | Not planned yet. It matters most once TMDB is there |

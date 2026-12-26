@@ -312,7 +312,16 @@ Slices 1 to 4, 6a and 7 to 10 were built without them; slice 2 took the cautious
 6. **A USB scanner to test with.** The exit gate needs one real scanner tried by hand.
 7. **Google Books only with a key.** Its documentation asks for one, and for "powered by Google" and a link beside the results. Proposed, and how the slices above are now ordered: Open Library alone in slice 4, and Google Books in slice 5. The alternative is to ask without a key, as MyMediaScanner does. Before slice 5.
 8. **UPCitemdb without a key?** Its trial plan is meant for trying it out, and its terms don't say whether an app that is given to others may use it. It is a company, and gets the barcodes that MusicBrainz and Open Library don't know. The covers it names are on shops' own websites, which are contacted when covers are shown. If you have already turned lookups on in your own library, it is included from then on, without asking again. Without it, those find nothing until there are keys. Built in slice 6a, and easy to take out. Before a release.
+9. **TMDB's terms** (read 2026-12-26). They ask for three things:
+   - its logo, and a notice that it doesn't endorse the app, in an "About" or "Credits" place. This app has none yet;
+   - no commercial use without an agreement;
+   - nothing from it cached for longer than six months. The library keeps a title, a description and a cover's address for good, as MyMediaScanner's does. The terms don't say whether that counts as caching.
+
+   Is TMDB wanted on these terms, and may what is saved from it stay? Before TMDB in slice 6.
+10. **Discogs' terms.** Its documentation and terms refuse to be read automatically (2026-12-26), so its limits, how a key is sent and what may be kept aren't known here. They have to be read by the owner in a browser, and what they say put here. Before Discogs in slice 6.
 
 ## Open
+
+- What TMDB's documentation says for slice 6 (read 2026-12-26): a key can be sent as a Bearer token, which keeps it out of the address. The limit is about 40 requests a second, and 429 is to be respected; whether it says for how long isn't stated. A wrong key gives 401. What a search for an unknown IMDb ID gives isn't stated.
 
 - Each service's current terms, limits and addresses are checked when its slice starts, not taken from MyMediaScanner. In particular, UPCitemdb is asked at its trial address there, even with a key.
