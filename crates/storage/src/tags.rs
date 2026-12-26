@@ -52,7 +52,7 @@ pub fn list(conn: &Connection, item: &str) -> rusqlite::Result<Vec<Tag>> {
 
 /// Puts the tag with this name on an item, and makes it first if there is none. A deleted tag with
 /// the name comes back, without the items it was on. Returns the tag's ID, or `None` (and makes
-/// nothing) if the item is gone.
+/// nothing) if the item is gone. The caller refuses an empty name, here and for `rename`.
 pub fn add(
     conn: &mut Connection,
     name: &str,
@@ -68,7 +68,7 @@ pub fn add(
     let id = match named(&tx, name)? {
         Some((id, false)) => id,
         Some((id, true)) => {
-            bring_back(&tx, &id, now_ms)?;
+            bring_back(&tx, &id, item, now_ms)?;
             id
         }
         None => {
@@ -161,14 +161,15 @@ fn named(tx: &Transaction, name: &str) -> rusqlite::Result<Option<(String, bool)
     .optional()
 }
 
-/// Deleting a tag left it on its items, so it is taken off them first.
-fn bring_back(tx: &Transaction, tag: &str, now_ms: i64) -> rusqlite::Result<()> {
+/// Deleting a tag left it on its items, so it is taken off them first. `item` is about to have it, and
+/// keeps it: another device couldn't tell which came last of a removal and an assignment at one time.
+fn bring_back(tx: &Transaction, tag: &str, item: &str, now_ms: i64) -> rusqlite::Result<()> {
     let items: Vec<String> = tx
         .prepare(
             "SELECT media_item_id FROM media_item_tags
-             WHERE tag_id = ?1 AND deleted = 0 ORDER BY media_item_id",
+             WHERE tag_id = ?1 AND media_item_id <> ?2 AND deleted = 0 ORDER BY media_item_id",
         )?
-        .query_map([tag], |r| r.get(0))?
+        .query_map([tag, item], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     for item in items {
         remove_in(tx, tag, &item, now_ms)?;

@@ -186,6 +186,20 @@ fn a_deleted_tag_comes_back_without_the_items_it_was_on() {
 }
 
 #[test]
+fn a_tag_brought_back_for_an_item_that_had_it_just_stays_there() {
+    let (_tmp, mut conn) = library();
+    tags::delete(&mut conn, "tag-fav", NOW).unwrap();
+    conn.execute("DELETE FROM sync_log", []).unwrap();
+    tags::add(&mut conn, "favourite ⭐", "med-film-1", NOW).unwrap();
+    assert_eq!(on(&conn, "med-film-1"), ["favourite ⭐"]);
+    assert!(on(&conn, "med-music-1").is_empty());
+    let log = log(&conn);
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!(log[0], assignment("med-music-1", "tag-fav", "delete"));
+    assert!(log[1].starts_with("tag tag-fav update "), "{log:?}");
+}
+
+#[test]
 fn a_tag_is_renamed_unless_the_name_is_taken() {
     let (_tmp, mut conn) = library();
     let mut rename = |tag: &str, name: &str| tags::rename(&mut conn, tag, name, NOW).unwrap();

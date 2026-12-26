@@ -117,7 +117,11 @@ impl Tags {
 
     /// Doing the same again changes nothing, so a second press needs no guard.
     fn change(&mut self, change: TagChange, window: &mut Window, cx: &mut Context<Self>) {
-        let is_new = matches!(change, TagChange::Add { .. });
+        self.error = None;
+        let added = match &change {
+            TagChange::Add { name, .. } => Some(name.clone()),
+            _ => None,
+        };
         let closes = matches!(change, TagChange::Rename { .. } | TagChange::Delete(_));
         let table = self.table.clone();
         let saving = table.update(cx, |table, cx| table.delegate_mut().change_tag(change, cx));
@@ -125,12 +129,17 @@ impl Tags {
             let saved = saving.await;
             let failure = saved.as_ref().err().cloned();
             let shown = this.update_in(cx, |this, window, cx| {
-                this.error = saved.err().map(Into::into);
-                if this.error.is_none() && is_new {
-                    (this.name).update(cx, |name, cx| name.set_value("", window, cx));
-                }
-                if this.error.is_none() && closes {
-                    this.close(window, cx);
+                match saved {
+                    Ok(()) => {
+                        // Unless the next name is being typed already.
+                        if added.is_some_and(|name| this.name.read(cx).value().trim() == name) {
+                            (this.name).update(cx, |name, cx| name.set_value("", window, cx));
+                        }
+                        if closes {
+                            this.close(window, cx);
+                        }
+                    }
+                    Err(message) => this.error = Some(message.into()),
                 }
                 this.read(cx);
             });

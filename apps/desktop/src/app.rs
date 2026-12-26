@@ -5930,6 +5930,36 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_saved_tag_wipes_neither_the_next_name_nor_the_last_error(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_off BEFORE UPDATE ON media_item_tags
+             WHEN NEW.deleted = 1 BEGIN SELECT RAISE(ABORT, 'broken'); END;",
+        );
+        let handle = tags_of_the_film(cx, &data);
+        turn(cx, handle, |window, cx| {
+            window.input("Gift", cx);
+            window.press("enter", cx);
+            window.input("s to give", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "new-tag"), "Gifts to give");
+            window.click(tag("on", "tag-fav"), cx);
+            window.click(tag("on", "tag-watch"), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(tags_stored(&data), "Gift|favourite ⭐|to-watch");
+            assert!(window.try_find("tags-error").is_some(), "the first failed");
+            window.click("add-tag", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("tags-error").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_tag_that_fails_after_the_dialog_is_closed_is_said_in_the_window(cx: &mut TestAppContext) {
         let tmp = imported_library();
         let data = tmp.path().join("data");

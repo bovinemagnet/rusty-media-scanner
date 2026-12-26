@@ -103,12 +103,12 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 
 - `scanner_storage::tags` makes the changes, `CollectionRows::change_tag` calls it, and `tags.rs` in the app is the dialog. A change of several steps is one transaction, and `sync_log::change_in` logs each step.
 - **Making a tag whose name is taken** uses the tag that has it. MyMediaScanner's insert fails there, and its dialog doesn't say so. Names are compared exactly, as the database does, so "Gift" and "gift" are two tags.
-- **A deleted tag comes back** when a tag with its name is made, because the database refuses a second one. Deleting marks only the tag, as in MyMediaScanner, so its assignments are still there. They are marked as removed first, or old items would have the tag again.
+- **A deleted tag comes back** when a tag with its name is made, because the database refuses a second one. Deleting marks only the tag, as in MyMediaScanner, so its assignments are still there. They are marked as removed first, or old items would have the tag again; only the item it is made for keeps it.
 - **Renaming is new.** MyMediaScanner has no way to do it, and its `save` always inserts. A name that another tag has is refused. So is one that a deleted tag has, because the two would become one; the dialog says how to bring that one back.
 - **Doing the same again** writes and logs nothing. MyMediaScanner logs each time.
 - A tag's colour is kept but not shown or set. MyMediaScanner's window can't set one either.
 
-**Shown by** seven storage tests, eight window tests and the real window. Of 28 deliberate faults, 23 were caught at first. Four showed gaps in the tests, which are closed, and one a guard that wasn't needed, which is gone.
+**Shown by** eight storage tests, nine window tests and the real window. Of 28 deliberate faults, 23 were caught at first. Four showed gaps in the tests, which are closed, and one a guard that wasn't needed, which is gone.
 
 **Not tried:** VoiceOver in the dialog.
 
