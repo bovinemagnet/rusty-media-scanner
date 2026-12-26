@@ -1,6 +1,6 @@
 # Phased implementation plan
 
-Date: 2026-12-17. Status: Phases 0 and 1 closed by the owner (2026-12-19), Phase 2 on 2026-12-26; Phase 3 is next. Current position: [STATUS.md](../STATUS.md). This plan implements the [PRD](PRD.md) using the [architecture and migration plan](ARCHITECTURE.md) and [source inventory](SOURCE_AUDIT.md).
+Date: 2026-12-17. Status: Phases 0 and 1 closed by the owner (2026-12-19), Phase 2 on 2026-12-26; Phase 3 is in progress. Current position: [STATUS.md](../STATUS.md). This plan implements the [PRD](PRD.md) using the [architecture and migration plan](ARCHITECTURE.md) and [source inventory](SOURCE_AUDIT.md).
 
 ## 1. Delivery strategy
 
@@ -169,7 +169,7 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 ### Work packages
 
 - **P3.1 Barcode intake:** port normalisation/validation and duplicate rules; implement manual and USB scanner targets with terminator/debounce handling and explicit focus.
-- **P3.2 Provider framework:** transport timeouts/cancellation, credential access, cache, rate limits, backoff, circuit breaking, candidate/result types and provenance. Implement initial TMDB, MusicBrainz/Cover Art Archive, Discogs, Google Books/Open Library and UPCitemdb flows in source routing order.
+- **P3.2 Provider framework:** transport timeouts/cancellation, credential access, cache, rate limits, backoff, circuit breaking, candidate/result types and provenance. Implement initial MusicBrainz/Cover Art Archive, Open Library and UPCitemdb flows in source routing order. TMDB, Discogs, Google Books and the keys moved to P5.1 (owner, 2026-12-26).
 - **P3.3 Review/save:** title search, candidate disambiguation, editable confirmation, ownership target, cached/offline/no-result states and duplicate decision. No remote-first option until Phase 6 supplies its real implementation.
 - **P3.4 Batch:** persistent queue, statuses, within-batch duplicates, undo/redo, candidate review, bulk save, partial failure and session history.
 - **P3.5 Missing artwork:** individual/batch missing-cover recovery with progress and preservation of explicit user choices.
@@ -177,6 +177,41 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 **Validation:** barcode/mapper fixtures; hardware scanner input; 429, timeout and offline tests; late lookup after changed selection; repeated scan; quit/restart with unresolved queue; bulk save interruption. Provider tests default to fixtures, with a small isolated live smoke test.
 
 **Exit gate / catalogue alpha:** import, manual/USB scan, candidate review, collection save and batch recovery are useful end to end. Publish a precise list of incomplete parity features with the alpha.
+
+**Exit-gate evidence (being gathered; 2026-12-26):** slices are those of [record 0006](decisions/0006-phase-3-acquisition.md), "real window" is `tests/real-window/check.py`, and "window tests" are those in `apps/desktop/src/app.rs`. The tests use made-up answers. Each service was also asked a few times for real, by hand (record 0006, "The first real requests").
+
+| Clause | Evidence | State |
+| --- | --- | --- |
+| Barcode and mapper fixtures | Barcodes: MyMediaScanner's cases for normalising and telling their type, and check digits (`scanner_domain::barcode`). Answers: made-up ones for each service, whose kept JSON is compared with MyMediaScanner's, key by key (`musicbrainz`, `open_library`, `upcitemdb`; `crates/storage/tests/batches.rs` and `barcode_cache.rs`) | Done. No real answer is kept as a fixture |
+| Import | Phase 2's exit. A batch and kept answers from MyMediaScanner are read and go on here (slices 2 and 8) | Done |
+| Manual scan | Leading zeroes, double Enter, a late answer, a scan with the focus elsewhere, small windows and large text (slice 1); real window | Done |
+| USB scan | A scanner is a keyboard that ends with Enter, and the tests type as one does | **Open:** a real scanner, tried by the owner (question 6) |
+| Candidate review | One of several is chosen, fetched, edited and saved, also from the keyboard only (slice 3); in a batch (slice 8). MusicBrainz' real answers were read, and one of several fetched | Done. Not tried in the window with a real service |
+| Collection save | The collection or the wishlist, the duplicate question, edits kept (slice 3); real window: what was stored is read back | Done |
+| Batch recovery | Quit and restart with work left; a save stopped at each point and restarted, with nothing saved twice (slices 8 and 9); real window | Done. A power failure wasn't tried |
+| Missing covers (P3.5) | One item and all, stopped, and with trouble in the middle (slice 10); real window, without a network | Done for music and books, on made-up answers; a real cover arrived |
+| 429, timeout and offline | Tests of each service's rests, spacing and timeouts, and of the words for each (slices 2, 4 and 6a). MusicBrainz' real 503s are waited out | Done |
+| Late lookup after a changed selection; repeated scan | The latest scan is the one answered; the same code within 300 ms is one scan (slices 1 and 2) | Done |
+| Offline operation (N07) | Lookups and covers are off until turned on, and everything else works without them; the real window runs with no way out | Done |
+| Live smoke test | `crates/integrations/tests/live.rs`, run by hand on 2026-12-26: MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb | Done. MusicBrainz was overloaded that day. Since the app waits for it, its part passed once from end to end, and was refused as busy on two other tries |
+| F04 | Slice 1 | Done but for the real scanner |
+| F05 | MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb; title search; where an answer is from; the cache | Phase 3's part is done. TMDB, Discogs and Google Books are in Phase 5 (owner, 2026-12-26) |
+| F06 | Duplicates against the library and the batch, undo and redo, restart, partial save, history (slices 8, 9 and 11) | Done |
+
+**What MyMediaScanner's scanning has and this doesn't yet** (compared by reading its screens at the audited commit):
+
+| Missing | When |
+| --- | --- |
+| TMDB: a film's or series' own title, year, description, cover and rating, an IMDb ID, and its choices | Phase 5, after question 9 |
+| Discogs, for music that MusicBrainz doesn't have | Phase 5, after question 10 |
+| Google Books, before Open Library | Phase 5 |
+| A screen for the services' keys | Phase 5 |
+| "Look up as", which switches CD, DVD/Blu-ray, TV, book and game on and off for a lookup, and its ISBN mode, which takes any barcode for a book's. Here the barcode's own shape decides | Not planned yet. It matters most once TMDB is there |
+| In a batch: filters (all, needs review, confirmed, saved), covers beside the items, and the share that was matched. Here the counts are one line of text | Not planned yet |
+| Games from IGDB, series from TVDB, and more details from TheAudioDB and fanart.tv | Phase 5 |
+| Saving to TMDB only, or to both, and its watchlist and favourites | Phase 6 |
+| The camera, and reading a cover's text | Phase 7 |
+| Missing covers of films, TV and games | With their services |
 
 ## 6. Phase 4 — organisation, lending and interchange
 
@@ -201,7 +236,7 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 
 ### Work packages
 
-- **P5.1 Remaining providers:** TVDB, IGDB/Twitch token lifecycle, TheAudioDB, fanart.tv and existing valuation adapters; source-compatible merge precedence and user-edit protection.
+- **P5.1 Remaining providers:** the keys' storage and settings screen; TMDB, Discogs and Google Books, moved from P3.2 (their terms: record 0006, questions 7, 9 and 10); TVDB, IGDB/Twitch token lifecycle, TheAudioDB, fanart.tv and existing valuation adapters; source-compatible merge precedence and user-edit protection.
 - **P5.2 Discovery:** recommendations/taste profiles, wishlist suggestions, current value/history semantics and valuation reports. Preserve source explanations and unknown/unavailable values.
 - **P5.3 Insights:** collection growth, media distribution, loan statistics and export; connect rip coverage after Phase 8A.
 - **P5.4 Sharing/printing:** static HTML export with assets and escaped user content; PDF labels, print/open/save integration and CSV/JSON reporting.

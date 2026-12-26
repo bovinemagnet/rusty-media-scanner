@@ -18,7 +18,7 @@ The target order is:
 == Current status
 
 Phase 1 (the Rust foundation and data safety) is closed, and the owner closed Phase 2 (the offline collection vertical slice, with the app working on a real imported library) on 2026-12-26.
-Phase 3 (barcode intake, metadata lookup and batches) is in progress: scanning, music and book lookup, searching for them by title, checking and saving what was found, and scanning into a batch and saving it, and looking for missing music and book covers are built, but films, TV, games and keys are not.
+Phase 3 (barcode intake, metadata lookup and batches) is in progress: scanning, music and book lookup, searching for them by title, checking and saving what was found, and scanning into a batch and saving it, and looking for missing music and book covers are built, and UPCitemdb is asked about barcodes that the first service doesn't know. The services for films, TV and games that need keys, TMDB and Discogs among them, have moved to Phase 5, with Google Books.
 Phase 0, the GPUI feasibility prototype, was signed off by the owner on 2026-12-19.
 
 Phase 1 built the `scanner-storage` crate: SQLite storage, importing MyMediaScanner backups, an import preview, backup and restore, and a command-line harness, `rms-storage`.
@@ -34,13 +34,13 @@ It never opens or changes MyMediaScanner's own data.
 The window can say whether a typed or scanned barcode is in the library (see xref:running-the-preview.adoc#scan[Scanning a barcode]).
 The window can add an item by hand or from a barcode lookup, edit an item, rate an item, write a review in the form, delete an item (a soft delete, so it can be restored from Trash) and restore it, add a missing cover, import a MyMediaScanner backup, and back up and restore the library. Nothing else can be changed from the window yet.
 The window can show covers from the internet, which is xref:running-the-preview.adoc#covers[off until you turn it on]. It can xref:running-the-preview.adoc#missing-covers[look for missing covers] of music and books.
-The Scan screen can look barcodes up online, music at MusicBrainz and books at Open Library, which is xref:running-the-preview.adoc#lookup[off until you turn it on]. If a barcode isn't known, you can xref:running-the-preview.adoc#title-search[search by title].
+The Scan screen can look barcodes up online, music at MusicBrainz and books at Open Library, and what neither knows at UPCitemdb, which is xref:running-the-preview.adoc#lookup[off until you turn it on]. If a barcode isn't known, you can xref:running-the-preview.adoc#title-search[search by title].
 You can xref:running-the-preview.adoc#batch[scan several into a batch], go through them and save them to the collection or the wishlist. You can check what is found and save it to the collection or the wishlist.
 xref:running-the-preview.adoc#import[An import] makes the backup the library.
 xref:running-the-preview.adoc#backup[Backup and restore] save the library to one file and bring it back.
 ====
 
-The prototype is not a replacement for MyMediaScanner, and it does not yet offer camera scanning, metadata lookup for films, TV or games, lending, sync or playback.
+The prototype is not a replacement for MyMediaScanner, and it does not yet offer camera scanning, full metadata for films, TV or games, lending, sync or playback.
 
 == Where to go next
 

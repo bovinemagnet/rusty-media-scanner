@@ -11,7 +11,7 @@ use gpui_kit::component::{
     ActiveTheme, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants},
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{self, Input, InputEvent, InputState},
     label::Label,
     scroll::ScrollableElement as _,
     switch::Switch,
@@ -134,7 +134,13 @@ impl Online {
 
     /// Whether there is a title to search for: nobody knows the barcode.
     fn takes_title(&self) -> bool {
-        self.by_title || matches!(self.answer, Some(Ok(lookup::Answer::Nothing)))
+        let nobody_knows = match &self.answer {
+            Some(Ok(lookup::Answer::Nothing)) => true,
+            // The one before didn't know it.
+            Some(Err(_)) => Some(self.source) != first_asked(&self.barcode),
+            _ => false,
+        };
+        self.by_title || nobody_knows
     }
 
     fn failed(&self) -> bool {
@@ -147,6 +153,7 @@ impl Online {
         let one = match self.source {
             Source::MusicBrainz => "release",
             Source::OpenLibrary => "book",
+            Source::Upcitemdb => "item",
         };
         if let Some((_, sent)) = &self.chosen {
             return match sent {
@@ -171,13 +178,15 @@ impl Online {
                 found.len()
             ),
             Some(Err(trouble)) if self.by_title => went_wrong(service, trouble, "search for it"),
-            Some(Ok(lookup::Answer::Nothing)) => format!("{service} doesn't know it."),
+            Some(Ok(lookup::Answer::Nothing)) => {
+                format!("{}.", unknown_to(&self.barcode, self.source))
+            }
             Some(Ok(lookup::Answer::One(_))) => format!("{service} has it."),
             Some(Ok(lookup::Answer::Several(releases))) => format!(
                 "{service} has {} releases with this barcode. Choose yours.",
                 releases.len()
             ),
-            Some(Err(trouble)) => went_wrong(service, trouble, "scan it"),
+            Some(Err(trouble)) => wrong_at(&self.barcode, self.source, trouble, "scan it"),
         }
     }
 
@@ -191,6 +200,32 @@ impl Online {
             _ => Vec::new(),
         }
     }
+}
+
+pub fn first_asked(barcode: &str) -> Option<Source> {
+    Source::order(barcode::detect(barcode)).first().copied()
+}
+
+/// Says that nobody knows a barcode, up to the service that was asked last.
+pub fn unknown_to(barcode: &str, last: Source) -> String {
+    let order = Source::order(barcode::detect(barcode));
+    let asked = order.iter().position(|source| *source == last);
+    match &order[..asked.map_or(0, |ix| ix + 1)] {
+        [before @ .., _] if !before.is_empty() => {
+            let before: Vec<_> = before.iter().map(|source| source.label()).collect();
+            format!("{} and {} don't know it", before.join(", "), last.label())
+        }
+        _ => format!("{} doesn't know it", last.label()),
+    }
+}
+
+/// Says what went wrong at a service, and that the ones before it don't know the barcode.
+pub fn wrong_at(barcode: &str, source: Source, trouble: &Trouble, again: &str) -> String {
+    let order = Source::order(barcode::detect(barcode)).iter().copied();
+    let before = order.take_while(|before| *before != source).last();
+    let before = before.map(|before| format!("{}. ", unknown_to(barcode, before)));
+    let wrong = went_wrong(source.label(), trouble, again);
+    format!("{}{wrong}", before.unwrap_or_default())
 }
 
 /// What was found, in one line.
@@ -235,7 +270,8 @@ pub fn went_wrong(service: &str, trouble: &Trouble, again: &str) -> String {
             let seconds = again_in.as_millis().div_ceil(1000);
             let (count, unit) = match seconds {
                 ..=60 => (seconds, "second"),
-                _ => (seconds.div_ceil(60), "minute"),
+                61..=3600 => (seconds.div_ceil(60), "minute"),
+                _ => (seconds.div_ceil(3600), "hour"),
             };
             let s = if count == 1 { "" } else { "s" };
             let first = again[..1].to_uppercase();
@@ -549,15 +585,21 @@ impl Scan {
     /// Asks the service for its kind what a barcode that was just scanned is of, unless its answer was kept.
     fn ask_about(&mut self, barcode: &str, cx: &mut Context<Self>) {
         let may_ask = std::mem::take(&mut self.may_ask);
-        let source = Source::for_barcode(barcode::detect(barcode));
-        let Some(source) = source.filter(|_| may_ask && self.is_online) else {
-            return;
-        };
-        let table = self.table.read(cx).delegate();
-        let Some(kept) = table.kept_answer(source, barcode.into(), cx) else {
+        let Some(source) = first_asked(barcode).filter(|_| may_ask) else {
             return;
         };
         self.title_source = source;
+        self.ask(source, barcode, cx);
+    }
+
+    /// Asks one service about a barcode, and then the next one if it doesn't know it. Trouble isn't
+    /// that: a better answer may come from the same service later.
+    fn ask(&mut self, source: Source, barcode: &str, cx: &mut Context<Self>) {
+        let table = self.table.read(cx).delegate();
+        let kept = table.kept_answer(barcode.into(), cx);
+        let Some(kept) = kept.filter(|_| self.is_online) else {
+            return;
+        };
         self.online = Some(Online {
             source,
             barcode: barcode.into(),
@@ -572,14 +614,14 @@ impl Scan {
             let started = cx.background_executor().now();
             let kept = kept.await;
             let was_kept = kept.is_some();
-            let answer = match kept {
-                Some(found) => Ok((lookup::Answer::One(Box::new(found)), None)),
+            let (source, answer) = match kept {
+                Some((of, found)) => (of, Ok((lookup::Answer::One(Box::new(found)), None))),
                 None => {
                     let barcode = barcode.clone();
                     let asked = cx
                         .background_executor()
                         .spawn(async move { services.by_barcode(source, &barcode, &stopping) });
-                    asked.await
+                    (source, asked.await)
                 }
             };
             let took = cx.background_executor().now().duration_since(started);
@@ -587,15 +629,21 @@ impl Scan {
                 let answer = answer.map(|(answer, keep)| {
                     if let Some(json) = keep {
                         let table = scan.table.read(cx).delegate();
-                        table.keep_answer(source, barcode, json, cx);
+                        table.keep_answer(source, barcode.clone(), json, cx);
                     }
                     answer
                 });
                 log_answer(source, &answer, was_kept, took, "a barcode");
+                let next = source.after(barcode::detect(&barcode));
+                let is_unknown = answer == Ok(lookup::Answer::Nothing);
                 if let Some(online) = &mut scan.online {
+                    online.source = source;
                     online.answer = Some(answer);
                 }
                 scan.asking = None;
+                if let Some(next) = next.filter(|_| is_unknown) {
+                    scan.ask(next, &barcode, cx);
+                }
                 cx.notify();
             });
         });
@@ -643,6 +691,21 @@ impl Scan {
         });
         self.asking = Some(Asking { stop, _task: task });
         cx.notify();
+    }
+
+    /// Undo and Redo, by their keys or from the menu bar, once the field has nothing of its own to take
+    /// back: Kit passes them on then.
+    fn step(
+        &mut self,
+        step: impl FnOnce(&mut Batch, &mut Window, &mut Context<Batch>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.batch.update(cx, |batch, cx| {
+            if batch.is_on {
+                step(batch, window, cx);
+            }
+        });
     }
 
     fn search_in(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
@@ -823,7 +886,7 @@ impl Scan {
                 h_flex()
                     .gap_1()
                     .children(kinds.into_iter().enumerate().map(|(ix, source)| {
-                        let label = source.media_type().label();
+                        let label = source.media_type().unwrap_or(MediaType::Unknown).label();
                         choice(("title-kind", ix), label, self.title_source == source).on_click(
                             cx.listener(move |scan, _, window, cx| {
                                 scan.search_in(source, window, cx);
@@ -922,11 +985,20 @@ impl Render for Scan {
                         .text_sm(),
                 )
                 .child(
-                    h_flex().w_full().max_w(rems(25.)).child(
-                        Input::new(&self.input)
-                            .id("scan-field")
-                            .aria_label("Barcode, ISBN or IMDb ID"),
-                    ),
+                    h_flex()
+                        .w_full()
+                        .max_w(rems(25.))
+                        .on_action(cx.listener(|scan, _: &input::Undo, window, cx| {
+                            scan.step(Batch::undo, window, cx);
+                        }))
+                        .on_action(cx.listener(|scan, _: &input::Redo, window, cx| {
+                            scan.step(Batch::redo, window, cx);
+                        }))
+                        .child(
+                            Input::new(&self.input)
+                                .id("scan-field")
+                                .aria_label("Barcode, ISBN or IMDb ID"),
+                        ),
                 )
                 .children(answer)
                 .children(online)
@@ -960,7 +1032,7 @@ impl Render for Scan {
                         )
                         .child(
                             Label::new(
-                                "While this is on, each barcode you scan that isn't in your library, or that you keep in a batch, is sent to one service: an ISBN to Open Library, and any other but an IMDb ID to MusicBrainz. The Cover Art Archive is asked for the cover of the music that is found. A title you search for is sent to MusicBrainz or Open Library. Missing covers are looked for there too, but only when you ask for them.",
+                                "While this is on, each barcode you scan that isn't in your library, or that you keep in a batch, is sent to a service: an ISBN to Open Library, and any other but an IMDb ID to MusicBrainz. If that one doesn't know it, it is sent to UPCitemdb, which knows what shops sell. The Cover Art Archive is asked for the cover of the music that is found. A title you search for is sent to MusicBrainz or Open Library. Missing covers are looked for there too, but only when you ask for them.",
                             )
                             .text_sm()
                             .text_color(cx.theme().muted_foreground),
