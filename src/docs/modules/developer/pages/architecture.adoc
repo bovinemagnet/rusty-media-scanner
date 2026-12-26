@@ -317,7 +317,7 @@ The online services. Its dependencies point inward to the domain crate.
 `musicbrainz` makes the requests and reads the answers, the reading being pure. A release chosen from several is asked for with `MusicBrainz::by_id`.
 `open_library` reads books in the same way.
 `upcitemdb` asks the plan that needs no key and keeps a `barcode_cache` answer as MyMediaScanner does.
-`Service` has its own `rest` and `longest_rest` for a busy host, and `nothing`, the statuses that mean there is nothing there. For UPCitemdb they are 15 minutes, a day, and 400 and 404, with 10 seconds between requests.
+`Service` has its own `rest` and `longest_rest` for a busy host, `used_up`, the text in a refusal that means its requests are used up, so that without a time it rests for `longest_rest`, and `nothing`, the statuses that mean there is nothing there. For UPCitemdb they are 15 minutes, a day, `EXCEED_LIMIT`, and 400 and 404, with 10 seconds between requests.
 `Services` holds the services and routes by `scanner_domain::lookup::Source`, and `scanner_integrations::kept(source, json)` reads a kept answer.
 `Services::cover` finds a `Coverless` item's cover, and returns an address only for a cover that the service says it has; `Found::cover_url` for music is a guess, as in MyMediaScanner, and isn't used for this.
 `Services::by_title(source, title, stop)` searches by title. `Candidate::found` holds a book whole, so choosing one makes no second request.

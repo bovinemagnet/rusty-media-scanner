@@ -280,7 +280,7 @@ Choices made while building it:
 1. **It is asked last, and only if the service before it doesn't know the barcode:** after MusicBrainz, or after Open Library for an ISBN. It isn't asked about an IMDb ID, which is on nothing that a shop sells; MyMediaScanner does ask.
 2. **Trouble isn't "doesn't know it".** If MusicBrainz can't be reached, UPCitemdb isn't asked: a shop's name for an album would be kept for seven days in place of its details. MyMediaScanner goes on in both cases.
 3. **If UPCitemdb is the one in trouble, both are said,** and the title can still be searched for. With 100 requests a day that will happen, and it must leave things no worse than without it.
-4. **One request every ten seconds.** A 429 is obeyed for as long as it says, up to a day, or for 15 minutes if it doesn't say. That is forgotten when the app quits, so it is asked once more after a restart. A 400 means that the number can't be a barcode, so it counts as "doesn't know it".
+4. **One request every ten seconds.** A 429 is obeyed for as long as it says, up to a day, or for 15 minutes if it doesn't say. If it says that the day's requests are used up, but not for how long, that is a day. All that is forgotten when the app quits, so it is asked once more after a restart. A 400 means that the number can't be a barcode, so it counts as "doesn't know it".
 5. **In a batch it comes after everything else that waits,** so that it doesn't hold up the music. "Look up" goes on with the service that failed, and doesn't ask the one before again.
 6. **MyMediaScanner's reading, field for field:** the shop's title as it is, the brand as the publisher, the kind of thing guessed from the category, and a kept answer in its form. It wasn't run to compare. **Two differences:** a UPC-A is recognised among several answers (there it never is, because UPCitemdb gives 13 digits), and the first picture with an HTTPS address is taken as the cover, because no other is ever fetched.
 7. **In a batch, what it finds is ready to save,** as in MyMediaScanner, even if it isn't known what kind of thing it is. The row shows the shop's title first.
@@ -289,7 +289,7 @@ Choices made while building it:
 
 **Shown by** tests on made-up answers: the order for each kind of barcode; the next service asked only after "doesn't know it"; both services named, and the title search there, when UPCitemdb is in trouble; its spacing and its rests; its answer read, kept in MyMediaScanner's form, found again and saved; lookups turned off between the two; a batch that asks it last, goes on where it failed, and doesn't ask about an item that isn't kept after all; and a log without barcodes or titles. Of 20 deliberate faults, 17 were caught at once and three after a test was added. `check.py` passed but for the window's place, which can't be checked while the display is asleep.
 
-**Not tried:** any real request. The documentation gives no example of a category, so whether the guess fits what it sends isn't known.
+**Not tried:** any real request. So it isn't known whether the guess from the category fits what it sends (its documentation has no example), whether it says how long to wait (one page says so, another doesn't), or whether it answers without `Accept: application/json`, which its examples send and this app doesn't.
 
 ## For the owner to decide
 
@@ -302,7 +302,7 @@ Slices 1 to 4, 6a and 7 to 10 were built without them; slice 2 took the cautious
 5. **Which MyMediaScanner to follow.** It has 58 commits since the audit. One of them (`ea61c07`) gives TMDB titles their genres, which slice 6 would want. Proposed: keep the audited commit, and look at the later changes to each part as its slice starts.
 6. **A USB scanner to test with.** The exit gate needs one real scanner tried by hand.
 7. **Google Books only with a key.** Its documentation asks for one, and for "powered by Google" and a link beside the results. Proposed, and how the slices above are now ordered: Open Library alone in slice 4, and Google Books in slice 5. The alternative is to ask without a key, as MyMediaScanner does. Before slice 5.
-8. **UPCitemdb without a key?** Its trial plan is meant for trying it out, and its terms don't say whether an app that is given to others may use it. It is a company, and gets the barcodes that MusicBrainz and Open Library don't know. Without it, those find nothing until there are keys. Built in slice 6a, and easy to take out. Before a release.
+8. **UPCitemdb without a key?** Its trial plan is meant for trying it out, and its terms don't say whether an app that is given to others may use it. It is a company, and gets the barcodes that MusicBrainz and Open Library don't know. The covers it names are on shops' own websites, which are contacted when covers are shown. If you have already turned lookups on in your own library, it is included from then on, without asking again. Without it, those find nothing until there are keys. Built in slice 6a, and easy to take out. Before a release.
 
 ## Open
 

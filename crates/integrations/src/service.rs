@@ -51,6 +51,9 @@ pub struct Service {
     pub rest: Duration,
     /// The longest that it is left alone, whatever it says.
     pub longest_rest: Duration,
+    /// What a refusal says once it has been asked as often as it allows, if it has a limit for that: it
+    /// is then left alone for the longest time.
+    pub used_up: Option<&'static str>,
     /// The statuses that say that it doesn't know what it was asked for.
     pub nothing: &'static [u16],
     clock: Clock,
@@ -70,6 +73,7 @@ impl Service {
             every,
             rest: REST,
             longest_rest: LONGEST_REST,
+            used_up: None,
             nothing: &[404],
             clock,
             turns: Mutex::default(),
@@ -93,7 +97,10 @@ impl Service {
             401 | 403 => Err(Trouble::Refused),
             429 | 503 => {
                 let again_in = rest(reply.retry_after.as_deref(), Timestamp::now())
-                    .unwrap_or(self.rest)
+                    .unwrap_or_else(|| match self.used_up {
+                        Some(used_up) if reply.body.contains(used_up) => self.longest_rest,
+                        _ => self.rest,
+                    })
                     .clamp(Duration::from_secs(1), self.longest_rest);
                 self.turns().resting_until = Some((self.clock.now)() + again_in);
                 Err(Trouble::Busy { again_in })

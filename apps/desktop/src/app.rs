@@ -12780,17 +12780,24 @@ mod tests {
         let tmp = imported_library();
         let data = tmp.path().join("data");
         let (handle, app) = batching(cx, &data);
-        let asked = answer_lookups(cx, &app, a_shop_has_it);
+        let asked = answer_lookups(cx, &app, |address| match address {
+            // Nobody says what kind of thing this is.
+            address if address.ends_with("upc=96385074") => {
+                reply(200, r#"{"items":[{"title":"Made-up Thing"}]}"#)
+            }
+            address => a_shop_has_it(address),
+        });
         look_up_online(cx, handle);
-        scan_fast(cx, handle, &["5555555555553", UNKNOWN]);
+        scan_fast(cx, handle, &["5555555555553", UNKNOWN, "96385074"]);
         assert_eq!(
             batch(cx, handle),
             [
                 "Made-up Film (DVD) · A Studio · 5555555555553 · Ready to save".to_string(),
                 format!("{UNKNOWN} · MusicBrainz and UPCitemdb don't know it"),
+                "Made-up Thing · 96385074 · Ready to save".into(),
             ]
         );
-        assert_eq!(hosts(&asked), [MUSIC, MUSIC, SHOPS, SHOPS]);
+        assert_eq!(hosts(&asked), [MUSIC, MUSIC, MUSIC, SHOPS, SHOPS, SHOPS]);
         turn(cx, handle, |window, cx| {
             tab_to(window, "batch-save", cx);
             window.press("enter", cx);
@@ -12798,9 +12805,9 @@ mod tests {
         assert_eq!(
             stored(
                 &data,
-                "SELECT media_type || ' ' || source_apis FROM media_items WHERE barcode = '5555555555553'"
+                "SELECT group_concat(media_type || ' ' || source_apis, ', ') FROM (SELECT * FROM media_items WHERE barcode IN ('5555555555553', '96385074') ORDER BY barcode)"
             ),
-            [r#"film ["upcitemdb"]"#]
+            [r#"film ["upcitemdb"], unknown ["upcitemdb"]"#]
         );
     }
 

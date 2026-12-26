@@ -17,7 +17,7 @@ const LOOKUP: &str = "https://api.upcitemdb.com/prod/trial/lookup";
 const EVERY: Duration = Duration::from_secs(10);
 /// Asking while it refuses makes it refuse for longer.
 const REST: Duration = Duration::from_secs(15 * 60);
-/// It says when the limit of the day is over.
+/// The longest that it is until the next day's requests. It may say how long that is.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub struct Upcitemdb {
@@ -29,6 +29,7 @@ impl Upcitemdb {
         let mut shops = Service::new(ask, EVERY, clock);
         shops.rest = REST;
         shops.longest_rest = DAY;
+        shops.used_up = Some("EXCEED_LIMIT");
         // 400 is for a number that can't be a barcode.
         shops.nothing = &[400, 404];
         Self { shops }
@@ -259,6 +260,8 @@ mod tests {
             ),
             (200, "<html>", Err(Trouble::Unreadable)),
             (429, r#"{"code":"TOO_FAST"}"#, busy(15 * 60)),
+            // The day is used up, and it doesn't say when the next one starts.
+            (429, r#"{"code":"EXCEED_LIMIT"}"#, busy(24 * 60 * 60)),
         ] {
             let (shops, ..) = answering(status, body);
             assert_eq!(
