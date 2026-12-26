@@ -35,7 +35,7 @@ use scanner_storage::{
 
 use crate::collection_table::{CollectionRows, local_time};
 use crate::scan::{
-    Asking, candidate_line, first_asked, found_line, line, log_answer, unknown_to, went_wrong,
+    Asking, candidate_line, first_asked, found_line, line, log_answer, unknown_to, wrong_at,
 };
 
 /// How many of the newest items are drawn, and how many more each time. Every one takes time in each
@@ -944,7 +944,7 @@ impl Batch {
                     } else {
                         "look it up"
                     };
-                    went_wrong(source.label(), trouble, again)
+                    wrong_at(&item.barcode, *source, trouble, again)
                 }
             },
             (Status::Confirmed, _) => "Ready to save".into(),

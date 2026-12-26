@@ -12816,7 +12816,8 @@ mod tests {
         scan_fast(cx, handle, &["5555555555553", UNKNOWN]);
         let failed = batch(cx, handle);
         for item in &failed {
-            assert!(item.contains("UPCitemdb couldn't be reached"), "{item}");
+            let both = "MusicBrainz doesn't know it. UPCitemdb couldn't be reached.";
+            assert!(item.contains(both), "{item}");
         }
         assert_eq!(
             hosts(&asked),
@@ -12833,5 +12834,64 @@ mod tests {
             "Made-up Film (DVD) · A Studio · 5555555555553 · Ready to save"
         );
         assert_eq!(hosts(&asked), [SHOPS, SHOPS], "MusicBrainz has said it");
+    }
+    #[gpui_kit::test]
+    fn trouble_at_one_service_leaves_those_that_wait_for_the_other(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = batching(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, |address| match address {
+            address if address.contains(UNKNOWN) => Err(Trouble::Unreachable),
+            address => a_shop_has_it(address),
+        });
+        look_up_online(cx, handle);
+        scan_fast(cx, handle, &["5555555555553", UNKNOWN]);
+        while asked.lock().unwrap().len() < 2 {
+            assert!(cx.executor().tick(), "the second wasn't asked about");
+        }
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let first = window.find(("batch-item", 0usize));
+            assert_eq!(
+                first.label(),
+                Some("5555555555553 · Waiting to be looked up…")
+            );
+            assert!(
+                window.try_find("batch-look-up").is_none(),
+                "it waits already"
+            );
+        })
+        .unwrap();
+        let batch = batch(cx, handle);
+        assert!(batch[0].ends_with("Ready to save"), "{batch:?}");
+        assert!(
+            batch[1].contains("MusicBrainz couldn't be reached"),
+            "{batch:?}"
+        );
+        assert_eq!(hosts(&asked), [MUSIC, MUSIC, SHOPS]);
+    }
+
+    #[gpui_kit::test]
+    fn an_item_that_isnt_kept_after_all_is_not_asked_about(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = batching(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, a_shop_has_it);
+        look_up_online(cx, handle);
+        scan(cx, handle, "5012345678900");
+        scan_fast(cx, handle, &["5555555555553"]);
+        while asked.lock().unwrap().is_empty() {
+            assert!(cx.executor().tick(), "nobody was asked");
+        }
+        for button in ["batch-keep", "batch-undo"] {
+            cx.update_window(handle.into(), |_, window, cx| {
+                match button {
+                    "batch-keep" => tab_to(window, (button, 0usize), cx),
+                    _ => tab_to(window, button, cx),
+                }
+                window.press("enter", cx);
+            })
+            .unwrap();
+        }
+        assert!(batch(cx, handle)[0].contains("library"));
+        assert_eq!(hosts(&asked), [MUSIC, SHOPS], "only about the other");
     }
 }

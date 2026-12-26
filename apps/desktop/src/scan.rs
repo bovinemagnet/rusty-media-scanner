@@ -186,17 +186,7 @@ impl Online {
                 "{service} has {} releases with this barcode. Choose yours.",
                 releases.len()
             ),
-            Some(Err(trouble)) => {
-                let before = Source::order(barcode::detect(&self.barcode)).iter();
-                let before = before
-                    .copied()
-                    .take_while(|source| *source != self.source)
-                    .last();
-                let before =
-                    before.map(|before| format!("{}. ", unknown_to(&self.barcode, before)));
-                let wrong = went_wrong(service, trouble, "scan it");
-                format!("{}{wrong}", before.unwrap_or_default())
-            }
+            Some(Err(trouble)) => wrong_at(&self.barcode, self.source, trouble, "scan it"),
         }
     }
 
@@ -227,6 +217,15 @@ pub fn unknown_to(barcode: &str, last: Source) -> String {
         }
         _ => format!("{} doesn't know it", last.label()),
     }
+}
+
+/// Says what went wrong at a service, and that the ones before it don't know the barcode.
+pub fn wrong_at(barcode: &str, source: Source, trouble: &Trouble, again: &str) -> String {
+    let order = Source::order(barcode::detect(barcode)).iter().copied();
+    let before = order.take_while(|before| *before != source).last();
+    let before = before.map(|before| format!("{}. ", unknown_to(barcode, before)));
+    let wrong = went_wrong(source.label(), trouble, again);
+    format!("{}{wrong}", before.unwrap_or_default())
 }
 
 /// What was found, in one line.
@@ -271,7 +270,7 @@ pub fn went_wrong(service: &str, trouble: &Trouble, again: &str) -> String {
             let seconds = again_in.as_millis().div_ceil(1000);
             let (count, unit) = match seconds {
                 ..=60 => (seconds, "second"),
-                ..=3600 => (seconds.div_ceil(60), "minute"),
+                61..=3600 => (seconds.div_ceil(60), "minute"),
                 _ => (seconds.div_ceil(3600), "hour"),
             };
             let s = if count == 1 { "" } else { "s" };
