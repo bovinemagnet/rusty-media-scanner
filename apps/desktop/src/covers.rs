@@ -7,7 +7,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::Cursor;
-use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -21,12 +20,8 @@ use gpui_kit::{
     RenderImage, Styled as _, StyledImage as _, Task, div, img, px,
 };
 use image::ImageDecoder as _;
+use scanner_integrations::net::{self, Public};
 use sha2::{Digest as _, Sha256};
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-use ureq::unversioned::{
-    resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
-    transport::{DefaultConnector, NextTimeout},
-};
 
 /// Gets what is at a cover's address. It blocks, so it runs in the background.
 pub type Fetch = Arc<dyn Fn(&str) -> Result<Vec<u8>, Failure> + Send + Sync>;
@@ -38,8 +33,6 @@ const MOST_BYTES: u64 = 10 * 1024 * 1024;
 /// The widest or tallest picture that is decoded, and how much memory that may take.
 const LARGEST_SIDE: u32 = 10_000;
 const MOST_DECODING: u64 = 64 * 1024 * 1024;
-/// How long a service has to answer with the whole cover.
-const TIMEOUT: Duration = Duration::from_secs(20);
 /// How soon a cover that couldn't be reached is tried again, if it is still on screen.
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 /// Decoded covers kept in memory. Those on screen count too, but are never let go of.
@@ -543,82 +536,10 @@ pub fn from_the_internet() -> Fetch {
     let shared = OnceLock::new();
     Arc::new(move |address| {
         get(
-            shared.get_or_init(|| agent(true, Public::default())),
+            shared.get_or_init(|| net::agent(true, Public::default())),
             address,
         )
     })
-}
-
-/// Resolves names as `ureq` does, but only to public addresses. An address in an imported file could
-/// name a computer on the user's own network, or lead to one, and none of the services is there.
-#[derive(Debug, Default)]
-struct Public(DefaultResolver);
-
-impl Resolver for Public {
-    fn resolve(
-        &self,
-        uri: &ureq::http::Uri,
-        config: &ureq::config::Config,
-        timeout: NextTimeout,
-    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let found = self.0.resolve(uri, config, timeout)?;
-        // The user's own proxy is asked for by name here too, and may well be on their network.
-        let proxy = config.proxy().map(|proxy| proxy.uri());
-        if proxy.is_some_and(|proxy| proxy.authority() == uri.authority()) {
-            return Ok(found);
-        }
-        let mut public = self.empty();
-        for address in found.iter().filter(|address| is_public(address.ip())) {
-            public.push(*address);
-        }
-        if public.is_empty() {
-            return Err(ureq::Error::HostNotFound);
-        }
-        Ok(public)
-    }
-}
-
-fn is_public(address: IpAddr) -> bool {
-    match address.to_canonical() {
-        IpAddr::V4(address) => {
-            !(address.is_loopback()
-                || address.is_private()
-                || address.is_link_local()
-                || match address.octets() {
-                    // "This network", protocol assignments, multicast and reserved.
-                    [0 | 224.., ..] | [192, 0, 0, _] => true,
-                    // Shared by a provider's customers, and by private networks such as Tailscale's.
-                    [100, second, ..] => second & 0xc0 == 64,
-                    _ => false,
-                })
-        }
-        IpAddr::V6(address) => match address.segments() {
-            // NAT64: the last part is the IPv4 address it leads to.
-            [0x64, 0xff9b, 0, 0, 0, 0, high, low] => is_public(IpAddr::V4(Ipv4Addr::from(
-                (u32::from(high) << 16) | u32::from(low),
-            ))),
-            // Teredo and 6to4 lead to an IPv4 address too, and nobody's cover service uses them.
-            [0x2001, 0, ..] | [0x2002, ..] => false,
-            [first, ..] => first & 0xe000 == 0x2000,
-        },
-    }
-}
-
-/// Each hop has to be HTTPS too. The request says nothing of the app or of who is asking.
-fn agent(https_only: bool, resolver: impl Resolver) -> ureq::Agent {
-    let provider = rustls::crypto::aws_lc_rs::default_provider();
-    let tls = TlsConfig::builder()
-        .provider(TlsProvider::Rustls)
-        .root_certs(RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(Arc::new(provider))
-        .build();
-    let config = ureq::Agent::config_builder()
-        .https_only(https_only)
-        .tls_config(tls)
-        .max_redirects(5)
-        .timeout_global(Some(TIMEOUT))
-        .build();
-    ureq::Agent::with_parts(config, DefaultConnector::default(), resolver)
 }
 
 fn get(agent: &ureq::Agent, address: &str) -> Result<Vec<u8>, Failure> {
@@ -648,6 +569,7 @@ pub mod tests {
     use std::net::TcpListener;
     use std::path::Path;
     use std::time::{Duration, SystemTime};
+    use ureq::unversioned::resolver::DefaultResolver;
 
     /// A picture of one colour, as a file.
     pub fn picture(width: u32, height: u32, colour: [u8; 3]) -> Vec<u8> {
@@ -718,67 +640,6 @@ pub mod tests {
         let file = file.into_inner();
         assert!((file.len() as u64) < MOST_BYTES / 10, "{}", file.len());
         assert_eq!(decode(&file, 640).err(), Some(Failure::NoCover));
-    }
-
-    #[test]
-    fn only_public_addresses_are_contacted() {
-        for (address, public) in [
-            ("104.16.61.155", true),
-            ("207.241.224.2", true),
-            ("127.0.0.1", false),
-            ("0.0.0.0", false),
-            ("10.0.0.5", false),
-            ("172.16.3.4", false),
-            ("192.168.1.1", false),
-            ("169.254.169.254", false),
-            ("100.64.1.1", false),
-            ("224.0.0.1", false),
-            ("255.255.255.255", false),
-            ("2606:4700::6810:3d9b", true),
-            ("::1", false),
-            ("::", false),
-            ("fe80::1", false),
-            ("fd00::1", false),
-            ("ff02::1", false),
-            ("192.0.0.8", false),
-            ("240.0.0.1", false),
-            // Some VPN tools answer for every name with one of these.
-            ("198.18.0.7", true),
-            // IPv4 addresses inside others: 6to4 and Teredo.
-            ("2002:c0a8:101::1", false),
-            ("2001:0:4136:e378::1", false),
-            ("2001:4860:4860::8888", true),
-            ("::ffff:192.168.1.1", false),
-            ("::ffff:104.16.61.155", true),
-            // A network that reaches IPv4 through IPv6 (NAT64).
-            ("64:ff9b::6810:3d9b", true),
-            ("64:ff9b::c0a8:101", false),
-        ] {
-            assert_eq!(is_public(address.parse().unwrap()), public, "{address}");
-        }
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        for host in ["127.0.0.1", "localhost"] {
-            let got = get(
-                &agent(false, Public::default()),
-                &format!("http://{host}:{port}/a.jpg"),
-            );
-            assert_eq!(got, Err(Failure::Unreachable), "{host}");
-        }
-        assert!(listener.accept().is_err(), "nothing connected");
-    }
-
-    #[test]
-    fn the_users_own_proxy_may_be_on_their_network() {
-        // It refuses, which is enough to see that it was asked.
-        let (port, serving) = server(vec![answer("403 Forbidden", "", b"")]);
-        let proxy = ureq::Proxy::new(&format!("http://127.0.0.1:{port}")).unwrap();
-        let config = ureq::Agent::config_builder().proxy(Some(proxy)).build();
-        let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), Public::default());
-        assert!(get(&agent, "https://covers.example/a.jpg").is_err());
-        let asked = serving.join().unwrap().remove(0);
-        assert!(asked.starts_with("CONNECT covers.example"), "{asked}");
     }
 
     #[test]
@@ -956,7 +817,7 @@ pub mod tests {
         ] {
             let (port, serving) = server(vec![reply]);
             let got = get(
-                &agent(false, DefaultResolver::default()),
+                &net::agent(false, DefaultResolver::default()),
                 &format!("http://127.0.0.1:{port}/a.jpg"),
             );
             assert_eq!(got, expected, "{what}");
@@ -974,11 +835,11 @@ pub mod tests {
         let address = format!("http://127.0.0.1:{port}/a.jpg");
         // The first hop is refused as a later one is: `ureq` checks each before it connects.
         assert_eq!(
-            get(&agent(true, DefaultResolver::default()), &address),
+            get(&net::agent(true, DefaultResolver::default()), &address),
             Err(Failure::NoCover)
         );
         assert_eq!(
-            get(&agent(false, DefaultResolver::default()), &address),
+            get(&net::agent(false, DefaultResolver::default()), &address),
             Ok(b"a cover".to_vec())
         );
         assert_eq!(serving.join().unwrap().len(), 1);
@@ -996,7 +857,7 @@ pub mod tests {
         ]);
         // Cover Art Archive takes two.
         let got = get(
-            &agent(false, DefaultResolver::default()),
+            &net::agent(false, DefaultResolver::default()),
             &format!("http://127.0.0.1:{port}/a.jpg"),
         );
         assert_eq!(got, Ok(b"c".to_vec()));

@@ -1,0 +1,243 @@
+//! What a metadata service can answer, and MyMediaScanner's rules for choosing between answers.
+
+use std::time::Duration;
+
+use crate::barcode::BarcodeType;
+use crate::catalogue::MediaType;
+
+/// The most that are offered to choose from.
+pub const MOST_CANDIDATES: usize = 5;
+
+/// Why a service gave no answer. "Nothing found" is an answer, and isn't one of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// No network, or the service didn't answer in time.
+    Unreachable,
+    /// It was asked too often, or is overloaded. It isn't asked again until then.
+    Busy { again_in: Duration },
+    /// It refused the app, or its key.
+    Refused,
+    /// It answered with something that this app can't read.
+    Unreadable,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    /// The service doesn't know it.
+    Nothing,
+    One(Box<Found>),
+    /// The user has to choose. The likeliest first, and no more than [`MOST_CANDIDATES`].
+    Several(Vec<Candidate>),
+}
+
+/// What was found, in the terms of the library's columns.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    /// The service, as MyMediaScanner names it in `source_apis`.
+    pub source: &'static str,
+    pub media_type: MediaType,
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub year: Option<i64>,
+    pub publisher: Option<String>,
+    pub format: Option<String>,
+    pub genres: Vec<String>,
+    pub cover_url: Option<String>,
+    pub series_id: Option<String>,
+    pub series_name: Option<String>,
+    /// The `extra_metadata` column: a JSON object.
+    pub extra_metadata: String,
+}
+
+/// One of several that it may be.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Candidate {
+    /// The service's own ID for it.
+    pub source_id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub year: Option<i64>,
+    /// As the service gave it: `2001`, `2001-08` or `2001-08-27`.
+    pub date: Option<String>,
+    pub format: Option<String>,
+    pub country: Option<String>,
+    pub label: Option<String>,
+    pub catalogue_number: Option<String>,
+    pub track_count: Option<i64>,
+    pub status: Option<String>,
+    pub packaging: Option<String>,
+    /// How sure the service is, up to 100.
+    pub score: Option<i64>,
+}
+
+impl Candidate {
+    fn is_official(&self) -> bool {
+        let status = self.status.as_deref().unwrap_or_default();
+        status.eq_ignore_ascii_case("official")
+    }
+
+    /// MyMediaScanner's `_rankMusicBrainzReleases`: the more complete, the higher.
+    fn standing(&self) -> i64 {
+        let format = self.format.as_deref().unwrap_or_default().to_lowercase();
+        let said = |text: &Option<String>| text.as_ref().is_some_and(|text| !text.is_empty());
+        let physical = ["cd", "vinyl", "cassette"]
+            .iter()
+            .any(|f| format.contains(f));
+        [
+            (self.is_official(), 40),
+            (physical, 20),
+            (self.catalogue_number.is_some(), 10),
+            (self.label.is_some(), 10),
+            (self.track_count.is_some_and(|count| count > 0), 10),
+            (said(&self.date), 5),
+            (said(&self.country), 5),
+        ]
+        .iter()
+        .filter_map(|(has, worth)| has.then_some(worth))
+        .sum::<i64>()
+            + self.score.unwrap_or(0)
+    }
+}
+
+/// The best first. Equals keep the service's order.
+pub fn rank(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
+    candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.standing()));
+    candidates
+}
+
+/// Whether the first of the ranked candidates can be taken without asking the user
+/// (MyMediaScanner's `_shouldAutoAccept`): it is the only one, the only official one of the first
+/// two, or the service itself is much surer of it.
+pub fn first_is_clear(ranked: &[Candidate]) -> bool {
+    match ranked {
+        [] => false,
+        [_] => true,
+        [best, second, ..] => {
+            let score = |candidate: &Candidate| candidate.score.unwrap_or(0);
+            (best.is_official() && !second.is_official())
+                || (score(best) >= 95 && score(best) - score(second) >= 20)
+        }
+    }
+}
+
+/// Whether a music service is asked about this kind of code: never about a book or an IMDb title.
+pub fn may_be_music(kind: BarcodeType) -> bool {
+    match kind {
+        BarcodeType::Ean13 | BarcodeType::UpcA | BarcodeType::Unknown => true,
+        BarcodeType::Isbn13 | BarcodeType::Isbn10 | BarcodeType::ImdbId => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(id: &str, status: &str, score: Option<i64>) -> Candidate {
+        Candidate {
+            source_id: id.into(),
+            title: "An album".into(),
+            status: Some(status.into()),
+            score,
+            ..Default::default()
+        }
+    }
+
+    fn order(candidates: Vec<Candidate>) -> Vec<String> {
+        rank(candidates).into_iter().map(|c| c.source_id).collect()
+    }
+
+    #[test]
+    fn the_most_complete_official_release_comes_first() {
+        let bootleg = release("bootleg", "Bootleg", Some(100));
+        let bare = release("bare", "official", Some(100));
+        let mut full = release("full", "Official", Some(95));
+        full.format = Some("12\" Vinyl".into());
+        full.label = Some("A label".into());
+        full.catalogue_number = Some("CAT 1".into());
+        full.track_count = Some(9);
+        full.date = Some("1999-10".into());
+        full.country = Some("GB".into());
+        assert_eq!(
+            order(vec![bootleg.clone(), bare.clone(), full]),
+            ["full", "bare", "bootleg"]
+        );
+        // Each part counts for what it does in MyMediaScanner.
+        type Change = fn(&mut Candidate);
+        let parts: [(Change, i64); 6] = [
+            (|c| c.format = Some("CD".into()), 20),
+            (|c| c.label = Some("L".into()), 10),
+            (|c| c.catalogue_number = Some("N".into()), 10),
+            (|c| c.track_count = Some(1), 10),
+            (|c| c.date = Some("in spring".into()), 5),
+            (|c| c.country = Some("GB".into()), 5),
+        ];
+        for (change, worth) in parts {
+            let mut better = release("better", "Official", Some(50));
+            change(&mut better);
+            let rival = |score| release("rival", "Official", Some(score));
+            assert_eq!(
+                order(vec![rival(50 + worth - 1), better.clone()])[0],
+                "better"
+            );
+            assert_eq!(order(vec![better, rival(50 + worth + 1)])[0], "rival");
+        }
+        // Equals stay in the service's own order.
+        let mut second = bare.clone();
+        second.source_id = "second".into();
+        assert_eq!(order(vec![bare, second]), ["bare", "second"]);
+        // An empty text is no date and no country, but any label counts, as there.
+        let mut empty = release("empty", "Official", Some(49));
+        empty.date = Some("".into());
+        empty.country = Some("".into());
+        let rival = release("rival", "Official", Some(50));
+        assert_eq!(order(vec![empty.clone(), rival.clone()])[0], "rival");
+        empty.label = Some("".into());
+        assert_eq!(order(vec![rival, empty])[0], "empty");
+        let digital = Candidate {
+            format: Some("Digital Media".into()),
+            ..release("digital", "Official", Some(1))
+        };
+        assert_eq!(
+            order(vec![release("none", "Official", Some(2)), digital])[0],
+            "none"
+        );
+    }
+
+    #[test]
+    fn the_first_is_taken_only_if_it_is_clearly_the_one() {
+        for (best, second, clear) in [
+            (("Official", Some(60)), None, true),
+            (("Bootleg", None), None, true),
+            (("Official", Some(50)), Some(("Bootleg", Some(100))), true),
+            (
+                ("Official", Some(100)),
+                Some(("Official", Some(100))),
+                false,
+            ),
+            (("Official", Some(100)), Some(("Official", Some(80))), true),
+            (("Official", Some(100)), Some(("Official", Some(81))), false),
+            (("Official", Some(95)), Some(("Official", Some(75))), true),
+            (("Official", Some(94)), Some(("Official", Some(10))), false),
+            (("Bootleg", None), Some(("Bootleg", None)), false),
+        ] {
+            let mut ranked = vec![release("best", best.0, best.1)];
+            ranked.extend(second.map(|(status, score)| release("second", status, score)));
+            assert_eq!(first_is_clear(&ranked), clear, "{best:?} {second:?}");
+        }
+        assert!(!first_is_clear(&[]));
+    }
+
+    #[test]
+    fn a_book_or_an_imdb_id_is_not_asked_of_a_music_service() {
+        for (kind, music) in [
+            (BarcodeType::Ean13, true),
+            (BarcodeType::UpcA, true),
+            (BarcodeType::Unknown, true),
+            (BarcodeType::Isbn10, false),
+            (BarcodeType::Isbn13, false),
+            (BarcodeType::ImdbId, false),
+        ] {
+            assert_eq!(may_be_music(kind), music, "{kind:?}");
+        }
+    }
+}

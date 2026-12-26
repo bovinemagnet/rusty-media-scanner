@@ -1,5 +1,5 @@
 [workspace]
-members = ["apps/desktop", "crates/domain", "crates/storage"]
+members = ["apps/desktop", "crates/domain", "crates/integrations", "crates/storage"]
 default-members = ["apps/desktop"]
 resolver = "3"
 
@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 scanner-domain = { path = "crates/domain" }
+scanner-integrations = { path = "crates/integrations" }
 scanner-storage = { path = "crates/storage" }
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 

@@ -1,6 +1,7 @@
 //! SQLite storage for Rusty Media Scanner: schema, migrations and (later) the database worker,
 //! repositories, import and backup. Only this crate depends on `rusqlite`.
 
+pub mod barcode_cache;
 pub mod cancel;
 pub mod data_dir;
 pub mod import;
