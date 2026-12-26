@@ -12918,7 +12918,11 @@ mod tests {
         }
         press(cx, "secondary-z");
         assert_eq!(batch(cx, handle), ["4006381333931 · Not looked up"]);
-        press(cx, "secondary-shift-z");
+        // Its keys aren't the same on every system.
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.dispatch_action(Box::new(gpui_kit::component::input::Redo), cx);
+        })
+        .unwrap();
         assert_eq!(batch(cx, handle).len(), 2);
         // What is being typed has its own.
         turn(cx, handle, |window, cx| window.input("40", cx));
