@@ -164,6 +164,8 @@ Gaps found while gathering this, decided by the owner on 2026-12-24:
 
 **Depends on:** Phase 2. **Requirements:** F04–F06; first part of F05 provider coverage.
 
+Proposed slices, and what the owner has to decide first: [record 0006](decisions/0006-phase-3-acquisition.md).
+
 ### Work packages
 
 - **P3.1 Barcode intake:** port normalisation/validation and duplicate rules; implement manual and USB scanner targets with terminator/debounce handling and explicit focus.
