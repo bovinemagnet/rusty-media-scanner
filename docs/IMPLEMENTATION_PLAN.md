@@ -1,6 +1,6 @@
 # Phased implementation plan
 
-Date: 2026-12-17. Status: Phases 0 and 1 closed by the owner (2026-12-19), Phase 2 on 2026-12-26; Phase 3 is in progress. Current position: [STATUS.md](../STATUS.md). This plan implements the [PRD](PRD.md) using the [architecture and migration plan](ARCHITECTURE.md) and [source inventory](SOURCE_AUDIT.md).
+Date: 2026-12-17. Status: Phases 0 and 1 closed by the owner (2026-12-19), Phase 2 on 2026-12-26, Phase 3 on 2026-12-27; Phase 4 is next. Current position: [STATUS.md](../STATUS.md). This plan implements the [PRD](PRD.md) using the [architecture and migration plan](ARCHITECTURE.md) and [source inventory](SOURCE_AUDIT.md).
 
 ## 1. Delivery strategy
 
@@ -164,7 +164,7 @@ Gaps found while gathering this, decided by the owner on 2026-12-24:
 
 **Depends on:** Phase 2. **Requirements:** F04–F06; first part of F05 provider coverage.
 
-Proposed slices, and what the owner has to decide first: [record 0006](decisions/0006-phase-3-acquisition.md).
+Closed by the owner on 2026-12-27, without a real USB scanner having been tried. Slices and decisions: [record 0006](decisions/0006-phase-3-acquisition.md).
 
 ### Work packages
 
@@ -178,14 +178,14 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 
 **Exit gate / catalogue alpha:** import, manual/USB scan, candidate review, collection save and batch recovery are useful end to end. Publish a precise list of incomplete parity features with the alpha.
 
-**Exit-gate evidence (being gathered; 2026-12-26):** slices are those of [record 0006](decisions/0006-phase-3-acquisition.md), "real window" is `tests/real-window/check.py`, and "window tests" are those in `apps/desktop/src/app.rs`. The tests use made-up answers. Each service was also asked a few times for real, by hand (record 0006, "The first real requests").
+**Exit-gate evidence (gathered 2026-12-26; the owner closed Phase 3 on 2026-12-27):** slices are those of [record 0006](decisions/0006-phase-3-acquisition.md), "real window" is `tests/real-window/check.py`, and "window tests" are those in `apps/desktop/src/app.rs`. The tests use made-up answers. Each service was also asked a few times for real, by hand (record 0006, "The first real requests").
 
 | Clause | Evidence | State |
 | --- | --- | --- |
 | Barcode and mapper fixtures | Barcodes: MyMediaScanner's cases for normalising and telling their type, and check digits (`scanner_domain::barcode`). Answers: made-up ones for each service, whose kept JSON is compared with MyMediaScanner's, key by key (`musicbrainz`, `open_library`, `upcitemdb`; `crates/storage/tests/batches.rs` and `barcode_cache.rs`) | Done. No real answer is kept as a fixture |
 | Import | Phase 2's exit. A batch and kept answers from MyMediaScanner are read and go on here (slices 2 and 8) | Done |
 | Manual scan | Leading zeroes, double Enter, a late answer, a scan with the focus elsewhere, small windows and large text (slice 1); real window | Done |
-| USB scan | A scanner is a keyboard that ends with Enter, and the tests type as one does | **Open:** a real scanner, tried by the owner (question 6) |
+| USB scan | A scanner is a keyboard that ends with Enter, and the tests type as one does | No real scanner has been tried. The owner closed the phase knowing that, 2026-12-27 (question 6) |
 | Candidate review | One of several is chosen, fetched, edited and saved, also from the keyboard only (slice 3); in a batch (slice 8). MusicBrainz' real answers were read, and one of several fetched | Done. Not tried in the window with a real service |
 | Collection save | The collection or the wishlist, the duplicate question, edits kept (slice 3); real window: what was stored is read back | Done |
 | Batch recovery | Quit and restart with work left; a save stopped at each point and restarted, with nothing saved twice (slices 8 and 9); real window | Done. A power failure wasn't tried |
@@ -194,7 +194,7 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 | Late lookup after a changed selection; repeated scan | The latest scan is the one answered; the same code within 300 ms is one scan (slices 1 and 2) | Done |
 | Offline operation (N07) | Lookups and covers are off until turned on, and everything else works without them; the real window runs with no way out | Done |
 | Live smoke test | `crates/integrations/tests/live.rs`, run by hand on 2026-12-26: MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb | Done. MusicBrainz was overloaded that day. Since the app waits for it, its part passed once from end to end, and was refused as busy on two other tries |
-| F04 | Slice 1 | Done but for the real scanner |
+| F04 | Slice 1 | Done, but not tried with a real scanner |
 | F05 | MusicBrainz, the Cover Art Archive, Open Library and UPCitemdb; title search; where an answer is from; the cache | Phase 3's part is done. TMDB, Discogs and Google Books are in Phase 5 (owner, 2026-12-26) |
 | F06 | Duplicates against the library and the batch, undo and redo, restart, partial save, history (slices 8, 9 and 11) | Done |
 

@@ -1,6 +1,6 @@
 # 0006: Phase 3 acquisition, metadata and batches
 
-Status: **proposed**. Date: 2026-12-26. Author: Paul Snow.
+Status: **accepted** (the owner closed Phase 3 on 2026-12-27). Date: 2026-12-26. Author: Paul Snow.
 
 ## Context
 
@@ -291,7 +291,7 @@ Choices made while building it:
 
 **Not tried:** any real request. So it isn't known whether the guess from the category fits what it sends (its documentation has no example), whether it says how long to wait (one page says so, another doesn't), or whether it answers without `Accept: application/json`, which its examples send and this app doesn't.
 
-### Slice 11: evidence (begun 2026-12-26)
+### Slice 11: evidence (2026-12-26)
 
 The exit gate's table, and the list of what is missing, are in the [plan](../IMPLEMENTATION_PLAN.md), under Phase 3. Comparing the screens for it showed two gaps in the batch, which are closed:
 
@@ -331,7 +331,11 @@ cargo test -p scanner-integrations --test live -- --ignored --nocapture
 - **3, 7, 9 and 10:** keys, Google Books, TMDB and Discogs move to Phase 5, with the other services that need keys. The questions about their terms go with them.
 - **8:** UPCitemdb stays without a key for now, and is decided again before a release.
 
-**Still open:** 4 (its proposal is built), 5, and 6, which the exit gate needs. The questions as they were asked:
+**Decided on 2026-12-27:**
+
+- **6:** Phase 3 is closed without a real USB scanner having been tried. It is still worth trying when there is one.
+
+**Not answered:** 4, whose proposal is built, and 5, whose proposal was followed: the audited commit is still the one that is ported. The questions as they were asked:
 
 Slices 1 to 4, 6a and 7 to 10 were built without them; slice 2 took the cautious side of the first two, and slice 8 the proposal of the fourth.
 
