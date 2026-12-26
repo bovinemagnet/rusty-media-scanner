@@ -1,0 +1,98 @@
+# 0006: Phase 3 acquisition, metadata and batches
+
+Status: **proposed**. Date: 2026-12-26. Author: Paul Snow.
+
+## Context
+
+Phase 3 (P3.1–P3.5 in the [implementation plan](../IMPLEMENTATION_PLAN.md)) lets a user scan or type a barcode, look it up, check what was found, and save it, one item at a time or in a batch. It covers F04 and F06, and the first part of F05.
+
+This record is a plan. Nothing in it is built yet. It was written from MyMediaScanner's source at the audited commit (`456c25d`), read only.
+
+What Phase 3 starts from:
+- `scanner_domain::barcode` already has MyMediaScanner's normalisation, cache key and type detection.
+- The library already has the `barcode_cache`, `batch_sessions` and `batch_queue_items` tables, and an import brings their rows across. Nothing in the app reads or writes them yet.
+- `SecretStore` has MyMediaScanner's key names, but only an in-memory store. The keychain adapter was moved to Phase 9.
+- Covers are the only network access, through `ureq` (record 0001), and are off until turned on.
+
+## What MyMediaScanner does
+
+**Which source is asked, in order:**
+
+| Barcode | Order |
+| --- | --- |
+| IMDb ID | TMDB, then UPCitemdb |
+| ISBN, or ISBN mode | Google Books, then Open Library, then UPCitemdb |
+| Film or TV chosen | UPCitemdb for a title, then TMDB by that title; the UPCitemdb result alone if TMDB has nothing |
+| Music chosen | MusicBrainz (cover from the Cover Art Archive), then Discogs, then UPCitemdb |
+| Game chosen | UPCitemdb for a title, then IGDB by that title |
+| Anything else | MusicBrainz, then UPCitemdb to classify it, then the source for that type |
+
+**Rules to keep:**
+- At most 5 candidates are offered. One result is taken as it is. Several MusicBrainz releases are ranked, and the best is taken only if it is clearly ahead (the only official one, or a score of at least 95 and 20 more than the next).
+- MusicBrainz and Discogs are asked at most once every 1.1 seconds. A 503 from MusicBrainz moves on to Discogs (it also sets a 10-second flag, which nothing checks before the next request). A 429 from Google Books rests it for 15 minutes.
+- Requests time out after 15 seconds, to connect and to receive.
+- Answers are cached by barcode for 7 days, as the source's own JSON. A cached answer from a source that can't be right for the barcode (a music answer for an ISBN) is dropped.
+- A scanner that sends Enter twice is ignored the second time: the same value within 300 ms.
+- A batch survives a restart. Its undo and redo don't.
+- Missing covers are looked for by barcode, then by title. Only a single, certain match is used, never one of several.
+
+**Sources that need no key:** MusicBrainz, the Cover Art Archive, Open Library and Google Books (a key is optional). **Sources that need one:** TMDB, Discogs and UPCitemdb. Film, TV and game barcodes therefore find nothing until there are keys.
+
+**Found while reading, not to be copied:**
+
+| In MyMediaScanner | Here |
+| --- | --- |
+| A failed request looks the same as "not found": errors are only written to the debug log | "Not found", "offline", "the source is busy", and "the key was refused" are different answers, as F05 asks |
+| In a batch, a barcode with several matches is never marked as a duplicate of the collection | Duplicates are checked for every kind of answer |
+| The collection is searched for the barcode as scanned, while items are saved with the normalised one, so an 11-digit scan can miss its duplicate | The normalised barcode is searched for |
+| "Save all" records which items were saved only when it ends, so a crash part-way saves them again after a restart | Each item is saved and marked in one transaction |
+| The UPCitemdb title used to search TMDB is cached first, so a second scan of a film with several matches shows the UPCitemdb entry and not the choices | Only the answer that was used is cached |
+| If the TMDB title picked isn't in the repeated search, the first result is used instead | The title picked, or an error |
+| A queued item forgets a music candidate's country, label, catalogue number, track count, status and packaging | To decide with the queue: the JSON must stay readable by MyMediaScanner |
+
+Raising these with MyMediaScanner is the owner's call.
+
+## Proposed decisions
+
+1. **Looking things up is off until it is turned on,** separately from covers, with a sentence saying which services are asked and that they receive the barcode or title. Scanning, duplicate checks and saving by hand work without it (N07). After that, a request is made only when the user scans, searches or asks for missing covers.
+2. **Sources without keys come first.** Music and books work end to end before any key is needed.
+3. **Keys go in the macOS login keychain,** through the `SecretStore` port, before the first source that needs one. The spike in record 0003 showed that this works without `unsafe`, and that a rebuilt debug app loses access, so debug builds use their own service name. The signed app's keychain stays in Phase 9.
+4. **`ureq` again, on background tasks.** No async runtime. A request under way can't be stopped, so cancelling drops its answer (the generation counter that queries already use), and the timeouts bound it. The transport is one function that tests replace, as for covers; a test that reaches the network fails.
+5. **The new crate is `crates/integrations`,** made with the first source. Answers are turned into metadata by pure functions tested on saved answers. The rules for order, ranking and fallback go in the domain crate.
+6. **Requests name the app and its public repository** (`RustyMediaScanner/<version> (<repository address>)`), as MyMediaScanner does with its own. MusicBrainz asks for a way to make contact. No email address is sent.
+7. **Logs hold the source, the status and the time taken.** Never a barcode, a title, an address with a query, or a key.
+8. **An edit made while a lookup is running is never overwritten** by its answer.
+
+## Slices
+
+One pull request each, tests first. Each leaves the app usable.
+
+| Slice | What it adds | Shown by |
+| --- | --- | --- |
+| 1. Scan, offline (P3.1) | A Scan screen with one field for typing or a USB scanner; the 300 ms rule; a search for the barcode in the collection; "Add by hand" opens the form with the barcode filled in; a choice of collection or wishlist | Leading zeroes kept, double Enter, a scan while a dialog or another field has the focus, an 11-digit duplicate |
+| 2. Music lookup (P3.2) | The switch to turn lookups on; the transport with its timeouts, spacing and rests; MusicBrainz and the Cover Art Archive; the cache | Saved answers: none, one, several, malformed, 429 and 503 with Retry-After, timeout, offline |
+| 3. Check and save (P3.3) | The confirmation form, the choice between candidates, the duplicate question | A late answer after another scan; edits kept; keyboard only |
+| 4. Books (P3.2) | Google Books without a key, then Open Library | The fallback, and the 15-minute rest |
+| 5. Keys (P3.2) | The keychain adapter and a settings screen for keys | No key in a log, a backup or `settings.json`; a refused or locked keychain |
+| 6. Film, TV and the rest (P3.2) | UPCitemdb, TMDB and Discogs, in the order above | The whole order as a table of tests; a refused key |
+| 7. Search by title (P3.3) | A title search when a barcode finds nothing | One, several and none for each type |
+| 8. Batch queue (P3.4) | The queue and its statuses, kept across restarts; duplicates inside the batch; undo and redo | Quit and restart with work left; a queue imported from MyMediaScanner |
+| 9. Batch save (P3.4) | Save all, with progress and Cancel; what succeeded and what didn't; history | Stopped at each point, and restarted: nothing saved twice |
+| 10. Missing covers (P3.5) | For one item, and for all, with progress and Cancel | A cover the user chose or removed is left alone |
+| 11. Evidence | The real-window checks, a small live test run by hand, the exit gate's table and the list of what is missing | The exit gate |
+
+TVDB, IGDB, TheAudioDB and fanart.tv are Phase 5; the camera is Phase 7; saving to TMDB is Phase 6. Until Phase 5, a game barcode gives only what UPCitemdb knows.
+
+## For the owner to decide
+
+Slice 1 needs none of these.
+
+1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. Before slice 2.
+2. **The repository's address in requests** (decision 6)? The repository is public, but its address contains the owner's account name. The alternative is the app's name alone, which MusicBrainz may slow down or refuse. Before slice 2.
+3. **The login keychain now** (decision 3), or no source that needs a key until Phase 9? Before slice 5.
+4. **Which MyMediaScanner to follow.** It has 58 commits since the audit. One of them (`ea61c07`) gives TMDB titles their genres, which slice 6 would want. Proposed: keep the audited commit, and look at the later changes to each part as its slice starts.
+5. **A USB scanner to test with.** The exit gate needs one real scanner tried by hand.
+
+## Open
+
+- Each service's current terms, limits and addresses are checked when its slice starts, not taken from MyMediaScanner. In particular, UPCitemdb is asked at its trial address there, even with a key.
