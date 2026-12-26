@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use gpui_kit::{AppContext, QuitMode, TaskExt, application, init, open_window};
 mod app;
 mod backup;
+mod batch;
 mod collection_grid;
 mod collection_table;
 mod covers;

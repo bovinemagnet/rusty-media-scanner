@@ -1,6 +1,6 @@
 use std::{
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 
@@ -15,13 +15,15 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use jiff::{Timestamp, tz::TimeZone};
+use scanner_domain::batch::Item;
 use scanner_domain::catalogue::{
     self, CollectionQuery, Facets, MediaSummary, MediaType, SortField, TextMatch,
 };
 use scanner_domain::lookup::{self, Found};
 use scanner_storage::{
     BackupOptions, BarcodeMatch, Cancel, DataDir, Database, ItemDetails, ItemMetadata,
-    MediaItemRow, Recovery, SharedClose, StorageError, backup_to_with, barcode_cache, media_items,
+    MediaItemRow, Recovery, SharedClose, StorageError, backup_to_with, barcode_cache, batches,
+    media_items,
 };
 
 use crate::scan::Scanned;
@@ -778,6 +780,42 @@ impl CollectionRows {
                     format!("The title couldn't be looked for: {e}")
                 })
         })
+    }
+
+    /// Which library is open. It doesn't hold it, so that it can be closed.
+    pub fn library(&self) -> Option<Weak<Database>> {
+        self.database.as_ref().map(Arc::downgrade)
+    }
+
+    /// The batch that is waiting, or why it couldn't be read. `None` if no library is open.
+    pub fn batch(&self, cx: &gpui_kit::App) -> Option<Task<Result<Vec<Item>, String>>> {
+        let database = self.database.clone()?;
+        Some(cx.background_executor().spawn(async move {
+            let items = database.call(|conn| batches::waiting(conn));
+            items.map_err(|e| {
+                let e = StorageError::from(e);
+                tracing::error!(error = %e.for_log(), "the batch couldn't be read");
+                format!("The batch couldn't be read: {e}")
+            })
+        }))
+    }
+
+    /// Stores the batch as these items. The library itself isn't changed, so it isn't read again.
+    pub fn store_batch(
+        &self,
+        items: Vec<Item>,
+        cx: &gpui_kit::App,
+    ) -> Option<Task<Result<(), String>>> {
+        let database = self.database.clone()?;
+        Some(cx.background_executor().spawn(async move {
+            let now = Timestamp::now().as_millisecond();
+            let stored = database.call(move |conn| batches::store(conn, &items, now));
+            stored.map_err(|e| {
+                let e = StorageError::from(e);
+                tracing::error!(error = %e.for_log(), "the batch couldn't be saved");
+                format!("The batch couldn't be saved: {e}")
+            })
+        }))
     }
 
     /// The answer that was kept for a barcode, if it is of the service that would be asked. Another

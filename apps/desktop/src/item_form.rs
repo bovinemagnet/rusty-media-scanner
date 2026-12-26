@@ -18,6 +18,7 @@ use scanner_domain::catalogue::{self, MediaType};
 use scanner_domain::item_form::{
     format_suggestions, resolutions, subtitle_label, subtitle_suggestions,
 };
+use scanner_domain::lookup;
 use scanner_storage::{BarcodeMatch, ItemMetadata};
 
 use std::time::Instant;
@@ -120,6 +121,7 @@ impl ItemForm {
                 if let Some(found) = found {
                     before.title = found.title.clone().unwrap_or_default();
                     before.subtitle = found.subtitle.clone();
+                    before.description = found.description.clone();
                     before.year = found.year;
                     before.publisher = found.publisher.clone();
                     before.format = found.format.clone();
@@ -323,7 +325,7 @@ impl Render for ItemForm {
                     .as_ref()
                     .and_then(|s| s.found.as_ref())
                     .map(|found| {
-                        let service = found.source.label();
+                        let service = lookup::service_label(&found.sources);
                         Label::new(format!(
                             "{service} gave these details. Change what isn't right."
                         ))

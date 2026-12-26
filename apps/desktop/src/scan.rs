@@ -26,11 +26,12 @@ use gpui_kit::{
 use scanner_domain::{
     barcode,
     catalogue::MediaType,
-    lookup::{self, Found, Source, Trouble},
+    lookup::{self, Candidate, Found, Source, Trouble},
 };
 use scanner_integrations::Services;
 use scanner_storage::BarcodeMatch;
 
+use crate::batch::Batch;
 use crate::collection_table::CollectionRows;
 use crate::item_form::choice;
 
@@ -68,6 +69,11 @@ enum Answer {
         found: Vec<BarcodeMatch>,
     },
     Failed(String),
+    /// It is in the batch now, and may have been before.
+    Batched {
+        barcode: String,
+        was_there: bool,
+    },
 }
 
 impl Answer {
@@ -90,11 +96,19 @@ impl Answer {
             }
             Answer::Looked { barcode, .. } => format!("{barcode} is in your collection."),
             Answer::Failed(message) => message.clone(),
+            Answer::Batched { barcode, was_there } => {
+                let there = if *was_there {
+                    ", which has it already"
+                } else {
+                    ""
+                };
+                format!("{barcode} was added to the batch{there}.")
+            }
         }
     }
 }
 
-type Looked = Result<lookup::Answer, Trouble>;
+pub type Looked = Result<lookup::Answer, Trouble>;
 
 /// What the services that know barcodes say of one that the library doesn't have.
 struct Online {
@@ -140,7 +154,7 @@ impl Online {
                 Some(Ok(_)) => {
                     format!("{service} doesn't have that {one} any more. Choose another.")
                 }
-                Some(Err(trouble)) => went_wrong(service, trouble, "choose"),
+                Some(Err(trouble)) => went_wrong(service, trouble, "choose it"),
             };
         }
         match &self.answer {
@@ -155,60 +169,65 @@ impl Online {
                 "{service} offers {} {one}s. Choose yours, or change the title.",
                 found.len()
             ),
-            Some(Err(trouble)) if self.by_title => went_wrong(service, trouble, "search for"),
+            Some(Err(trouble)) if self.by_title => went_wrong(service, trouble, "search for it"),
             Some(Ok(lookup::Answer::Nothing)) => format!("{service} doesn't know it."),
             Some(Ok(lookup::Answer::One(_))) => format!("{service} has it."),
             Some(Ok(lookup::Answer::Several(releases))) => format!(
                 "{service} has {} releases with this barcode. Choose yours.",
                 releases.len()
             ),
-            Some(Err(trouble)) => went_wrong(service, trouble, "scan"),
+            Some(Err(trouble)) => went_wrong(service, trouble, "scan it"),
         }
     }
 
     /// Each release: whose it is and what it is called, and then what tells it from the others.
     fn releases(&self) -> Vec<(String, String)> {
-        let year = |year: Option<i64>| year.map(|year| year.to_string());
         match &self.answer {
-            Some(Ok(lookup::Answer::One(found))) => vec![(
-                line([found.title.clone(), found.subtitle.clone()]),
-                line([
-                    year(found.year),
-                    found.format.clone(),
-                    found.publisher.clone(),
-                ]),
-            )],
-            Some(Ok(lookup::Answer::Several(releases))) => releases
-                .iter()
-                .map(|release| {
-                    (
-                        line([Some(release.title.clone()), release.subtitle.clone()]),
-                        line([
-                            year(release.year),
-                            release.format.clone(),
-                            release.country.clone(),
-                            release.label.clone(),
-                            release.catalogue_number.clone(),
-                        ]),
-                    )
-                })
-                .collect(),
+            Some(Ok(lookup::Answer::One(found))) => vec![(found_line(found), String::new())],
+            Some(Ok(lookup::Answer::Several(releases))) => {
+                releases.iter().map(candidate_line).collect()
+            }
             _ => Vec::new(),
         }
     }
 }
 
+/// What was found, in one line.
+pub fn found_line(found: &Found) -> String {
+    line([
+        found.title.clone(),
+        found.subtitle.clone(),
+        found.year.map(|year| year.to_string()),
+        found.format.clone(),
+        found.publisher.clone(),
+    ])
+}
+
+/// What one of several is called, and then what tells it from the others.
+pub fn candidate_line(candidate: &Candidate) -> (String, String) {
+    (
+        line([Some(candidate.title.clone()), candidate.subtitle.clone()]),
+        line([
+            candidate.year.map(|year| year.to_string()),
+            candidate.format.clone(),
+            candidate.country.clone(),
+            candidate.label.clone(),
+            candidate.catalogue_number.clone(),
+        ]),
+    )
+}
+
 /// What there is of the parts, in one line.
-fn line<const N: usize>(parts: [Option<String>; N]) -> String {
+pub fn line<const N: usize>(parts: [Option<String>; N]) -> String {
     let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
     parts.collect::<Vec<_>>().join(" · ")
 }
 
-/// Why there is no answer, and what to do again.
-fn went_wrong(service: &str, trouble: &Trouble, again: &str) -> String {
+/// Why there is no answer, and what to do `again`, such as "scan it".
+pub fn went_wrong(service: &str, trouble: &Trouble, again: &str) -> String {
     match trouble {
         Trouble::Unreachable => format!(
-            "{service} couldn't be reached. Check the internet connection, then {again} it again."
+            "{service} couldn't be reached. Check the internet connection, then {again} again."
         ),
         Trouble::Busy { again_in } => {
             // Rounded up, so that it isn't too soon.
@@ -218,12 +237,9 @@ fn went_wrong(service: &str, trouble: &Trouble, again: &str) -> String {
                 _ => (seconds.div_ceil(60), "minute"),
             };
             let s = if count == 1 { "" } else { "s" };
-            let again = match again {
-                "scan" => "Scan",
-                "choose" => "Choose",
-                _ => "Search for",
-            };
-            format!("{service} is busy. {again} it again in {count} {unit}{s}.")
+            let first = again[..1].to_uppercase();
+            let rest = &again[1..];
+            format!("{service} is busy. {first}{rest} again in {count} {unit}{s}.")
         }
         Trouble::Refused => format!("{service} refused to answer."),
         Trouble::Unreadable => format!("{service} sent an answer that can't be read."),
@@ -231,7 +247,13 @@ fn went_wrong(service: &str, trouble: &Trouble, again: &str) -> String {
 }
 
 /// Logs how a lookup went, and never of what.
-fn log_answer(source: Source, answer: &Looked, was_kept: bool, took: Duration, what: &'static str) {
+pub fn log_answer(
+    source: Source,
+    answer: &Looked,
+    was_kept: bool,
+    took: Duration,
+    what: &'static str,
+) {
     let (source, ms) = (source.name(), took.as_millis() as u64);
     match answer {
         Ok(answer) => {
@@ -248,9 +270,9 @@ fn log_answer(source: Source, answer: &Looked, was_kept: bool, took: Duration, w
 
 /// A lookup under way. Letting go of it stops it before its next request; one that has been sent
 /// can't be stopped, and only its answer is dropped.
-struct Asking {
-    stop: Arc<AtomicBool>,
-    _task: Task<()>,
+pub struct Asking {
+    pub stop: Arc<AtomicBool>,
+    pub _task: Task<()>,
 }
 
 impl Drop for Asking {
@@ -292,7 +314,9 @@ pub struct Scan {
     /// such as one that is looked for again because the library was read again.
     may_ask: bool,
     asking: Option<Asking>,
-    _subscriptions: [Subscription; 3],
+    /// Where scans go while it is on, in place of being answered one at a time.
+    pub batch: Entity<Batch>,
+    _subscriptions: [Subscription; 4],
 }
 
 impl EventEmitter<Scanned> for Scan {}
@@ -350,6 +374,10 @@ impl Scan {
         #[cfg(test)]
         let ask: scanner_integrations::service::Ask =
             Arc::new(|_| panic!("a test asked the network"));
+        let services = Arc::new(Services::new(ask, Default::default()));
+        let field = input.focus_handle(cx);
+        let batch = cx.new(|cx| Batch::new(table.clone(), field, services.clone(), cx));
+        let batch_changes = cx.observe(&batch, |_, _, cx| cx.notify());
         Self {
             input,
             title,
@@ -361,11 +389,12 @@ impl Scan {
             looking: None,
             is_online: false,
             wishlist: false,
-            services: Arc::new(Services::new(ask, Default::default())),
+            services,
             online: None,
             may_ask: false,
             asking: None,
-            _subscriptions: [entered, title_entered, reads],
+            batch,
+            _subscriptions: [entered, title_entered, reads, batch_changes],
         }
     }
 
@@ -393,9 +422,19 @@ impl Scan {
     }
 
     /// Whether barcodes are looked up. Turning it on asks nothing before the next scan.
-    pub fn set_online(&mut self, on: bool) {
+    pub fn set_online(&mut self, on: bool, cx: &mut Context<Self>) {
         self.is_online = on;
         self.stop_asking();
+        self.batch.update(cx, |batch, _| batch.set_online(on));
+    }
+
+    /// Whether scans go into the batch. What is in it stays there while they don't.
+    fn turn_batch(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.batch.update(cx, |batch, cx| {
+            batch.is_on = on;
+            cx.notify();
+        });
+        self.start(window, cx);
     }
 
     #[cfg(all(test, feature = "ui-tests"))]
@@ -405,7 +444,7 @@ impl Scan {
 
     /// Puts `ask` in the place of the network, with a clock that nobody waits for.
     #[cfg(all(test, feature = "ui-tests"))]
-    pub fn answer_with(&mut self, ask: scanner_integrations::service::Ask) {
+    pub fn answer_with(&mut self, ask: scanner_integrations::service::Ask, cx: &mut Context<Self>) {
         let start = Instant::now();
         let passed = Arc::new(std::sync::Mutex::new(Duration::ZERO));
         let read = passed.clone();
@@ -414,6 +453,8 @@ impl Scan {
             wait: Arc::new(move |time| *passed.lock().unwrap() += time),
         };
         self.services = Arc::new(Services::new(ask, clock));
+        let services = self.services.clone();
+        self.batch.update(cx, |batch, _| batch.services = services);
     }
 
     /// Takes what was scanned or typed, and empties both fields for the next.
@@ -443,6 +484,22 @@ impl Scan {
             return;
         }
         self.last = Some((code.clone(), now));
+        if self.batch.read(cx).is_on {
+            let was_there = self.batch.read(cx).has(&code);
+            let is_added = self.batch.update(cx, |batch, cx| batch.scan(&code, cx));
+            self.answer = Some(if is_added {
+                Answer::Batched {
+                    barcode: code,
+                    was_there,
+                }
+            } else {
+                Answer::Failed(format!(
+                    "{code} wasn't added to the batch, which couldn't be read."
+                ))
+            });
+            cx.notify();
+            return;
+        }
         // A scan asks again, even about the same code.
         self.stop_asking();
         self.may_ask = true;
@@ -640,7 +697,7 @@ impl Scan {
     }
 
     fn turn_lookups(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_online(on);
+        self.set_online(on, cx);
         cx.emit(TurnedLookups(on));
         // The next scan must not press the switch again.
         window.focus(&self.focus_handle(cx), cx);
@@ -770,7 +827,7 @@ impl Scan {
 
     fn answer(&self, answer: &Answer, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let said = answer.said();
-        let wrong = !matches!(answer, Answer::Looked { .. });
+        let wrong = matches!(answer, Answer::NotABarcode(_) | Answer::Failed(_));
         let looked = match answer {
             Answer::Looked { barcode, found } => Some((barcode.clone(), found)),
             _ => None,
@@ -831,6 +888,12 @@ impl Render for Scan {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let answer = self.answer.as_ref().map(|answer| self.answer(answer, cx));
         let online = self.online.as_ref().map(|online| self.online(online, cx));
+        let is_batch = self.batch.read(cx).is_on;
+        let waiting = Some(self.batch.read(cx).len()).filter(|count| !is_batch && *count > 0);
+        let waiting = waiting.map(|count| match count {
+            1 => "1 item waits in the batch.".to_string(),
+            count => format!("{count} items wait in the batch."),
+        });
         div().id("scan").size_full().overflow_y_scrollbar().child(
             v_flex()
                 .px_5()
@@ -851,19 +914,22 @@ impl Render for Scan {
                 )
                 .children(answer)
                 .children(online)
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .child(Label::new("Save to").text_sm())
-                        .children([(0usize, "Collection"), (1, "Wishlist")].map(|(ix, label)| {
-                            let wishlist = ix == 1;
-                            choice(("save-to", ix), label, self.wishlist == wishlist).on_click(
-                                cx.listener(move |scan, _, window, cx| {
-                                    scan.save_to(wishlist, window, cx);
-                                }),
-                            )
-                        })),
-                )
+                .when(!is_batch, |screen| {
+                    let places = [(0usize, "Collection"), (1, "Wishlist")];
+                    screen.child(
+                        h_flex()
+                            .gap_1()
+                            .child(Label::new("Save to").text_sm())
+                            .children(places.map(|(ix, label)| {
+                                let wishlist = ix == 1;
+                                choice(("save-to", ix), label, self.wishlist == wishlist).on_click(
+                                    cx.listener(move |scan, _, window, cx| {
+                                        scan.save_to(wishlist, window, cx);
+                                    }),
+                                )
+                            })),
+                    )
+                })
                 .child(
                     v_flex()
                         .w_full()
@@ -881,12 +947,31 @@ impl Render for Scan {
                         )
                         .child(
                             Label::new(
-                                "While this is on, each barcode you scan that isn't in your library is sent to one service: an ISBN to Open Library, and any other but an IMDb ID to MusicBrainz. The Cover Art Archive is asked for the cover of the music that is found. A title you search for is sent to MusicBrainz or Open Library.",
+                                "While this is on, each barcode you scan that isn't in your library, or that you keep in a batch, is sent to one service: an ISBN to Open Library, and any other but an IMDb ID to MusicBrainz. The Cover Art Archive is asked for the cover of the music that is found. A title you search for is sent to MusicBrainz or Open Library.",
                             )
                             .text_sm()
                             .text_color(cx.theme().muted_foreground),
                         ),
-                ),
+                )
+                .child(
+                    v_flex()
+                        .w_full()
+                        .pt_3()
+                        .gap_1()
+                        .items_center()
+                        .child(
+                            Switch::new("batch-mode")
+                                .label("Scan several into a batch")
+                                .checked(is_batch)
+                                .on_change(cx.listener(|scan, on: &bool, window, cx| {
+                                    scan.turn_batch(*on, window, cx);
+                                })),
+                        )
+                        .children(
+                            waiting.map(|waiting| Label::new(waiting).id("batch-waiting").text_sm()),
+                        ),
+                )
+                .when(is_batch, |screen| screen.child(self.batch.clone())),
         )
     }
 }

@@ -40,8 +40,8 @@ Primary key: `id`. Not logged to `sync_log`.
 | `barcode_type` | TEXT | no |  | Free text, not an enum. Scans store `BarcodeType.name` (`ean13`, `upcA`, `isbn13`, `isbn10`, `imdbId`, `unknown`); other writers store `MANUAL`, `TMDB`, `IMPORT`, `cddb` or `''`. Read back unchanged |
 | `status` | TEXT | no |  | `confirmed`, `conflict`, `notFound`, `duplicate`, `saved` (`BatchItemStatus.name`); unknown reads as `notFound` |
 | `scanned_at` | INTEGER | no |  | Unix time in **milliseconds** |
-| `metadata_json` | TEXT | yes |  | camelCase object: `barcode`, `barcodeType`, `mediaType`, `title`, `subtitle`, `description`, `coverUrl`, `year`, `publisher`, `format`, `genres[]`, `extraMetadata{}`, `sourceApis[]`, `criticScore`, `criticSource` |
-| `scan_result_json` | TEXT | yes |  | One of `{"type":"single","metadata":{…},"isDuplicate":bool}`, `{"type":"multiMatch","barcode","barcodeType","candidates":[{sourceApi, sourceId, title, subtitle, coverUrl, year, format, mediaType}]}`, `{"type":"notFound","barcode","barcodeType"}`; an unknown `type` reads as notFound |
+| `metadata_json` | TEXT | yes |  | camelCase object: `barcode`, `barcodeType`, `mediaType`, `title`, `subtitle`, `description`, `coverUrl`, `year`, `publisher`, `format`, `genres[]`, `extraMetadata{}`, `sourceApis[]`, `criticScore`, `criticSource`; Rusty Media Scanner adds `seriesExternalId` and `seriesName` at the end if there is a series, which MyMediaScanner passes over |
+| `scan_result_json` | TEXT | yes |  | One of `{"type":"single","metadata":{…},"isDuplicate":bool}`, `{"type":"multiMatch","barcode","barcodeType","candidates":[{sourceApi, sourceId, title, subtitle, coverUrl, year, format, mediaType}]}`, `{"type":"notFound","barcode","barcodeType"}`; an unknown `type` reads as notFound. Rusty Media Scanner adds `country`, `label` and `catalogueNumber` at the end of a candidate that has them |
 | `sort_order` | INTEGER | no | `0` |  |
 
 ### `batch_sessions`
