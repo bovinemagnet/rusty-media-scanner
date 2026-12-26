@@ -24,6 +24,7 @@ cargo run -- --demo                                  # runs the desktop app (def
 cargo run -- --data-dir /tmp/x                       # the window on a real library; it can add, edit, delete and restore items, so use a copy (an empty folder offers an import or a restore from the window; rms-storage does both too)
 cargo test -p scanner-domain                         # domain unit tests (no GPUI)
 cargo test -p scanner-integrations                   # metadata services on made-up answers (never the network)
+cargo test -p scanner-integrations --test live -- --ignored --nocapture  # asks the real services a few times: by hand only, and rarely
 cargo test -p scanner-storage                        # SQLite schema/migration tests (temp dirs; fixture only copied)
 cargo run -p scanner-storage --bin rms-storage -- --data-dir /tmp/x list   # storage harness (import [--rip-library DIR] prints the import preview; import|list|search|check|add|rename|delete|backup|restore); always pass --data-dir in development
 cargo test -p rusty-media-scanner --features ui-tests  # GPUI interaction tests in apps/desktop/src/app.rs
