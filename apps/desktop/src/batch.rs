@@ -34,7 +34,9 @@ use scanner_storage::{
 };
 
 use crate::collection_table::{CollectionRows, local_time};
-use crate::scan::{Asking, candidate_line, found_line, line, log_answer, went_wrong};
+use crate::scan::{
+    Asking, candidate_line, first_asked, found_line, line, log_answer, unknown_to, wrong_at,
+};
 
 /// How many of the newest items are drawn, and how many more each time. Every one takes time in each
 /// frame: 500 take about 17 ms, and 50 about 2.
@@ -64,7 +66,8 @@ enum Lookup {
 
 /// What to ask about an item.
 enum Wanted {
-    Barcode,
+    /// What this service knows of its barcode.
+    Barcode(Source),
     /// One of several releases, by the service's ID for it.
     Release(String),
 }
@@ -393,8 +396,7 @@ impl Batch {
 
     /// Who can be asked about an item that has no details.
     fn source(item: &Item) -> Option<Source> {
-        let source = Source::for_barcode(barcode::detect(&item.barcode));
-        source.filter(|_| item.status == Status::NotFound)
+        first_asked(&item.barcode).filter(|_| item.status == Status::NotFound)
     }
 
     /// Asks about the items that nobody was asked about yet, or in vain. The library is looked in first, as
@@ -417,9 +419,13 @@ impl Batch {
     fn ask(&mut self, ids: impl IntoIterator<Item = String>, cx: &mut Context<Self>) {
         for id in ids {
             let source = self.item(&id).and_then(Self::source);
-            if source.is_some() {
-                self.lookups.insert(id.clone(), Lookup::Waiting);
-                self.turns.push_back((id, Wanted::Barcode));
+            if let Some(first) = source {
+                // Those before the one that failed didn't know it.
+                let source = match self.lookups.insert(id.clone(), Lookup::Waiting) {
+                    Some(Lookup::Failed(failed, _)) => failed,
+                    _ => first,
+                };
+                self.turns.push_back((id, Wanted::Barcode(source)));
             }
         }
         self.ask_next(cx);
@@ -454,36 +460,37 @@ impl Batch {
             return None;
         }
         let source = match wanted {
-            Wanted::Barcode => Self::source(item)?,
+            Wanted::Barcode(source) if item.status == Status::NotFound => source,
+            Wanted::Barcode(_) => return None,
             Wanted::Release(_) if item.status == Status::Conflict => Source::MusicBrainz,
             Wanted::Release(_) => return None,
         };
         let table = self.table.read(cx).delegate();
-        let kept = table.kept_answer(source, item.barcode.clone(), cx)?;
+        let kept = table.kept_answer(item.barcode.clone(), cx)?;
         let stop = Arc::new(AtomicBool::new(false));
         let (services, stopping) = (self.services.clone(), stop.clone());
         let (id, barcode) = (item.id.clone(), item.barcode.clone());
         let task = cx.spawn(async move |this, cx| {
             let started = cx.background_executor().now();
             let (is_choice, what) = match &wanted {
-                Wanted::Barcode => (false, "a barcode"),
+                Wanted::Barcode(_) => (false, "a barcode"),
                 Wanted::Release(_) => (true, "a release"),
             };
             let kept = if is_choice { None } else { kept.await };
             let was_kept = kept.is_some();
-            let answer = match kept {
-                Some(found) => Ok((Answer::One(Box::new(found)), None)),
+            let (source, answer) = match kept {
+                Some((of, found)) => (of, Ok((Answer::One(Box::new(found)), None))),
                 None => {
                     let barcode = barcode.clone();
                     let asked = cx.background_executor().spawn(async move {
                         match wanted {
-                            Wanted::Barcode => services.by_barcode(source, &barcode, &stopping),
+                            Wanted::Barcode(_) => services.by_barcode(source, &barcode, &stopping),
                             Wanted::Release(release) => services
                                 .release(&release, &stopping)
                                 .map(|answer| (answer, None)),
                         }
                     });
-                    asked.await
+                    (source, asked.await)
                 }
             };
             let took = cx.background_executor().now().duration_since(started);
@@ -527,6 +534,13 @@ impl Batch {
             Ok(_) if is_choice => _ = self.lookups.insert(id.into(), Lookup::Gone(source)),
             Ok(answer) => {
                 if answer == Answer::Nothing {
+                    let next = source.after(barcode::detect(&item.barcode));
+                    if let Some(next) = next {
+                        // At the end, because the shops are slow, and the others may be known before.
+                        self.lookups.insert(id.into(), Lookup::Waiting);
+                        self.turns.push_back((id.into(), Wanted::Barcode(next)));
+                        return;
+                    }
                     self.lookups.insert(id.into(), Lookup::Unknown(source));
                 }
                 self.answer(batches::answered(&item, source, &answer), cx);
@@ -546,10 +560,10 @@ impl Batch {
     fn give_up(&mut self, source: Source, trouble: Trouble) {
         for (id, wanted) in std::mem::take(&mut self.turns) {
             let of = match wanted {
-                Wanted::Barcode => self.item(&id).and_then(Self::source),
-                Wanted::Release(_) => Some(Source::MusicBrainz),
+                Wanted::Barcode(of) => of,
+                Wanted::Release(_) => Source::MusicBrainz,
             };
-            if of == Some(source) {
+            if of == source {
                 self.lookups.insert(id, Lookup::Failed(source, trouble));
             } else {
                 self.turns.push_back((id, wanted));
@@ -589,6 +603,18 @@ impl Batch {
         }
         self.changed(cx);
         self.ask_next(cx);
+    }
+
+    pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.save.is_none() {
+            self.act(window, cx, Queue::undo);
+        }
+    }
+
+    pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.save.is_none() {
+            self.act(window, cx, Queue::redo);
+        }
     }
 
     fn keep(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -700,8 +726,13 @@ impl Batch {
 
     /// Saves all that is ready, one after another.
     pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ready = self.ready().map(|item| item.id.clone()).collect();
+        self.save_these(ready, window, cx);
+    }
+
+    /// Saves these items, which are ready, one after another.
+    fn save_these(&mut self, left: VecDeque<String>, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.field, cx);
-        let left: VecDeque<_> = self.ready().map(|item| item.id.clone()).collect();
         if self.save.is_some() || left.is_empty() {
             return;
         }
@@ -919,7 +950,7 @@ impl Batch {
             (Status::NotFound | Status::Conflict, Some(lookup)) => match lookup {
                 Lookup::Waiting => "Waiting to be looked up…".into(),
                 Lookup::Asking(source) => format!("Asking {}…", source.label()),
-                Lookup::Unknown(source) => format!("{} doesn't know it", source.label()),
+                Lookup::Unknown(source) => unknown_to(&item.barcode, *source),
                 Lookup::Gone(source) => format!(
                     "{} doesn't have that release any more. Choose another.",
                     source.label()
@@ -930,7 +961,7 @@ impl Batch {
                     } else {
                         "look it up"
                     };
-                    went_wrong(source.label(), trouble, again)
+                    wrong_at(&item.barcode, *source, trouble, again)
                 }
             },
             (Status::Confirmed, _) => "Ready to save".into(),
@@ -1015,6 +1046,17 @@ impl Batch {
                         .toggled(is_choosing)
                         .on_click(cx.listener(move |batch, _, window, cx| {
                             batch.show_matches(&id, window, cx);
+                        })),
+                )
+            })
+            .when(item.status == Status::Confirmed, |buttons| {
+                let id = id.clone();
+                let place = place(self.wishlist);
+                buttons.child(
+                    button("batch-save-one", "Save")
+                        .accessibility_label(format!("Save to your {place}: {name}"))
+                        .on_click(cx.listener(move |batch, _, window, cx| {
+                            batch.save_these([id.clone()].into(), window, cx);
                         })),
                 )
             })
@@ -1357,7 +1399,7 @@ impl Render for Batch {
                             .label("Undo")
                             .disabled(!can_undo)
                             .on_click(cx.listener(|batch, _, window, cx| {
-                                batch.act(window, cx, Queue::undo);
+                                batch.undo(window, cx);
                             })),
                     )
                     .child(
@@ -1366,7 +1408,7 @@ impl Render for Batch {
                             .label("Redo")
                             .disabled(!can_redo)
                             .on_click(cx.listener(|batch, _, window, cx| {
-                                batch.act(window, cx, Queue::redo);
+                                batch.redo(window, cx);
                             })),
                     )
                     .when(!unasked.is_empty(), |buttons| {

@@ -63,3 +63,18 @@ fn an_answer_is_kept_for_seven_days_under_mymediascanners_key() {
         .unwrap();
     assert_eq!(logged, 0, "never synced, as in MyMediaScanner");
 }
+
+#[test]
+fn a_shops_answer_has_no_kind_as_in_mymediascanner() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    barcode_cache::keep(&conn, "4006381333931", Source::Upcitemdb, "{}", 1).unwrap();
+    let row: (Option<String>, String) = conn
+        .query_row(
+            "SELECT media_type_hint, source_api FROM barcode_cache",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(row, (None, "upcitemdb".into()));
+}
