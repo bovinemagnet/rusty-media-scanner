@@ -228,6 +228,9 @@ REOPENED_STEPS = [
 # The Scan screen, worked as a USB scanner would: keys and Enter, one code after another.
 BATCH_STEPS = [
     ("wait 1500", None),
+    # As small as CI's display, where the first scan is below the edge.
+    ("resize 1024 700", None),
+    ("wait 400", None),
     ("click id:open-scan", None),
     ("wait 300", None),
     ("click id:look-up-online", None),
@@ -250,9 +253,13 @@ BATCH_STEPS = [
     ("find id:batch-item-1", {"label": "5012345678900 · Already in your library, or scanned twice"}),
     ("find id:batch-item-2", {"label": "0000000000024 · MusicBrainz couldn't be reached. Check the internet connection, then look it up again."}),
     ("screenshot {shots}/batch.png", None),
+    ("scroll id:batch-status 0 -400", None),
+    ("wait 300", None),
     ("click id:batch-remove-0", None),
     ("wait 400", None),
     ("find id:batch-status", {"label": "2 in the batch: 1 duplicate, 1 without details."}),
+    ("scroll id:batch-item-0 0 400", None),
+    ("wait 300", None),
     ("click id:batch-undo", None),
     ("wait 400", None),
     ("find id:batch-status", {"label": "3 in the batch: 1 ready to save, 1 duplicate, 1 without details."}),
