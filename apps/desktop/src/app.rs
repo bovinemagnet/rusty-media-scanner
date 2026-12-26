@@ -1227,6 +1227,26 @@ impl CatalogueApp {
                         })
                     })
             });
+            let tags = data.tags.iter().map(|(id, name)| {
+                let view = view.clone();
+                let chosen = facets.tags.contains(id);
+                let tag = id.clone();
+                Button::new(SharedString::from(format!("tag-filter-{id}")))
+                    .small()
+                    .label(name.clone())
+                    .selected(chosen)
+                    .toggled(chosen)
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |app, cx| {
+                            app.change_facets(cx, |facets| {
+                                if !facets.tags.remove(&tag) {
+                                    facets.tags.insert(tag.clone());
+                                }
+                            })
+                        })
+                    })
+            });
+            let has_tags = !data.tags.is_empty();
             let no_genres = data.genres.is_empty();
             let clear = view.clone();
             dialog
@@ -1256,6 +1276,16 @@ impl CatalogueApp {
                                 Label::new("No genres in your collection yet.")
                                     .id("no-genres")
                                     .text_sm(),
+                            )
+                        })
+                        .when(has_tags, |content| {
+                            content.child(Label::new("Tags").text_sm()).child(
+                                div()
+                                    .id("filter-tags")
+                                    .test_support()
+                                    .max_h(px(240.))
+                                    .overflow_y_scroll()
+                                    .child(h_flex().flex_wrap().gap_1().children(tags)),
                             )
                         }),
                 )
@@ -6578,6 +6608,80 @@ mod tests {
             step(&mut |w, cx| w.click("clear-facets", cx)),
             seen("1 item", "", &["Jazz"])
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_collection_is_filtered_by_tag(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        let filter = |id: &str| tag("filter", id);
+        // The status and the line that says what is filtered.
+        let seen = |cx: &mut TestAppContext| {
+            let mut seen = Default::default();
+            turn(cx, handle, |window, _| {
+                let summary = window.try_find("facet-summary");
+                let summary = summary.and_then(|line| line.value().map(String::from));
+                seen = (label(window, "collection-status").unwrap(), summary);
+            });
+            seen
+        };
+        let says = |status: &str, filters: &str| (status.to_string(), Some(filters.to_string()));
+        turn(cx, handle, |window, cx| window.click("more-filters", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(filter("tag-fav")).label(), Some("favourite ⭐"));
+            assert_eq!(window.find(filter("tag-fav")).checked(), Some(false));
+            assert!(window.try_find(filter("tag-old")).is_none(), "deleted");
+            window.click(filter("tag-fav"), cx);
+        });
+        assert_eq!(seen(cx), says("2 items", "Filters: tag×1"));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(filter("tag-fav")).checked(), Some(true));
+            // Only something on the wishlist has this one, so the two add up to the same.
+            window.click(filter("tag-watch"), cx);
+        });
+        assert_eq!(seen(cx), says("2 items", "Filters: tag×2"));
+        turn(cx, handle, |window, cx| window.click("filters-done", cx));
+        cx.executor().advance_clock(SECOND);
+
+        // A new name is the same tag.
+        turn(cx, handle, |_, cx| select(&app, "med-film-1", cx));
+        turn(cx, handle, |window, cx| window.click("edit-tags", cx));
+        turn(cx, handle, |window, cx| {
+            window.click(tag("rename", "tag-fav"), cx)
+        });
+        turn(cx, handle, |window, cx| {
+            replace(window, "tag-name", "Best", cx);
+            window.press("enter", cx);
+        });
+        assert_eq!(seen(cx), says("2 items", "Filters: tag×2"));
+        // Off the selected item: it leaves the list, and the dialog is still about it.
+        turn(cx, handle, |window, cx| {
+            window.click(tag("on", "tag-fav"), cx)
+        });
+        assert_eq!(seen(cx), says("1 item", "Filters: tag×2"));
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("detail-empty").is_some());
+            window.click(tag("on", "tag-watch"), cx);
+        });
+        assert_eq!(seen(cx), says("2 items", "Filters: tag×2"));
+        // A deleted tag can't be chosen off any more, so it stops filtering by itself.
+        for (id, left) in [
+            ("tag-fav", says("1 item", "Filters: tag×1")),
+            ("tag-watch", ("6 items".to_string(), None)),
+        ] {
+            turn(cx, handle, |window, cx| window.click(tag("delete", id), cx));
+            turn(cx, handle, |window, cx| window.click("tag-delete-yes", cx));
+            assert_eq!(seen(cx), left);
+        }
+        turn(cx, handle, |window, cx| window.click("tags-done", cx));
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| window.click("more-filters", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find(filter("tag-fav")).is_none());
+            assert!(window.try_find("filter-tags").is_none(), "no empty heading");
+        });
     }
 
     #[gpui_kit::test]
