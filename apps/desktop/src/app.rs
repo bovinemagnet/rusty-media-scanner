@@ -4476,7 +4476,7 @@ mod tests {
         cx: &mut gpui_kit::App,
     ) {
         let id = id.into();
-        for _ in 0..60 {
+        for _ in 0..160 {
             window.render_frame(cx);
             if window
                 .try_find(id.clone())
@@ -11308,5 +11308,44 @@ mod tests {
             stored(&data, BATCH),
             ["96385074 notFound, 4444444444441 notFound"]
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_long_batch_shows_the_newest_until_more_are_wanted(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let rows = (0..120).map(|ix| {
+            format!(
+                "INSERT INTO batch_queue_items (id, session_id, barcode, barcode_type, status, scanned_at, sort_order)
+                 VALUES ('i{ix}', 'bs-active', '{}', 'ean13', 'notFound', 1, {ix});",
+                4_000_000_000_000_u64 + ix
+            )
+        });
+        in_library(&data, &rows.collect::<String>());
+        let (handle, _) = scanning(cx, &data);
+        let shown = |cx: &mut TestAppContext| {
+            let mut shown = Vec::new();
+            turn(cx, handle, |window, _| {
+                let is_shown = |ix: &usize| window.try_find(("batch-item", *ix)).is_some();
+                shown = (0..120).filter(is_shown).collect();
+            });
+            (shown.first().copied(), shown.len())
+        };
+        assert_eq!(
+            batch_status(cx, handle),
+            "120 in the batch: 120 without details."
+        );
+        assert_eq!(shown(cx), (Some(70), 50));
+        for left in [(Some(20), 100), (Some(0), 120)] {
+            turn(cx, handle, |window, cx| {
+                tab_to(window, "batch-more", cx);
+                window.press("enter", cx);
+            });
+            assert_eq!(shown(cx), left);
+            answered(cx, handle);
+        }
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("batch-more").is_none());
+        });
     }
 }

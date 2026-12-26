@@ -29,6 +29,10 @@ use scanner_storage::{Database, batches};
 use crate::collection_table::CollectionRows;
 use crate::scan::{Asking, candidate_line, found_line, line, log_answer, went_wrong};
 
+/// How many of the newest items are drawn, and how many more each time. Every one takes time in each
+/// frame: 500 take about 17 ms, and 50 about 2.
+const AT_ONCE: usize = 50;
+
 /// The batch isn't being written any more: it is stored, or it couldn't be.
 pub struct Settled {
     pub failed: bool,
@@ -93,6 +97,8 @@ pub struct Batch {
     asking: Option<(String, Asking)>,
     /// The item whose matches are shown.
     choosing: Option<String>,
+    /// How many items are drawn at most.
+    at_most: usize,
     _reads: Subscription,
 }
 
@@ -125,6 +131,7 @@ impl Batch {
             turns: VecDeque::new(),
             asking: None,
             choosing: None,
+            at_most: AT_ONCE,
             _reads: reads,
         }
     }
@@ -148,6 +155,7 @@ impl Batch {
         self.failure = None;
         (self.reading, self.storing) = (None, None);
         self.choosing = None;
+        self.at_most = AT_ONCE;
         self.looking.clear();
         self.lookups.clear();
         self.stop_asking();
@@ -737,7 +745,8 @@ impl Render for Batch {
             Vec::new()
         };
         let shown = self.shown.clone();
-        let rows = shown.iter().enumerate().rev();
+        let rows = shown.iter().enumerate().rev().take(self.at_most);
+        let older = shown.len().saturating_sub(self.at_most);
         let rows: Vec<_> = rows.map(|(ix, item)| self.row(ix, item, cx)).collect();
         v_flex()
             .w_full()
@@ -795,6 +804,18 @@ impl Render for Batch {
                     }),
             )
             .child(v_flex().w_full().children(rows))
+            .when(older > 0, |batch| {
+                batch.child(
+                    Button::new("batch-more")
+                        .small()
+                        .label(format!("Show {} more of {older}", older.min(AT_ONCE)))
+                        .on_click(cx.listener(|batch, _, window, cx| {
+                            window.focus(&batch.field, cx);
+                            batch.at_most += AT_ONCE;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 Label::new("A batch can't be saved to your library yet.")
                     .text_sm()
