@@ -202,7 +202,7 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 
 | Missing | When |
 | --- | --- |
-| TMDB: a film's or series' own title, year, cast and cover, an IMDb ID, and its choices | Slice 6, after questions 3 and 9 |
+| TMDB: a film's or series' own title, year, description, cover and rating, an IMDb ID, and its choices | Slice 6, after questions 3 and 9 |
 | Discogs, for music that MusicBrainz doesn't have | Slice 6, after questions 3 and 10 |
 | Google Books, before Open Library | Slice 5, after question 7 |
 | A screen for the services' keys | Slice 5, after question 3 |
