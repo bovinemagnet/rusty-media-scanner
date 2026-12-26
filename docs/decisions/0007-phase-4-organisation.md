@@ -82,6 +82,15 @@ Slice 8 is where the full-text index first sees a real `DELETE`: until now items
 
 ## For the owner to decide
 
+**Decided on 2026-12-27,** each as proposed:
+
+- **1:** later corrections to MyMediaScanner are taken over when their part is built, and named here. The audited commit stays the base.
+- **2:** any row of a list can be saved with what the file says. Books and music are also looked up if lookups are on, never at UPCitemdb.
+- **5:** several items at once: add or remove a tag, put on a shelf, set a location, and move to Trash.
+- **6:** overdue loans are shown in the window. The system's notifications come with the packaged app in Phase 9.
+
+**Still open:** 3 (before slice 10), 4 (before slice 8) and 7 (before slice 9). The questions as they were asked:
+
 1. **Which MyMediaScanner to follow** (question 5 of record 0006, which wasn't answered). It is now concrete. This port copies one of its faults on purpose: when an item is taken off a shelf, the log says that it was at position 0. MyMediaScanner has corrected that since (`a725195`, its issue #174). Slice 3 is the first to write it. Its search for duplicates was also made faster, with the same result (`3e839fd`). Proposed: keep the audited commit as the base, but take over later corrections to each part when its slice starts, and name them here. Before slice 3.
 2. **Lists without a service.** Letterboxd and Trakt list films and series, which were looked up at TMDB, and that is in Phase 5. Proposed: a row can always be saved with what the file says, its title, author, year and ISBN. If lookups are on, books and music are also asked of Open Library and MusicBrainz, never of UPCitemdb, whose 100 requests a day one list would use up. Before slice 10.
 3. **What a list means.** MyMediaScanner puts every row in the collection, also books marked "to read" and films that were only watched. It doesn't use the Goodreads rating and review, or the Discogs condition. Proposed: the preview asks whether to save to the collection or the wishlist, as a batch does, and ratings, reviews and conditions are kept. Before slice 10.
