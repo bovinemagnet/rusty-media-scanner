@@ -67,12 +67,26 @@ impl MusicBrainz {
             .as_deref()
             .and_then(|id| self.details(id, stop).ok()?);
         let release = details.as_ref().unwrap_or(short);
+        let found = self.with_cover(release, stop);
+        let keep = details.and_then(|details| serde_json::to_string(&details).ok());
+        Ok((Answer::One(Box::new(found)), keep))
+    }
+
+    /// One of the releases that were offered, with its cover: [`Answer::One`], or [`Answer::Nothing`] if
+    /// it is no longer there. It blocks, as [`Self::by_barcode`] does.
+    pub fn by_id(&self, id: &str, stop: &AtomicBool) -> Result<Answer, Trouble> {
+        Ok(match self.details(id, stop)? {
+            Some(release) => Answer::One(Box::new(self.with_cover(&release, stop))),
+            None => Answer::Nothing,
+        })
+    }
+
+    fn with_cover(&self, release: &Release, stop: &AtomicBool) -> Found {
         let mut found = release.found();
         if let Some(cover) = self.cover(release, stop) {
             found.cover_url = Some(cover);
         }
-        let keep = details.and_then(|details| serde_json::to_string(&details).ok());
-        Ok((Answer::One(Box::new(found)), keep))
+        found
     }
 
     fn details(&self, id: &str, stop: &AtomicBool) -> Result<Option<Release>, Trouble> {
@@ -710,6 +724,41 @@ mod tests {
             assert_eq!(one(answer).subtitle.as_deref(), Some("U2"));
             assert_eq!(keep, None);
         }
+    }
+
+    #[test]
+    fn a_release_that_was_chosen_is_fetched_whole_or_not_at_all() {
+        let release = "musicbrainz.org/ws/2/release/abc-123";
+        let (music, asked) = music(vec![
+            (release, reply(200, &sample().to_string())),
+            (
+                "coverartarchive.org/release/abc-123",
+                reply(
+                    200,
+                    r#"{"images":[{"front":true,"image":"https://example.com/f.jpg"}]}"#,
+                ),
+            ),
+        ]);
+        let found = one(music.by_id("abc-123", &RUNNING).unwrap());
+        assert_eq!(found.subtitle.as_deref(), Some("U2"));
+        assert_eq!(
+            found.cover_url.as_deref(),
+            Some("https://example.com/f.jpg")
+        );
+        assert_eq!(asked.lock().unwrap().len(), 2, "the search isn't repeated");
+        for (details, expected) in [
+            (reply(404, ""), Ok(Answer::Nothing)),
+            (reply(500, ""), Err(Trouble::Unreachable)),
+            (reply(403, ""), Err(Trouble::Refused)),
+            (reply(200, "?"), Err(Trouble::Unreadable)),
+        ] {
+            let (music, asked) = self::music(vec![(release, details)]);
+            assert_eq!(music.by_id("abc-123", &RUNNING), expected);
+            assert_eq!(asked.lock().unwrap().len(), 1);
+        }
+        let (music, asked) = self::music(vec![(release, reply(200, "{}"))]);
+        music.by_id("abc-123", &AtomicBool::new(true)).unwrap_err();
+        assert!(asked.lock().unwrap().is_empty(), "nobody wants it any more");
     }
 
     #[test]

@@ -10,16 +10,20 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AppContext, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement,
-    Render, SharedString, Styled, Subscription, Window, actions, prelude::FluentBuilder as _,
+    AppContext, Context, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement, Render, SharedString, Styled, Subscription, Window, actions,
+    prelude::FluentBuilder as _,
 };
 use scanner_domain::catalogue::{self, MediaType};
 use scanner_domain::item_form::{
     format_suggestions, resolutions, subtitle_label, subtitle_suggestions,
 };
-use scanner_storage::ItemMetadata;
+use scanner_storage::{BarcodeMatch, ItemMetadata};
+
+use std::time::Instant;
 
 use crate::app::DIALOG_BUTTONS;
+use crate::scan::Scanned;
 
 actions!(item_form, [NextField, PreviousField]);
 
@@ -28,8 +32,8 @@ pub const CONTEXT: &str = "ItemForm";
 pub struct ItemForm {
     /// The item being edited; `None` adds one.
     pub id: Option<String>,
-    /// The barcode a new item was scanned with.
-    pub barcode: Option<String>,
+    /// The scan that a new item is for.
+    pub scanned: Option<Scanned>,
     /// The fields as they were read, or an empty item.
     pub before: ItemMetadata,
     media_type: MediaType,
@@ -46,8 +50,19 @@ pub struct ItemForm {
     first_review: SharedString,
     resolution: Option<String>,
     pub error: Option<SharedString>,
+    /// What the library already has that may be the same. The user is asked about it.
+    pub duplicate: Option<Duplicate>,
     pub saving: bool,
     _format_changed: Subscription,
+}
+
+pub struct Duplicate {
+    /// The title and year that were looked for.
+    pub of: (String, Option<i64>),
+    pub items: Vec<BarcodeMatch>,
+    pub asked_at: Instant,
+    /// Takes the focus with the question, so that no Enter that was on its way answers it.
+    pub focus: FocusHandle,
 }
 
 /// A box and what it first held, which can differ from the stored text: a one-line box drops line
@@ -89,19 +104,27 @@ fn optional(changed: Option<SharedString>, before: &Option<String>) -> Option<St
 impl ItemForm {
     pub fn new(
         editing: Option<(String, ItemMetadata)>,
-        barcode: Option<String>,
+        scanned: Option<Scanned>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let (id, before) = match editing {
             Some((id, before)) => (Some(id), before),
             None => {
-                let media_type = MediaType::Unknown.name().to_string();
-                let empty = ItemMetadata {
-                    media_type,
+                let found = scanned.as_ref().and_then(|scanned| scanned.found.as_ref());
+                let media_type = found.map_or(MediaType::Unknown, |found| found.media_type);
+                let mut before = ItemMetadata {
+                    media_type: media_type.name().to_string(),
                     ..ItemMetadata::default()
                 };
-                (None, empty)
+                if let Some(found) = found {
+                    before.title = found.title.clone().unwrap_or_default();
+                    before.subtitle = found.subtitle.clone();
+                    before.year = found.year;
+                    before.publisher = found.publisher.clone();
+                    before.format = found.format.clone();
+                }
+                (None, before)
             }
         };
         let text = |stored: &Option<String>| stored.clone().unwrap_or_default();
@@ -129,7 +152,7 @@ impl ItemForm {
             first_review: review.read(cx).value(),
             review,
             id,
-            barcode,
+            scanned,
             before,
             title,
             subtitle,
@@ -138,6 +161,7 @@ impl ItemForm {
             publisher,
             description,
             error: None,
+            duplicate: None,
             saving: false,
             _format_changed: format_changed,
         }
@@ -244,7 +268,8 @@ fn button_row() -> gpui_kit::Div {
     h_flex().key_context(DIALOG_BUTTONS).flex_wrap().gap_1()
 }
 
-fn choice(id: impl Into<ElementId>, label: &'static str, chosen: bool) -> Button {
+/// One of a few to choose between.
+pub fn choice(id: impl Into<ElementId>, label: impl Into<SharedString>, chosen: bool) -> Button {
     Button::new(id)
         .small()
         .label(label)
@@ -276,7 +301,7 @@ impl Render for ItemForm {
         let resolutions = self.resolutions(cx);
         let resolution_choices = resolutions.iter().enumerate().map(|(ix, resolution)| {
             let chosen = self.resolution.as_deref() == Some(*resolution);
-            choice(("form-resolution", ix), resolution, chosen).on_click(cx.listener(
+            choice(("form-resolution", ix), *resolution, chosen).on_click(cx.listener(
                 move |form, _, _, cx| {
                     form.resolution = (!chosen).then(|| resolution.to_string());
                     cx.notify();
@@ -288,11 +313,18 @@ impl Render for ItemForm {
             .on_action(|_: &NextField, window, cx| window.focus_next(cx))
             .on_action(|_: &PreviousField, window, cx| window.focus_prev(cx))
             .gap_3()
-            .children(self.barcode.as_ref().map(|barcode| {
-                Label::new(format!("Barcode {barcode}"))
+            .children(self.scanned.as_ref().map(|scanned| {
+                Label::new(format!("Barcode {}", scanned.barcode))
                     .id("form-barcode")
                     .text_sm()
             }))
+            .when(
+                self.scanned.as_ref().is_some_and(|s| s.found.is_some()),
+                |form| {
+                    let said = "MusicBrainz gave these details. Change what isn't right.";
+                    form.child(Label::new(said).id("form-source").text_sm())
+                },
+            )
             .child(labelled("Type", button_row().children(types)))
             .child(field("Title", "form-title", &self.title))
             .child(field(

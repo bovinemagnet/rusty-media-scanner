@@ -4,9 +4,9 @@ use crate::{
     collection_table::{Change, CollectionRows, Failure, Source, trashed_label},
     covers::{self, Covers, Viewer, Wanted},
     import::{self, Import, Kind, Step},
-    item_form::{self, ItemForm},
+    item_form::{self, Duplicate, ItemForm},
     remembered::{Brightness, Remembered},
-    scan::{AddScanned, Scan, TurnedLookups},
+    scan::{self, Scan, Scanned, TurnedLookups},
 };
 #[cfg(feature = "measure")]
 #[path = "measure.rs"]
@@ -201,6 +201,39 @@ pub struct CatalogueApp {
     _subscriptions: Vec<Subscription>,
 }
 
+/// How soon after the question a press on Save is still the double-click that brought it up.
+const SAME_PRESS: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Asks whether to save an item whose title and year the library already has.
+fn duplicate_question(duplicate: &Duplicate) -> impl IntoElement + use<> {
+    let said =
+        "Your library already has this title from the same year. Is this another edition or copy?";
+    v_flex()
+        .id("form-duplicate")
+        .role(Role::Alert)
+        .test_support()
+        .track_focus(&duplicate.focus)
+        .aria_label(said)
+        .gap_1()
+        .text_sm()
+        .child(Label::new(said))
+        .children(
+            duplicate
+                .items
+                .iter()
+                .take(3)
+                .enumerate()
+                .map(|(ix, item)| {
+                    let item = scan::describe(item);
+                    div()
+                        .id(("form-duplicate-item", ix))
+                        .test_support()
+                        .aria_label(item.clone())
+                        .child(Label::new(item))
+                }),
+        )
+}
+
 impl CatalogueApp {
     pub fn new(
         source: Source,
@@ -258,11 +291,10 @@ impl CatalogueApp {
                 remembered.keep_lookups(turned.0, cx);
             });
         });
-        let scan_events =
-            cx.subscribe_in(&scan, window, |app, _, event: &AddScanned, window, cx| {
-                app.clear_write_failure(cx);
-                app.open_form(None, Some(event.0.clone()), window, cx);
-            });
+        let scan_events = cx.subscribe_in(&scan, window, |app, _, event: &Scanned, window, cx| {
+            app.clear_write_failure(cx);
+            app.open_form(None, Some(event.clone()), window, cx);
+        });
         let search_events = cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().to_string();
@@ -2073,24 +2105,36 @@ impl CatalogueApp {
     fn open_form(
         &mut self,
         editing: Option<(String, ItemMetadata)>,
-        barcode: Option<String>,
+        scanned: Option<Scanned>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Whichever form it is, a scanner is likely to be in hand.
         let scanning = self.is_scanning(cx);
-        let (title, save_label) = if editing.is_some() {
-            ("Edit item", "Save changes")
-        } else {
-            ("Add item by hand", "Save to collection")
+        let is_edit = editing.is_some();
+        let title = match &scanned {
+            _ if is_edit => "Edit item",
+            Some(scanned) if scanned.found.is_some() => "Check what was found",
+            _ => "Add item by hand",
         };
-        let form = cx.new(|cx| ItemForm::new(editing, barcode, window, cx));
+        let save_label = match &scanned {
+            _ if is_edit => "Save changes",
+            Some(scanned) if scanned.wishlist => "Save to wishlist",
+            _ => "Save to collection",
+        };
+        let form = cx.new(|cx| ItemForm::new(editing, scanned, window, cx));
         self.form = Some(form.clone());
         let view = cx.entity();
         let shown = form.clone();
         window.open_dialog(cx, move |dialog, window, cx| {
             let form = shown.read(cx);
             let (saving, error) = (form.saving, form.error.clone());
+            let duplicate = form.duplicate.as_ref().map(duplicate_question);
+            let save_label = match duplicate {
+                _ if saving => "Saving…",
+                Some(_) => "Save anyway",
+                None => save_label,
+            };
             let (save, confirm) = (view.clone(), view.clone());
             let (cancel, escape, composing) = (shown.clone(), shown.clone(), shown.clone());
             dialog
@@ -2111,6 +2155,7 @@ impl CatalogueApp {
                                 .aria_label(message.clone())
                                 .child(Label::new(message).text_sm().text_color(cx.theme().danger))
                         }))
+                        .children(duplicate)
                         .child(
                             h_flex()
                                 .key_context(DIALOG_BUTTONS)
@@ -2126,7 +2171,7 @@ impl CatalogueApp {
                                 .child(
                                     Button::new("form-save")
                                         .primary()
-                                        .label(if saving { "Saving…" } else { save_label })
+                                        .label(save_label)
                                         .on_click(move |_, window, cx| {
                                             save.update(cx, |app, cx| app.save_form(window, cx));
                                         }),
@@ -2149,11 +2194,13 @@ impl CatalogueApp {
     }
 
     /// Saves the form, and closes it only once that has worked, so a failure loses nothing you typed.
+    /// What is saved from a scan is asked about first if its title is there already, and saving the
+    /// same again is the answer. Enter can't give it, because it saves nothing on the Scan screen.
     fn save_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.form.clone() else {
             return;
         };
-        let change = form.update(cx, |form, cx| {
+        let filled = form.update(cx, |form, cx| {
             if form.saving {
                 return None;
             }
@@ -2165,40 +2212,116 @@ impl CatalogueApp {
                 }
                 Ok(after) => {
                     form.error = None;
-                    let before = form.before.clone();
-                    Some(match form.id.clone() {
-                        Some(_) if after == before => None,
-                        Some(id) => Some(Change::Edit {
-                            id,
-                            before: before.into(),
-                            after: after.into(),
-                        }),
-                        None => Some(Change::Add {
-                            item: after,
-                            barcode: form.barcode.clone(),
-                        }),
-                    })
+                    Some(after)
                 }
             }
         });
         // The footer is drawn with the dialog, not with the form.
         window.refresh();
-        let Some(change) = change else {
+        let Some(after) = filled else {
             return;
         };
-        let Some(change) = change else {
+        let (id, before, scanned) = {
+            let form = form.read(cx);
+            (form.id.clone(), form.before.clone(), form.scanned.clone())
+        };
+        let Some(id) = id else {
+            let of = (after.title.clone(), after.year);
+            let now = cx.background_executor().now();
+            let is_same_press = form.read(cx).duplicate.as_ref().is_some_and(|asked| {
+                asked.of == of && now.duration_since(asked.asked_at) < SAME_PRESS
+            });
+            if is_same_press {
+                return;
+            }
+            let asked = form.update(cx, |form, _| form.duplicate.take());
+            let is_answered = asked.is_some_and(|asked| asked.of == of);
+            let ask = scanned.as_ref().is_some_and(|scan| !scan.anyway) && !is_answered;
+            let change = Change::Add {
+                item: after.into(),
+                scanned,
+            };
+            return if ask {
+                self.save_unless_there(of, change, form, window, cx)
+            } else {
+                self.save_change(change, form, window, cx)
+            };
+        };
+        if after == before {
             // Nothing to save. MyMediaScanner would mark the item as changed, and sync it.
             return self.close_form(window, cx);
+        }
+        let change = Change::Edit {
+            id,
+            before: before.into(),
+            after: after.into(),
         };
+        self.save_change(change, form, window, cx);
+    }
+
+    /// Looks for the title and year that are about to be saved, and asks if they are there already.
+    fn save_unless_there(
+        &mut self,
+        of: (String, Option<i64>),
+        change: Change,
+        form: Entity<ItemForm>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         form.update(cx, |form, _| form.saving = true);
-        let added = matches!(change, Change::Add { .. });
+        let search = self
+            .table
+            .read(cx)
+            .delegate()
+            .with_title(of.0.clone(), of.1, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let found = search.await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                let problem = match found {
+                    Ok(items) if items.is_empty() => {
+                        return app.save_change(change, form, window, cx);
+                    }
+                    Ok(items) => Ok(Duplicate {
+                        of,
+                        items,
+                        asked_at: cx.background_executor().now(),
+                        focus: cx.focus_handle(),
+                    }),
+                    Err(message) => Err(message),
+                };
+                form.update(cx, |form, cx| {
+                    form.saving = false;
+                    match problem {
+                        Ok(duplicate) => {
+                            window.focus(&duplicate.focus, cx);
+                            form.duplicate = Some(duplicate);
+                        }
+                        Err(message) => form.error = Some(message.into()),
+                    }
+                    cx.notify();
+                });
+                window.refresh();
+            });
+        })
+        .detach();
+    }
+
+    fn save_change(
+        &mut self,
+        change: Change,
+        form: Entity<ItemForm>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        form.update(cx, |form, _| form.saving = true);
+        let listed = change.adds_to_collection();
         let saving = self
             .table
             .update(cx, |table, cx| table.delegate_mut().change(change, cx));
         cx.spawn_in(window, async move |this, cx| {
             let saved = saving.await;
             let _ = this.update_in(cx, |app, window, cx| {
-                if saved && added {
+                if saved && listed {
                     app.search
                         .update(cx, |input, cx| input.set_value("", window, cx));
                     app.empty_year_boxes(window, cx);
@@ -8843,7 +8966,7 @@ mod tests {
             (
                 reply(200, two),
                 vec![
-                    "MusicBrainz has 2 releases with this barcode.",
+                    "MusicBrainz has 2 releases with this barcode. Choose yours.",
                     "A · US",
                     "B",
                 ],
@@ -9063,6 +9186,541 @@ mod tests {
         cx.executor().advance_clock(SECOND);
         assert_eq!(answered(cx, handle), "4006381333931 is in your collection.");
         assert_eq!(online(cx, handle), [""; 0]);
+    }
+
+    /// Two releases with one barcode, of which only `b` can be fetched.
+    fn two_releases(address: &str) -> Result<Reply, Trouble> {
+        if address.contains("/release/?") {
+            reply(
+                200,
+                r#"{"releases":[
+                    {"id":"a","title":"Made-up Album","status":"Official","score":100,"country":"GB"},
+                    {"id":"b","title":"Made-up Album","status":"Official","score":90,"country":"JP"}]}"#,
+            )
+        } else if address.contains("musicbrainz.org/ws/2/release/b") {
+            reply(
+                200,
+                r#"{"id":"b","title":"Made-up Album","country":"JP","date":"2002",
+                    "release-group":{"id":"g","title":"Made-up Album"}}"#,
+            )
+        } else if address.contains("coverartarchive.org/release/b") {
+            reply(
+                200,
+                r#"{"images":[{"front":true,"image":"https://example.com/b.jpg"}]}"#,
+            )
+        } else {
+            reply(404, "")
+        }
+    }
+
+    const LAST: &str = "SELECT title, subtitle, CAST(year AS TEXT), publisher, barcode, media_type,
+        source_apis, ownership_status, json_extract(extra_metadata, '$.musicbrainz_release_id')
+        FROM media_items ORDER BY rowid DESC LIMIT 1";
+
+    #[gpui_kit::test]
+    fn what_was_found_is_checked_and_then_saved(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = scanning(cx, &data);
+        answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| {
+            assert!(
+                window.try_find("form-title").is_none(),
+                "nothing opens by itself"
+            );
+            window.click("scan-use", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "form-dialog-title"), "Check what was found");
+            assert_eq!(value(window, "form-barcode"), "Barcode 4006381333931");
+            assert_eq!(
+                value(window, "form-source"),
+                "MusicBrainz gave these details. Change what isn't right."
+            );
+            for (id, text) in [
+                ("form-title", "Made-up Album"),
+                ("form-subtitle", "A Band"),
+                ("form-year", "2001"),
+                ("form-format", "CD"),
+                ("form-publisher", "A Label"),
+            ] {
+                assert_eq!(value(window, id), text, "{id}");
+            }
+            assert_eq!(
+                label(window, "form-save").as_deref(),
+                Some("Save to collection")
+            );
+            replace(window, "form-title", "Our Album", cx);
+            replace(window, "form-publisher", "", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(answered(cx, handle), "4006381333931 is in your collection.");
+        assert_eq!(online(cx, handle), [""; 0]);
+        assert_eq!(
+            stored(&data, LAST),
+            [
+                "Our Album",
+                "A Band",
+                "2001",
+                "NULL",
+                "4006381333931",
+                "music",
+                r#"["musicbrainz"]"#,
+                "owned",
+                "r-1"
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn one_of_several_releases_is_chosen_fetched_and_saved(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = scanning(cx, &data);
+        let asked = answer_lookups(cx, &app, two_releases);
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("scan-use").is_none(), "none is chosen yet");
+            window.click(("scan-release", 0usize), cx);
+        });
+        let releases = ["Made-up Album · GB", "Made-up Album · JP"];
+        let said = |first| [&[first], &releases[..]].concat();
+        assert_eq!(
+            online(cx, handle),
+            said("MusicBrainz doesn't have that release any more. Choose another.")
+        );
+        // The choice is still there, and a scan doesn't make it.
+        scan(cx, handle, "4006381333931");
+        assert_eq!(asked.lock().unwrap().len(), 2);
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("scan-use").is_none());
+            window.click(("scan-release", 1usize), cx);
+        });
+        assert_eq!(online(cx, handle), said("MusicBrainz sent that release."));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("scan-release", 0usize)).checked(), Some(false));
+            assert_eq!(window.find(("scan-release", 1usize)).checked(), Some(true));
+            window.click("scan-use", cx);
+        });
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(answered(cx, handle), "4006381333931 is in your collection.");
+        assert_eq!(stored(&data, LAST)[8], "b");
+        let more = "SELECT cover_url, (SELECT external_id FROM series WHERE id = series_id),
+            (SELECT CAST(count(*) AS TEXT) FROM barcode_cache WHERE barcode = m.barcode)
+            FROM media_items m ORDER BY rowid DESC LIMIT 1";
+        // The choice isn't kept for the next time: it may have been the wrong one.
+        assert_eq!(
+            stored(&data, more),
+            ["https://example.com/b.jpg", "mb:g", "0"]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn what_tells_releases_apart_is_never_cut_off(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        answer_lookups(cx, &app, |_| {
+            let release = |id: &str| {
+                format!(
+                    r#"{{"id":"{id}","title":"{}","status":"Official","country":"JP","date":"2001",
+                        "label-info":[{{"catalog-number":"FIX-{id}","label":{{"name":"{}"}}}}]}}"#,
+                    "A very long title ".repeat(6),
+                    "The label with a long name ".repeat(3)
+                )
+            };
+            reply(
+                200,
+                &format!(r#"{{"releases":[{},{}]}}"#, release("a"), release("b")),
+            )
+        });
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, _| {
+            let button = window.find(("scan-release", 0usize)).bounds();
+            let title = window.find(("scan-release-title", 0usize)).bounds();
+            let details = window.find(("scan-release-details", 0usize)).bounds();
+            assert!(button.right() <= px(800.), "{button:?}");
+            for line in [title, details] {
+                assert!(line.left() >= button.left() && line.right() <= button.right());
+                assert!(line.top() >= button.top() && line.bottom() <= button.bottom());
+            }
+            // The title may be cut. The details take the lines they need.
+            assert!(
+                details.size.height > title.size.height * 1.5,
+                "{title:?} {details:?}"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_choice_that_fails_can_be_made_again(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let offline = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let is_offline = offline.clone();
+        let asked = answer_lookups(cx, &app, move |address| {
+            if is_offline.load(std::sync::atomic::Ordering::SeqCst) {
+                Err(Trouble::Unreachable)
+            } else {
+                two_releases(address)
+            }
+        });
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        offline.store(true, std::sync::atomic::Ordering::SeqCst);
+        turn(cx, handle, |window, cx| {
+            window.click(("scan-release", 1usize), cx)
+        });
+        assert_eq!(
+            online(cx, handle)[0],
+            "MusicBrainz couldn't be reached. Check the internet connection, then choose it again."
+        );
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                window.find("scan-online").role(),
+                Some(gpui_kit::Role::Alert)
+            );
+        });
+        offline.store(false, std::sync::atomic::Ordering::SeqCst);
+        turn(cx, handle, |window, cx| {
+            window.click(("scan-release", 1usize), cx)
+        });
+        assert_eq!(online(cx, handle)[0], "MusicBrainz sent that release.");
+        // It is here already.
+        let before = asked.lock().unwrap().len();
+        turn(cx, handle, |window, cx| {
+            window.click(("scan-release", 1usize), cx)
+        });
+        assert_eq!(asked.lock().unwrap().len(), before);
+    }
+
+    #[gpui_kit::test]
+    fn a_choice_nobody_waits_for_any_more_asks_nobody(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        look_up_online(cx, handle);
+        for (id, code) in [("look-up-online", ""), ("", "5012345678900")] {
+            let asked = answer_lookups(cx, &app, two_releases);
+            cx.executor().advance_clock(SECOND);
+            scan(cx, handle, "4006381333931");
+            assert_eq!(asked.lock().unwrap().len(), 1);
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.click(("scan-release", 1usize), cx);
+            })
+            .unwrap();
+            assert!(cx.read(|cx| app.read(cx).scan.read(cx).is_asking()));
+            if code.is_empty() {
+                turn(cx, handle, |window, cx| window.click(id, cx));
+                look_up_online(cx, handle);
+            } else {
+                scan(cx, handle, code);
+            }
+            assert_eq!(asked.lock().unwrap().len(), 1, "{id}{code}");
+            assert_eq!(online(cx, handle), [""; 0], "{id}{code}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_that_comes_during_a_scan_takes_no_key_from_it(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.input("4006381333931", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| window.input("501234", cx))
+            .unwrap();
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("scan-use").is_some(), "it came");
+            window.input("5678900", cx);
+            assert_eq!(value(window, "scan-field"), "5012345678900");
+            window.press("enter", cx);
+        });
+        assert_eq!(answered(cx, handle), "5012345678900 is in your collection.");
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn what_is_changed_in_the_form_is_kept_whatever_happens_behind_it(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = scanning(cx, &data);
+        answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| window.click("scan-use", cx));
+        turn(cx, handle, |window, cx| {
+            replace(window, "form-title", "Our Album", cx);
+        });
+        turn(cx, handle, |_, cx| {
+            app.update(cx, |app, cx| {
+                app.scan.update(cx, |scan, _| scan.set_online(false));
+                app.table
+                    .update(cx, |table, cx| table.delegate_mut().load(cx));
+            });
+        });
+        // Nor does a scan save it.
+        scan(cx, handle, "5012345678900");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "form-title"), "Our Album5012345678900");
+            replace(window, "form-title", "Our Album", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |_, _| {});
+        let saved = stored(&data, LAST);
+        assert_eq!((saved[0].as_str(), saved[8].as_str()), ("Our Album", "r-1"));
+    }
+
+    #[gpui_kit::test]
+    fn a_title_that_is_there_already_is_asked_about(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let items = "SELECT CAST(count(*) AS TEXT) FROM media_items";
+        let before = stored(&data, items);
+        let (handle, _) = scanning(cx, &data);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| window.click("scan-add", cx));
+        turn(cx, handle, |window, cx| {
+            window.input("fixture film 千と千尋 CAFÉ", cx);
+            replace(window, "form-year", "2001", cx);
+            window.click("form-save", cx);
+        });
+        let asked = "Your library already has this title from the same year. Is this another edition or copy?";
+        turn(cx, handle, |window, _| {
+            assert_eq!(label(window, "form-duplicate").as_deref(), Some(asked));
+            assert_eq!(window.find("form-duplicate").focused(), Some(true));
+            assert_eq!(
+                window.find(("form-duplicate-item", 0usize)).label(),
+                Some("Fixture Film 千と千尋 Café · Film · 2001")
+            );
+            assert_eq!(label(window, "form-save").as_deref(), Some("Save anyway"));
+        });
+        assert_eq!(stored(&data, items), before);
+        // Neither a scanner nor Enter answers it.
+        scan(cx, handle, "5012345678900");
+        turn(cx, handle, |window, _| {
+            assert_eq!(value(window, "form-title"), "fixture film 千と千尋 CAFÉ");
+            assert!(window.try_find("form-duplicate").is_some());
+        });
+        assert_eq!(stored(&data, items), before);
+        // Another title is another question, and here it has another answer.
+        turn(cx, handle, |window, cx| {
+            replace(window, "form-title", "Fixture Film 千と千尋 Café", cx);
+            replace(window, "form-year", "2002", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(answered(cx, handle), "4006381333931 is in your collection.");
+        // The one that was asked about is saved once that is what you want.
+        scan(cx, handle, "4006381333948");
+        turn(cx, handle, |window, cx| window.click("scan-add", cx));
+        turn(cx, handle, |window, cx| {
+            window.input("Fixture Film 千と千尋 Café", cx);
+            replace(window, "form-year", "2001", cx);
+            window.click("form-save", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("form-duplicate").is_some());
+            replace(window, "form-year", "2002", cx);
+            window.click("form-save", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(
+                window.try_find("form-duplicate").is_some(),
+                "asked about 2002 too"
+            );
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(answered(cx, handle), "4006381333948 is in your collection.");
+        // "Add anyway" has answered it already.
+        turn(cx, handle, |window, cx| window.click("scan-add", cx));
+        turn(cx, handle, |window, cx| {
+            window.input("Fixture Film 千と千尋 Café", cx);
+            replace(window, "form-year", "2002", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-title").is_none(), "it was saved");
+            assert!(window.try_find(("scan-match", 1usize)).is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_double_click_on_save_does_not_answer_the_question_it_brings_up(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let items = "SELECT CAST(count(*) AS TEXT) FROM media_items";
+        let before = stored(&data, items);
+        let (handle, _) = scanning(cx, &data);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| window.click("scan-add", cx));
+        turn(cx, handle, |window, cx| {
+            window.input("Fixture Film 千と千尋 Café", cx);
+            replace(window, "form-year", "2001", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-duplicate").is_some());
+        });
+        assert_eq!(stored(&data, items), before);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(answered(cx, handle), "4006381333931 is in your collection.");
+    }
+
+    #[gpui_kit::test]
+    fn a_title_that_cannot_be_looked_for_saves_nothing_and_says_so(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, _) = scanning(cx, &data);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| window.click("scan-add", cx));
+        in_library(&data, "ALTER TABLE media_items RENAME TO gone");
+        turn(cx, handle, |window, cx| {
+            window.input("Secret Title", cx);
+            window.click("form-save", cx);
+        });
+        turn(cx, handle, |window, _| {
+            let said = label(window, "form-error").unwrap_or_default();
+            assert!(
+                said.starts_with("The title couldn't be looked for: "),
+                "{said}"
+            );
+            assert_eq!(value(window, "form-title"), "Secret Title");
+            assert_eq!(
+                label(window, "form-save").as_deref(),
+                Some("Save to collection")
+            );
+        });
+        assert!(log.text().contains("a title couldn't be looked for"));
+        assert!(!log.text().contains("Secret"), "{}", log.text());
+    }
+
+    #[gpui_kit::test]
+    fn an_item_can_go_to_the_wishlist_and_it_says_so(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.input("album", cx);
+        });
+        turn(cx, handle, |window, cx| window.click("open-scan", cx));
+        answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("save-to", 0usize)).checked(), Some(true));
+            tab_to(window, ("save-to", 1usize), cx);
+            window.press("enter", cx);
+        });
+        answered(cx, handle);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("save-to", 1usize)).checked(), Some(true));
+            window.click("scan-use", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                label(window, "form-save").as_deref(),
+                Some("Save to wishlist")
+            );
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(answered(cx, handle), "4006381333931 is on your wishlist.");
+        assert_eq!(stored(&data, LAST)[7], "wishlist");
+        // The collection doesn't show it, so what was looked for there stays.
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                window.find(("save-to", 1usize)).checked(),
+                Some(true),
+                "for the next one"
+            );
+            window.click("filter-all", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(value(window, "search"), "album");
+            assert_eq!(window.find("collection-status").label(), Some("1 item"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_release_is_chosen_checked_and_saved_from_the_keyboard(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = scanning(cx, &data);
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        answer_lookups(cx, &app, two_releases);
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        let press = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
+            turn(cx, handle, |window, cx| tab_to(window, id.clone(), cx));
+            turn(cx, handle, |window, cx| {
+                let bounds = window.find(id.clone()).bounds();
+                assert!(
+                    bounds.bottom() <= px(500.) && bounds.right() <= px(800.),
+                    "{id} {bounds:?}"
+                );
+                window.press("enter", cx);
+            });
+        };
+        press(cx, ("scan-release", 1usize).into());
+        answered(cx, handle);
+        press(cx, "scan-use".into());
+        // The same title and year, to be asked about.
+        for (id, text) in [
+            ("form-title", "Fixture Film 千と千尋 Café"),
+            ("form-year", "2001"),
+        ] {
+            turn(cx, handle, |window, cx| {
+                tab_to(window, id, cx);
+                window.press("secondary-a", cx);
+                window.input(text, cx);
+            });
+        }
+        press(cx, "form-save".into());
+        turn(cx, handle, |window, _| {
+            let asked = window.find("form-duplicate");
+            assert!(
+                asked.visible() && asked.bounds().bottom() <= px(500.),
+                "{:?}",
+                asked.bounds()
+            );
+        });
+        cx.executor().advance_clock(SECOND);
+        press(cx, "form-save".into());
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(answered(cx, handle), "4006381333931 is in your collection.");
+        assert_eq!(stored(&data, LAST)[8], "b");
     }
 
     #[gpui_kit::test]

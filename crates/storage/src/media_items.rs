@@ -3,8 +3,9 @@
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 use scanner_domain::barcode;
 use scanner_domain::catalogue::{MediaSummary, MediaType, one_decimal};
+use scanner_domain::lookup::Found;
 
-use crate::sync_log::{Entity, Operation, logged_change};
+use crate::sync_log::{Entity, Operation, logged_change, record_change};
 
 /// The fields a new item starts with; everything else takes the schema's defaults.
 #[derive(Debug, Clone, Default)]
@@ -64,7 +65,7 @@ pub struct MediaItemRow {
     pub updated_at: i64,
 }
 
-/// A live item that has the barcode that was looked for.
+/// A live item that has the barcode, or the title and year, that was looked for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BarcodeMatch {
     pub title: String,
@@ -76,12 +77,81 @@ pub struct BarcodeMatch {
 /// Adds an owned item with a new UUID v7 and logs the insert, in one transaction. It is acquired now,
 /// as in MyMediaScanner's `SaveMediaItemUseCase`.
 pub fn add(conn: &mut Connection, item: &NewMediaItem, now_ms: i64) -> rusqlite::Result<String> {
+    insert(conn, item, None, false, now_ms)
+}
+
+/// Adds an item, and what a service `found` of it that the form doesn't show. An item for the wishlist
+/// isn't acquired. The item, its series and their log entries are saved together or not at all.
+fn insert(
+    conn: &mut Connection,
+    item: &NewMediaItem,
+    found: Option<&Found>,
+    wishlist: bool,
+    now_ms: i64,
+) -> rusqlite::Result<String> {
     let id = uuid::Uuid::now_v7().to_string();
-    logged_change(conn,
-        "INSERT INTO media_items (id, barcode, barcode_type, media_type, title, subtitle, year, publisher, format, description, extra_metadata, user_review, date_added, date_scanned, updated_at, acquired_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, iif(?11 IS NULL, '{}', json_object('resolution', ?11)), ?12, ?13, ?13, ?13, ?13)",
-        params![id, item.barcode, item.barcode_type, item.media_type, item.title, item.subtitle, item.year, item.publisher, item.format, item.description, item.resolution, item.review, now_ms],
-        Entity::MediaItem, &id, Operation::Insert, now_ms)?;
+    let list = |texts: &[String]| serde_json::to_string(texts).expect("texts are always JSON");
+    let tx = conn.transaction()?;
+    let series = match found.map(|found| (&found.series_id, &found.series_name)) {
+        Some((Some(external_id), Some(name))) if !name.is_empty() => {
+            Some(series(&tx, external_id, name, &item.media_type, now_ms)?)
+        }
+        _ => None,
+    };
+    tx.execute(
+        "INSERT INTO media_items (id, barcode, barcode_type, media_type, title, subtitle, year, publisher, format, description, extra_metadata, user_review, date_added, date_scanned, updated_at, acquired_at, ownership_status, cover_url, genres, source_apis, series_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, iif(?11 IS NULL, ?14, json_set(?14, '$.resolution', ?11)), ?12, ?13, ?13, ?13, iif(?15, NULL, ?13), iif(?15, 'wishlist', 'owned'), ?16, ?17, ?18, ?19)",
+        params![
+            id, item.barcode, item.barcode_type, item.media_type, item.title, item.subtitle, item.year, item.publisher, item.format, item.description, item.resolution, item.review, now_ms,
+            found.map_or("{}", |found| &found.extra_metadata),
+            wishlist,
+            found.and_then(|found| found.cover_url.as_ref()),
+            list(found.map_or(&[], |found| &found.genres)),
+            list(&found.map(|found| found.source.to_string()).into_iter().collect::<Vec<_>>()),
+            series,
+        ],
+    )?;
+    record_change(&tx, Entity::MediaItem, &id, Operation::Insert, now_ms)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+/// The ID of the series that a service knows by `external_id`, added if there is none. One that was
+/// deleted comes back: its `external_id` is still taken, which stops MyMediaScanner from saving. One
+/// that is already so is left alone, while MyMediaScanner writes and logs it each time.
+fn series(
+    conn: &Connection,
+    external_id: &str,
+    name: &str,
+    media_type: &str,
+    now_ms: i64,
+) -> rusqlite::Result<String> {
+    let new = uuid::Uuid::now_v7().to_string();
+    let source = external_id.split_once(':').map_or("", |(source, _)| source);
+    let source = if source.is_empty() { "unknown" } else { source };
+    let changed = conn.execute(
+        "INSERT INTO series (id, external_id, name, media_type, source, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (external_id) DO UPDATE SET name = excluded.name,
+             media_type = excluded.media_type, source = excluded.source,
+             updated_at = excluded.updated_at, deleted = 0
+         WHERE deleted != 0 OR (name, media_type, source)
+             IS NOT (excluded.name, excluded.media_type, excluded.source)",
+        params![new, external_id, name, media_type, source, now_ms],
+    )? > 0;
+    let id: String = conn.query_row(
+        "SELECT id FROM series WHERE external_id = ?1",
+        [external_id],
+        |row| row.get(0),
+    )?;
+    if changed {
+        let operation = if id == new {
+            Operation::Insert
+        } else {
+            Operation::Update
+        };
+        record_change(conn, Entity::Series, &id, operation, now_ms)?;
+    }
     Ok(id)
 }
 
@@ -96,16 +166,19 @@ pub fn add_by_hand(
     add(conn, &new_item(item, barcode, "MANUAL"), now_ms)
 }
 
-/// Adds an item the user filled in for a barcode that was typed or scanned.
+/// Adds an item the user filled in, or checked, for a barcode that was typed or scanned.
 pub fn add_scanned(
     conn: &mut Connection,
     item: &ItemMetadata,
     barcode: &str,
+    found: Option<&Found>,
+    wishlist: bool,
     now_ms: i64,
 ) -> rusqlite::Result<String> {
     let barcode = barcode::canonicalise(barcode);
     let barcode_type = barcode::detect(&barcode).name();
-    add(conn, &new_item(item, barcode, barcode_type), now_ms)
+    let item = new_item(item, barcode, barcode_type);
+    insert(conn, &item, found, wishlist, now_ms)
 }
 
 fn new_item(item: &ItemMetadata, barcode: String, barcode_type: &str) -> NewMediaItem {
@@ -421,6 +494,36 @@ pub fn with_barcode(conn: &Connection, barcode: &str) -> rusqlite::Result<Vec<Ba
                 year: row.get(3)?,
                 wishlist: row.get(4)?,
             });
+        }
+    }
+    found.sort_by(|a, b| a.title.cmp(&b.title));
+    Ok(found)
+}
+
+/// The live items, on the wishlist too, with this title (in upper or lower case) and this year.
+/// MyMediaScanner means to do the same, but compares with SQLite's `lower()`, which only knows A to Z,
+/// so it never finds a title with another capital in it.
+pub fn with_title(
+    conn: &Connection,
+    title: &str,
+    year: Option<i64>,
+) -> rusqlite::Result<Vec<BarcodeMatch>> {
+    let title = title.to_lowercase();
+    let mut items = conn.prepare(
+        "SELECT title, media_type, year, ownership_status IS 'wishlist' FROM media_items
+         WHERE deleted = 0 AND year IS ?1",
+    )?;
+    let mut rows = items.query([year])?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        let item = BarcodeMatch {
+            title: row.get(0)?,
+            media_type: row.get(1)?,
+            year: row.get(2)?,
+            wishlist: row.get(3)?,
+        };
+        if item.title.to_lowercase() == title {
+            found.push(item);
         }
     }
     found.sort_by(|a, b| a.title.cmp(&b.title));

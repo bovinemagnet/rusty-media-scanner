@@ -18,11 +18,11 @@ The target order is:
 == Current status
 
 Phase 1 (the Rust foundation and data safety) is closed, and the owner closed Phase 2 (the offline collection vertical slice, with the app working on a real imported library) on 2026-12-26.
-Phase 3 (barcode intake, metadata lookup and batches) is in progress: the Scan screen and looking music up online are built, but checking and saving what was found, books, films, keys and batches are not.
+Phase 3 (barcode intake, metadata lookup and batches) is in progress: scanning, music lookup, and checking and saving what was found are built, but books, films, keys and batches are not.
 Phase 0, the GPUI feasibility prototype, was signed off by the owner on 2026-12-19.
 
 Phase 1 built the `scanner-storage` crate: SQLite storage, importing MyMediaScanner backups, an import preview, backup and restore, and a command-line harness, `rms-storage`.
-The desktop window can show an imported library and, for now, change it in these ways: you can add an item by hand, edit an item, rate an item, delete an item and restore it from Trash.
+The desktop window can show an imported library and, for now, change it in these ways: you can add an item by hand or from a music lookup, edit an item, rate an item, delete an item and restore it from Trash.
 It can also import a MyMediaScanner backup, and back up and restore its own library.
 
 [IMPORTANT]
@@ -32,14 +32,14 @@ Started with `--data-dir`, it shows the library in that folder, for example one 
 A plain launch opens the default library folder, and a first run shows a welcome screen.
 It never opens or changes MyMediaScanner's own data.
 The window can say whether a typed or scanned barcode is in the library (see xref:running-the-preview.adoc#scan[Scanning a barcode]).
-The window can add an item by hand, edit an item, rate an item, write a review in the form, delete an item (a soft delete, so it can be restored from Trash) and restore it, import a MyMediaScanner backup, and back up and restore the library. Nothing else can be changed from the window yet.
+The window can add an item by hand or from a music lookup, edit an item, rate an item, write a review in the form, delete an item (a soft delete, so it can be restored from Trash) and restore it, import a MyMediaScanner backup, and back up and restore the library. Nothing else can be changed from the window yet.
 The window can show covers from the internet, which is xref:running-the-preview.adoc#covers[off until you turn it on].
-The Scan screen can look music up online at MusicBrainz, which is xref:running-the-preview.adoc#lookup[off until you turn it on]. What is found is only shown for now.
+The Scan screen can look music up online at MusicBrainz, which is xref:running-the-preview.adoc#lookup[off until you turn it on]. You can check what is found and save it to the collection or the wishlist.
 xref:running-the-preview.adoc#import[An import] makes the backup the library.
 xref:running-the-preview.adoc#backup[Backup and restore] save the library to one file and bring it back.
 ====
 
-The prototype is not a replacement for MyMediaScanner, and it does not yet offer camera scanning, metadata lookup beyond showing what MusicBrainz has for a music barcode, lending, sync or playback.
+The prototype is not a replacement for MyMediaScanner, and it does not yet offer camera scanning, metadata lookup for books, films, TV or games, lending, sync or playback.
 
 == Where to go next
 

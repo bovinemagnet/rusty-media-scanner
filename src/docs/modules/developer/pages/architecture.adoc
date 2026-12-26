@@ -171,14 +171,16 @@ The `media_items` repository has these functions:
 * `details` reads an item's `ItemDetails`: the MyMediaScanner metadata section (critic score, review, description, format, publisher, year, barcode, genres, sources and the per-type fields from `extra_metadata`). A value of another shape is left out.
 * `trash` returns the soft-deleted items, wishlist included, the most recently deleted first. `updated_at` is when each was deleted.
 * `with_barcode` returns the live items with a barcode, wishlist included, by title. It compares them in Rust with `barcode::is_same`.
-* `add_scanned` adds an item with the scanned barcode and its detected type.
+* `add_scanned` adds an item with the scanned barcode and its detected type, to the collection or the wishlist, with what a lookup found. The item, its series and their log entries are saved in one transaction.
 * `list` returns the live items by title.
 * `search` is full-text search, using the same query rule as MyMediaScanner's collection search. Every word is a quoted FTS5 string, so user input cannot form query syntax, and the last word is a prefix. Results come best match first (FTS5 rank, then rowid). Soft-deleted items never appear, but wishlist items do.
 * `search_ids` returns only the ranked IDs. It shares the query builder with `search`.
 
 Each mutation and its log row commit together or not at all.
-Every local mutation goes through `sync_log::logged_change`, which runs one statement and, only if it changed a row, writes the `sync_log` entry in the same transaction and commits both together. When no row changed, it returns false and logs nothing.
-New repositories should use it, so that no change can commit without its log entry.
+Every local mutation is logged in the transaction that makes it.
+Most go through `sync_log::logged_change`, which runs one statement and, only if it changed a row, writes the `sync_log` entry in the same transaction and commits both together. When no row changed, it returns false and logs nothing.
+Adding an item also may write its series, so `media_items::insert` makes its own transaction and calls `sync_log::record_change` for each row.
+New repositories should use `logged_change` where one statement is enough, so that no change can commit without its log entry.
 
 Backup, restore and activation are implemented and tested.
 
@@ -307,7 +309,7 @@ Writes are atomic: a temporary file, synced, then renamed.
 The online services. Its dependencies point inward to the domain crate.
 `net` holds the HTTPS agent and the public-address guard, which the covers share.
 `service` keeps the spacing between requests and the rests of each service, with a clock that tests replace.
-`musicbrainz` makes the requests and reads the answers, the reading being pure.
+`musicbrainz` makes the requests and reads the answers, the reading being pure. A release chosen from several is asked for with `MusicBrainz::by_id`.
 Requests to MusicBrainz are at least 1.1 seconds apart. A busy service (429 or 503) is left alone for as long as it says, up to 15 minutes, or 10 seconds if it doesn't say. An answer must be complete within 20 seconds.
 
 `rusty-media-scanner` (`apps/desktop`)::
@@ -334,7 +336,7 @@ Shorter text matches inside the title only (`TextMatch::Title`), and the demo ke
 A failure goes to `CollectionRows::write_failure`, and the window shows it. After a successful change `keep_place` is set, so the next query keeps the scroll position and does not bump `finished`; `request` clears it, so a new search, filter or sort still starts at the top. `trashed_label` formats a trash row.
 `item_form.rs` holds the form for a library's items. `CatalogueApp::open_form` opens it for an add or, through `edit_item`, an edit, and `save_form` validates it (a title is needed, and the year must be a number or empty) and saves it. `media_items::metadata` reads the item, `media_items::edit` writes only the changed fields, and `media_items::add_by_hand` adds an item with a `MANUAL-` barcode. Each change is logged for sync, and a failure leaves the form open.
 A form opened from a scan shows the barcode and saves it with `media_items::add_scanned`. No form opened while `is_scanning` is true saves on Enter, including the one from "Add item".
-`scan.rs` holds `Scan`, the Scan screen. It is an entity over the same `TableState`, kept from one visit to the next. It looks for a code with `CollectionRows::with_barcode`, which runs `media_items::with_barcode` in the background, and a newer scan replaces an older search. While the screen is shown, it looks again when the delegate's `loads()` changes. `CatalogueApp::leave_scan` calls `Scan::forget_search`, so nothing is looked for once the screen is left. Enter is ignored while an input method is composing. Its "Add" button emits `AddScanned`, which `CatalogueApp` answers by opening the form. With "Look up music online" on, a code that is neither in the library nor on its wishlist, and is not an ISBN or IMDb ID, is looked up at MusicBrainz, and the screen shows the answer. `CatalogueApp::is_scanning` is true only for an open library, and `results_focus` then returns the Scan field.
+`scan.rs` holds `Scan`, the Scan screen. It is an entity over the same `TableState`, kept from one visit to the next. It looks for a code with `CollectionRows::with_barcode`, which runs `media_items::with_barcode` in the background, and a newer scan replaces an older search. While the screen is shown, it looks again when the delegate's `loads()` changes. `CatalogueApp::leave_scan` calls `Scan::forget_search`, so nothing is looked for once the screen is left. Enter is ignored while an input method is composing. Its buttons that add an item emit `Scanned`, which `CatalogueApp` answers by opening the form. With "Look up music online" on, a code that is neither in the library nor on its wishlist, and is not an ISBN or IMDb ID, is looked up at MusicBrainz, and the screen shows the answer. `CatalogueApp::is_scanning` is true only for an open library, and `results_focus` then returns the Scan field.
 The detail panel reads `media_items::details` in the background when the selection changes, and again each time the library is read. The panel never shows one item's details beside another's title. A failure is an alert in the panel, logged by item ID. The star buttons send `Change::Rate`, and the app logs "item rated" with the item ID.
 `CatalogueApp::confirm_delete` opens the question, and `open_trash` opens the Trash dialog. The `DeleteItem` action is bound to Delete and Backspace in the `DataTable` and grid key contexts only.
 GPUI Kit's dialogs take Enter for themselves, so Enter on Cancel would confirm. A `NoAction` binding for Enter in the `DialogButtons` key context, set on the delete question's buttons, the import and restore dialog's buttons, the Backup & restore dialog, the Covers dialog and the Trash list, lets the focused button have it (`DIALOG_BUTTONS` in `app.rs`).
