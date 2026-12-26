@@ -15,7 +15,7 @@ Framework-independent read models and rules.
 `barcode.rs` ports the Flutter barcode normalisation and shape-based type detection. Detection does not validate checksums.
 `read` accepts a typed or scanned code, `is_same` compares two codes, and `check_digit_fits` only backs a warning.
 `catalogue.rs` holds `MediaSummary`, `MediaType`, `CollectionQuery` and the `query` and `selected_row` functions.
-`Facets` holds the "More filters" choices (year bounds, minimum rating and genres), with `admits` and `summary`. `facet_genres`, `parse_year` (which matches Dart's `int.tryParse`) and `MIN_RATINGS` support it. `CollectionQuery.facets` is applied by both `query` and `ranked`, so filters run after the search and keep the best-match order.
+`Facets` holds the "More filters" choices (year bounds, minimum rating, genres and tag IDs), with `admits` and `summary`. `facet_genres`, `parse_year` (which matches Dart's `int.tryParse`) and `MIN_RATINGS` support it. `CollectionQuery.facets` is applied by both `query` and `ranked`, so filters run after the search and keep the best-match order.
 `SortField` is DateAdded (the default, descending), Title, Creator, MediaType, Format, Year or UserRating.
 `SortField::MENU` lists MyMediaScanner's four menu choices (Date Added, Title, Year and Rating), and `SortField::label` gives the name the sort button shows.
 `MediaSummary` carries `date_added` (Unix milliseconds) and `user_rating`.
@@ -146,7 +146,7 @@ Paths stay in memory. `import-report.json` holds counts only.
 
 `organised.rs` reads what an item belongs to and what was recorded of it, for the detail panel.
 
-`tags.rs` makes, assigns, removes, renames and deletes tags. Deleted tags and removed assignments stay as marked rows. Names are unique, those of deleted tags included. Bringing a deleted tag back first takes it off its old items. The steps of one transaction are logged through `sync_log::change_in`.
+`tags.rs` makes, assigns, removes, renames and deletes tags. Deleted tags and removed assignments stay as marked rows. Names are unique, those of deleted tags included. Bringing a deleted tag back first takes it off its old items. The steps of one transaction are logged through `sync_log::change_in`. The collection is read with each item's tag IDs, which one query gets for all items, and the filter goes by ID.
 
 `batches.rs` reads and writes the unfinished batch in MyMediaScanner's rows and JSON. `batches::store` keeps the whole queue, all or nothing, and writes a row only where its item changed, so that what this app doesn't know stays. It never changes or deletes what a `saved` row holds, only its place. `batches::save` saves one item in one transaction: the item, its series, their `sync_log` entries and the row's `saved` status. Batches themselves are never synced, so nothing is logged for their rows.
 

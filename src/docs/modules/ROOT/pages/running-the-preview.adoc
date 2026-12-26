@@ -36,9 +36,11 @@ On macOS, the menu bar also has "Quit Rusty Media Scanner" in the application me
 ** *Min rating* buttons: Any, 2.0+, 3.0+, 4.0+ and 4.5+. The minimum is inclusive, and an unrated item fails it.
 ** One button for each genre. An item matches if it has any of the chosen genres. The match is exact and case-sensitive.
 ** The genres offered are those of the items of the chosen media type. The search and the other filters are ignored. A chosen genre stays listed even if no item has it.
+** *Tags:* if the library has any tags, there is one button for each, below the genres. An item matches if it has any of the chosen tags, and the other filters still count. MyMediaScanner can't filter by tag.
+** Renaming a tag keeps the filter. Deleting a tag stops it filtering.
 ** "Clear facets" resets every filter and empties the year boxes. "Done" closes the dialog.
 ** Filters apply after the search, so full-text results keep their best-match order.
-** Active filters are shown on their own line under the search row, for example "Filters: year · rating · genre×2".
+** Active filters are shown on their own line under the search row, for example "Filters: year · rating · genre×2 · tag×1".
 ** Adding a demo item clears the filters, as it already clears the search and media type.
 ** Not there yet: saved searches, and the Lent out, Ripped and rip-status filters.
 * *Table:* the matching items. The columns are Title, Artist / Director, Type, Year, Format, Barcode, Added and Rating. You can resize and drag the columns.
@@ -269,7 +271,7 @@ The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…"
 ** "Rename" changes a tag's name. "Delete" asks first and says how many items the tag is taken off.
 ** Every change is saved at once. There is no undo.
 ** A deleted tag keeps its name. Adding a tag with that name brings the deleted one back, but not on the items it was on. A tag can't be renamed to a deleted tag's name, and the dialog says so.
-** You can't filter the collection by tag yet. That comes next.
+** To see only the items with a tag, choose the tag under "More filters".
 * *Delete:* select an item, then press the "Delete" button in the detail panel, or press kbd:[Delete] or kbd:[Backspace] with the table or grid focused. In the search box those keys still edit the text.
 ** The window asks "Delete item?" and names the item: "“Title” will be removed from your collection. You can restore it from Trash."
 ** Cancel has the focus first, and kbd:[Enter] presses the focused button, so kbd:[Enter] alone cancels. Press kbd:[Tab] to reach "Delete", then kbd:[Enter] or kbd:[Space].
