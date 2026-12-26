@@ -72,7 +72,8 @@ Implement the Flutter-to-Rust/GPUI port described in `docs/PRD.md` and `docs/IMP
    - **Slice 2 (music lookup) is built (2026-12-26, #84, branch `phase3/music-lookup`):** the crate `crates/integrations`, MusicBrainz with the Cover Art Archive, the cache, and a switch on the Scan screen that is off until it is turned on. **No request has been made to a real service**; questions 1 and 2 are unanswered, so the app's name goes without an address.
    - **Slice 3 (check and save) is built (2026-12-26, #85, branch `phase3/check-and-save`, stacked on #84):** the form filled from what was found, the choice between releases, the duplicate question, and the collection or the wishlist.
    - **Slice 4 (books) is built (2026-12-26, #86, branch `phase3/books`, stacked on #85):** an ISBN is looked up at Open Library, checked and saved like a release. Google Books needs a key, so it is proposed for slice 5 (question 7).
-   - **Next: slice 7 (search by title), for MusicBrainz and Open Library**, which needs no key. Slices 5 (keys, and Google Books) and 6 (film, TV and the rest) wait for questions 3 and 7. The first real request waits for question 2; what to look at then is in the record.
+   - **Slice 7 (search by title) is built for music and books (2026-12-26, branch `phase3/title-search`, stacked on #86):** offered on the Scan screen when nobody knows a barcode. Film, TV and games join it with slice 6.
+   - **Next: slice 10 (missing covers), for MusicBrainz and Open Library**, or slice 8 (the batch queue) once question 4 is answered. Slices 5 (keys, and Google Books) and 6 (film, TV and the rest) wait for questions 3 and 7. The first real request waits for question 2; what to look at then is in the record.
 
 ## Phase 0 exit checklist (closed 2026-12-19)
 

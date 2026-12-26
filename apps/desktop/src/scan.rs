@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
-    ActiveTheme, Selectable as _,
+    ActiveTheme, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -760,6 +760,7 @@ impl Scan {
                     .child(
                         Button::new("scan-title-search")
                             .label("Search")
+                            .small()
                             .on_click(cx.listener(|scan, _, window, cx| {
                                 scan.search_title(window, cx);
                             })),

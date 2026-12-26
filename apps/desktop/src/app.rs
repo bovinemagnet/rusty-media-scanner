@@ -9176,6 +9176,11 @@ mod tests {
                 "it was for the scan before"
             );
         });
+        scan(cx, handle, "4006381333948");
+        online(cx, handle);
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find(("title-kind", 0usize)).checked(), Some(true));
+        });
     }
 
     #[gpui_kit::test]
@@ -9338,6 +9343,7 @@ mod tests {
         turn(cx, handle, |window, cx| window.input("A Book", cx));
         reach(cx, ("title-kind", 1usize).into());
         turn(cx, handle, |window, cx| window.press("enter", cx));
+        answered(cx, handle);
         reach(cx, "scan-title-search".into());
         turn(cx, handle, |window, cx| window.press("enter", cx));
         assert_eq!(online(cx, handle).len(), 3);

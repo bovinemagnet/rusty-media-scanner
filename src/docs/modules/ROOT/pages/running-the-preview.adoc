@@ -312,6 +312,7 @@ A wishlist item has no date of acquiring, and saving one leaves the collection's
 A button reached with kbd:[Tab] has the focus, and kbd:[Enter] presses it, including one sent by a scanner.
 
 WARNING: A scan made while another box has the focus is typed into that box.
+The title field of <<title-search,a search by title>> is the exception.
 In the "Add item by hand" and "Edit item" forms opened from the collection, the scanner's kbd:[Enter] in a one-line box then saves the form.
 
 [#lookup]
@@ -327,7 +328,7 @@ While it is on, each scanned or typed barcode that is neither in your collection
 * an IMDb ID to nobody;
 * anything else to MusicBrainz.
 
-The text under the switch says so.
+The text under the switch says so, and that a title you search for is sent to MusicBrainz or Open Library.
 An ISBN-10 is asked for as it was scanned, with an x in upper case.
 For music that is found, the Cover Art Archive is asked for the cover.
 The requests carry the app's name and version, and nothing about you.
@@ -345,7 +346,7 @@ The screen then says one of these, naming the service, for example "Open Library
 You can always still add the item by hand.
 An answer opens nothing and doesn't take the focus, because the next scan may be half typed when it comes.
 
-Films, TV and games can't be looked up yet.
+Films, TV and games can't be looked up or searched for by title yet, because they need services with keys.
 Google Books isn't asked, because it needs a key. It is planned with the other services that need one.
 
 A single, complete answer is kept in the library for seven days, so the same barcode isn't asked about twice.
@@ -354,14 +355,48 @@ Requests to one service are at least 1.1 seconds apart.
 A service that says it is busy is left alone for as long as it says, up to 15 minutes, or for 10 seconds if it doesn't say.
 An answer must be complete within 20 seconds.
 
-===== Choosing a release
+[#title-search]
+===== Searching by title
+
+When a service answers that it doesn't know a barcode, the Scan screen shows "Search by title": a field, the choices "Music" and "Book", and "Search".
+It isn't offered when lookups are off, when the barcode is known, for an IMDb ID, or when the service couldn't be reached.
+
+"Music" searches MusicBrainz, and "Book" searches Open Library.
+"Book" is already chosen after an ISBN, and otherwise "Music".
+Type the title, then press kbd:[Enter] in the field or press "Search".
+The focus then returns to the barcode field.
+
+The screen says one of these:
+
+* The service has nothing with that title.
+* It offers one release or book. Check that it is yours, then <<check-and-save,check and save>>.
+* It offers several, up to five, in the service's order. Choose yours, or change the title.
+* What went wrong, as for a scan. You can search again.
+
+The title stays in the field, so that you can change it and search again.
+The next scan empties it.
+The item you save keeps the scanned barcode.
+
+A scan typed into the title field is still a scan.
+This applies when kbd:[Enter] follows an ISBN, an IMDb ID, or six digits or more.
+A shorter number such as "1984" is a title, and the "Search" button always searches for a title.
+
+For a book found by title, the year is that of its first edition.
+The publisher may be that of another edition, so check it.
+So may the ISBNs saved in the item's details, which the form doesn't show; the scanned barcode is kept as it is.
+
+Nothing found by title is kept for the next scan, because a title is only a guess at what the barcode is of.
+
+===== Choosing a release or book
 
 When there are several releases, each shows its title and artist, and then what there is of its year, format, country, label and catalogue number.
 Press yours, and the app asks MusicBrainz for that release.
+A book from a search by title needs no second request.
 If that fails, the list stays, and you can choose again.
-The choice isn't remembered: the next scan of the barcode offers the list again.
+The choice isn't remembered for the next scan of the barcode.
 If none of them is yours, press "Add by hand".
 
+[#check-and-save]
 ===== Check and save
 
 When there is one book or release, or you have chosen a release, press "Check and save".
@@ -383,7 +418,7 @@ The question takes the focus, and kbd:[Enter] on it, typed or sent by a scanner,
 If you change the title or year, it is asked again.
 It isn't asked after "Add anyway", or for an item added with "Add item" in the header.
 
-NOTE: The lookup, choosing a release included, has been tested on made-up answers only. No real request has been made to MusicBrainz or Open Library yet.
+NOTE: The lookup, choosing a release and searching by title included, has been tested on made-up answers only. No real request has been made to MusicBrainz or Open Library yet.
 
 [#covers]
 == Covers
@@ -482,7 +517,7 @@ The log records:
 * where a panic happened (file and line);
 * settings that couldn't be read or saved;
 * that a cover couldn't be loaded or kept, never which one;
-* each <<lookup,online lookup>>: the service, the kind of answer (nothing, one, several, or what went wrong), whether it was a kept answer and the time taken, never the barcode, a title or an address;
+* each <<lookup,online lookup>>: the service, the kind of answer (nothing, one, several, or what went wrong), whether it was a kept answer and the time taken, never the barcode, a title or an address. A search by title is logged in the same way, without the title;
 * warnings and errors from GPUI and GPUI Kit.
 
 The log does not hold titles, barcodes, search text or other values from your library, secrets, or an error's full message.
@@ -518,6 +553,9 @@ The app's own lines about covers never name an address.
 
 |kbd:[Esc] (in the Scan field)
 |Empty the field.
+
+|kbd:[Enter] (in the title field)
+|Search for the title. An ISBN, an IMDb ID or six digits or more are taken as a scan.
 
 |kbd:[Down] (from the search box)
 |Move into the results.
