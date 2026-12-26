@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use rusqlite::Connection;
+use scanner_domain::lookup::Found;
 use scanner_storage::{
     Database, Entity, ItemMetadata, NewMediaItem, Operation, import_snapshot, media_items, sync_log,
 };
@@ -1175,7 +1176,7 @@ fn a_scanned_item_keeps_its_barcode_and_mymediascanners_name_for_its_type() {
         format: Some("CD".into()),
         ..Default::default()
     };
-    let id = media_items::add_scanned(&mut conn, &metadata, "12345678905", 5).unwrap();
+    let id = media_items::add_scanned(&mut conn, &metadata, "12345678905", None, false, 5).unwrap();
     let row = columns(&conn, &id);
     let text = |name: &str| rusqlite::types::Value::Text(name.into());
     assert_eq!(row["barcode"], text("012345678905"));
@@ -1186,4 +1187,212 @@ fn a_scanned_item_keeps_its_barcode_and_mymediascanners_name_for_its_type() {
         metadata
     );
     assert_eq!(log(&conn, &id).len(), 1);
+}
+
+fn looked_up() -> (ItemMetadata, Found) {
+    let form = ItemMetadata {
+        media_type: "music".into(),
+        title: "As the user wrote it".into(),
+        subtitle: Some("Björk".into()),
+        year: Some(2001),
+        ..Default::default()
+    };
+    let found = Found {
+        source: "musicbrainz",
+        media_type: scanner_domain::catalogue::MediaType::Music,
+        title: Some("As it was found".into()),
+        subtitle: None,
+        year: None,
+        publisher: None,
+        format: None,
+        genres: vec!["Electronic".into(), "Trip \"hop\" ü".into()],
+        cover_url: Some("https://example.com/front.jpg".into()),
+        series_id: Some("mb:rg-1".into()),
+        series_name: Some("Vespertine".into()),
+        extra_metadata: r#"{"z":1,"a":[null,"ü"],"musicbrainz_release_id":"r-1"}"#.into(),
+    };
+    (form, found)
+}
+
+#[test]
+fn a_looked_up_item_is_saved_with_what_the_form_does_not_show() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let (form, found) = looked_up();
+    let id = media_items::add_scanned(&mut conn, &form, "4006381333931", Some(&found), false, 5)
+        .unwrap();
+    let row = columns(&conn, &id);
+    let text = |text: &str| rusqlite::types::Value::Text(text.into());
+    // What the user left in the form counts, not what was found.
+    assert_eq!(row["title"], text("As the user wrote it"));
+    assert_eq!(row["subtitle"], text("Björk"));
+    assert_eq!(row["cover_url"], text("https://example.com/front.jpg"));
+    assert_eq!(row["genres"], text(r#"["Electronic","Trip \"hop\" ü"]"#));
+    assert_eq!(row["source_apis"], text(r#"["musicbrainz"]"#));
+    assert_eq!(
+        row["extra_metadata"],
+        text(&found.extra_metadata),
+        "as it came"
+    );
+    assert_eq!(row["ownership_status"], text("owned"));
+    assert_eq!(row["acquired_at"], rusqlite::types::Value::Integer(5));
+    let series: (String, String, String, String, String, i64) = conn
+        .query_row(
+            "SELECT id, external_id, name, media_type, source, updated_at FROM series",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(row["series_id"], text(&series.0));
+    let (external, name) = ("mb:rg-1".to_string(), "Vespertine".to_string());
+    let expected = (external, name, "music".into(), "mb".into(), 5);
+    assert_eq!((series.1, series.2, series.3, series.4, series.5), expected);
+    // One entry each, and the item's already has its series.
+    let logged = log(&conn, &id);
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].1, "insert");
+    assert!(
+        logged[0]
+            .3
+            .contains(&format!(r#""series_id":"{}""#, series.0))
+    );
+    let logged = log(&conn, &series.0);
+    assert_eq!((logged.len(), logged[0].1.as_str()), (1, "insert"));
+}
+
+#[test]
+fn a_resolution_is_added_to_what_was_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let (mut form, found) = looked_up();
+    form.resolution = Some("1080p".into());
+    let id = media_items::add_scanned(&mut conn, &form, "4006381333931", Some(&found), false, 5)
+        .unwrap();
+    let extra = r#"{"z":1,"a":[null,"ü"],"musicbrainz_release_id":"r-1","resolution":"1080p"}"#;
+    let rusqlite::types::Value::Text(stored) = &columns(&conn, &id)["extra_metadata"] else {
+        panic!("it is text");
+    };
+    assert_eq!(stored, extra);
+}
+
+#[test]
+fn a_wishlist_item_is_not_acquired() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let (form, _) = looked_up();
+    let id = media_items::add_scanned(&mut conn, &form, "4006381333931", None, true, 5).unwrap();
+    let row = columns(&conn, &id);
+    assert_eq!(
+        row["ownership_status"],
+        rusqlite::types::Value::Text("wishlist".into())
+    );
+    assert_eq!(row["acquired_at"], rusqlite::types::Value::Null);
+    assert_eq!(row["series_id"], rusqlite::types::Value::Null);
+    assert_eq!(
+        row["extra_metadata"],
+        rusqlite::types::Value::Text("{}".into())
+    );
+    assert!(media_items::with_barcode(&conn, "4006381333931").unwrap()[0].wishlist);
+}
+
+#[test]
+fn a_series_is_found_again_brought_back_and_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let (form, mut found) = looked_up();
+    let mut add = |conn: &mut Connection, found: &Found, now| {
+        media_items::add_scanned(conn, &form, "4006381333931", Some(found), false, now).unwrap()
+    };
+    let first = add(&mut conn, &found, 5);
+    let series = columns(&conn, &first)["series_id"].clone();
+    let rusqlite::types::Value::Text(id) = series.clone() else {
+        panic!("it has a series");
+    };
+    // The same again changes nothing, so it logs nothing either.
+    let second = add(&mut conn, &found, 6);
+    assert_eq!(columns(&conn, &second)["series_id"], series);
+    assert_eq!(log(&conn, &id).len(), 1);
+    // The service has renamed it.
+    found.series_name = Some("Vespertine (2001)".into());
+    add(&mut conn, &found, 7);
+    assert_eq!(log(&conn, &id).last().unwrap().1, "update");
+    // MyMediaScanner can't save into one that was deleted: the ID it wants is taken.
+    conn.execute_batch("UPDATE series SET deleted = 1, total_count = 3")
+        .unwrap();
+    let fourth = add(&mut conn, &found, 8);
+    assert_eq!(columns(&conn, &fourth)["series_id"], series);
+    let row: (String, i64, i64, i64) = conn
+        .query_row(
+            "SELECT name, total_count, updated_at, deleted FROM series",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("Vespertine (2001)".into(), 3, 8, 0));
+    assert_eq!(log(&conn, &id).len(), 3);
+}
+
+#[test]
+fn an_item_that_cannot_be_saved_leaves_no_series_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER refuse BEFORE INSERT ON media_items BEGIN SELECT RAISE(ABORT, 'no'); END",
+    )
+    .unwrap();
+    let (form, found) = looked_up();
+    media_items::add_scanned(&mut conn, &form, "4006381333931", Some(&found), false, 5)
+        .unwrap_err();
+    let left: i64 = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM series) + (SELECT count(*) FROM sync_log)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn the_same_title_and_year_is_found_whatever_its_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let mut add = |title: &str, year, wishlist| {
+        let form = ItemMetadata {
+            media_type: "music".into(),
+            title: title.into(),
+            year,
+            ..Default::default()
+        };
+        media_items::add_scanned(&mut conn, &form, "4006381333931", None, wishlist, 5).unwrap()
+    };
+    add("Ágætis byrjun", Some(1999), false);
+    add("ÁGÆTIS BYRJUN", Some(1999), true);
+    add("Ágætis byrjun", Some(2000), false);
+    add("Ágætis byrjun", None, false);
+    let gone = add("ágætis byrjun", Some(1999), false);
+    media_items::soft_delete(&mut conn, &gone, 6).unwrap();
+    let found = |title: &str, year| media_items::with_title(&conn, title, year).unwrap();
+    // MyMediaScanner's search can't match a capital Á: SQLite's lower() only knows A to Z.
+    let same = found("ágætis BYRJUN", Some(1999));
+    let titles: Vec<_> = same
+        .iter()
+        .map(|item| (item.title.as_str(), item.wishlist))
+        .collect();
+    assert_eq!(titles, [("ÁGÆTIS BYRJUN", true), ("Ágætis byrjun", false)]);
+    assert_eq!(
+        found("ágætis byrjun", None).len(),
+        1,
+        "no year is only like no year"
+    );
+    assert_eq!(found("ágætis", Some(1999)).len(), 0);
 }
