@@ -40,6 +40,11 @@ impl Default for Clock {
 const REST: Duration = Duration::from_secs(10);
 /// The longest that one is left alone, whatever it says.
 const LONGEST_REST: Duration = Duration::from_secs(15 * 60);
+/// A rest that is waited for. After a longer one it is up to the user to ask again.
+const SHORT_REST: Duration = Duration::from_secs(5);
+/// How often an overloaded service that asks for a short rest is asked again. MusicBrainz refuses many
+/// requests in this way at busy times, whoever asks, and answers the next.
+const TRIES_AGAIN: usize = 3;
 /// How often one that waits for its turn looks whether anybody still wants the answer.
 const LOOK: Duration = Duration::from_millis(100);
 
@@ -80,33 +85,40 @@ impl Service {
         }
     }
 
-    /// What is at the address, or `None` if there is nothing. It waits for its turn, and gives up
-    /// once `stop` is set.
+    /// What is at the address, or `None` if there is nothing. It waits for its turn, and through short
+    /// rests, and gives up once `stop` is set.
     pub fn get<T: DeserializeOwned>(
         &self,
         address: &str,
         stop: &AtomicBool,
     ) -> Result<Option<T>, Trouble> {
-        self.take_turn(stop)?;
-        let reply = (self.ask)(address)?;
-        match reply.status {
-            200..=299 => serde_json::from_str(&reply.body)
-                .map(Some)
-                .map_err(|_| Trouble::Unreadable),
-            status if self.nothing.contains(&status) => Ok(None),
-            401 | 403 => Err(Trouble::Refused),
-            429 | 503 => {
-                let again_in = rest(reply.retry_after.as_deref(), Timestamp::now())
-                    .unwrap_or_else(|| match self.used_up {
-                        Some(used_up) if reply.body.contains(used_up) => self.longest_rest,
-                        _ => self.rest,
-                    })
-                    .clamp(Duration::from_secs(1), self.longest_rest);
-                self.turns().resting_until = Some((self.clock.now)() + again_in);
-                Err(Trouble::Busy { again_in })
-            }
-            408 | 500.. => Err(Trouble::Unreachable),
-            _ => Err(Trouble::Unreadable),
+        let mut tries_again = TRIES_AGAIN;
+        loop {
+            self.take_turn(stop)?;
+            let reply = (self.ask)(address)?;
+            return match reply.status {
+                200..=299 => serde_json::from_str(&reply.body)
+                    .map(Some)
+                    .map_err(|_| Trouble::Unreadable),
+                status if self.nothing.contains(&status) => Ok(None),
+                401 | 403 => Err(Trouble::Refused),
+                429 | 503 => {
+                    let again_in = rest(reply.retry_after.as_deref(), Timestamp::now())
+                        .unwrap_or_else(|| match self.used_up {
+                            Some(used_up) if reply.body.contains(used_up) => self.longest_rest,
+                            _ => self.rest,
+                        })
+                        .clamp(Duration::from_secs(1), self.longest_rest);
+                    self.turns().resting_until = Some((self.clock.now)() + again_in);
+                    if reply.status == 503 && again_in <= SHORT_REST && tries_again > 0 {
+                        tries_again -= 1;
+                        continue;
+                    }
+                    Err(Trouble::Busy { again_in })
+                }
+                408 | 500.. => Err(Trouble::Unreachable),
+                _ => Err(Trouble::Unreadable),
+            };
         }
     }
 
@@ -127,10 +139,10 @@ impl Service {
                     until.map_or(Duration::ZERO, |until| until.saturating_duration_since(now))
                 };
                 let again_in = left(turns.resting_until);
-                if !again_in.is_zero() {
+                if again_in > SHORT_REST {
                     return Err(Trouble::Busy { again_in });
                 }
-                let left = left(turns.next);
+                let left = again_in.max(left(turns.next));
                 if left.is_zero() {
                     turns.next = Some(now + self.every);
                     return Ok(());
@@ -259,11 +271,72 @@ pub mod tests {
             })
         };
         assert_eq!(get(), busy(30));
-        *passed.lock().unwrap() += Duration::from_secs(29);
-        assert_eq!(get(), busy(1));
+        *passed.lock().unwrap() += Duration::from_secs(24);
+        assert_eq!(get(), busy(6));
         assert_eq!(count.load(Ordering::SeqCst), 1, "it wasn't asked");
+        // So little is waited for.
         *passed.lock().unwrap() += Duration::from_secs(1);
         assert_eq!(get(), Ok(Some(1)));
+        assert_eq!(passed.lock().unwrap().as_secs(), 30);
+    }
+
+    #[test]
+    fn an_overloaded_service_is_asked_again_when_it_says_so() {
+        let running = || Arc::new(AtomicBool::new(false));
+        // The status, what it says, how often it does, how often it is asked, and what comes of it.
+        for (status, says, times, asked, seconds, expected) in [
+            (503, Some("1"), 1, 2, 1, Ok(Some(1))),
+            (503, Some("1"), 3, 4, 3, Ok(Some(1))),
+            (503, Some("5"), 1, 2, 5, Ok(Some(1))),
+            (503, Some("1"), 9, 4, 3, Err(1)),
+            (503, Some("6"), 9, 1, 0, Err(6)),
+            (503, None, 9, 1, 0, Err(10)),
+            // It was asked too often. That isn't put right by asking again.
+            (429, Some("1"), 9, 1, 0, Err(1)),
+        ] {
+            let (clock, passed) = clock();
+            let count = Arc::new(AtomicUsize::new(0));
+            let counting = count.clone();
+            let ask: Ask = Arc::new(move |_| {
+                Ok(match counting.fetch_add(1, Ordering::SeqCst) {
+                    n if n < times => Reply {
+                        retry_after: says.map(String::from),
+                        ..reply(status, "")
+                    },
+                    _ => reply(200, "1"),
+                })
+            });
+            let service = Service::new(ask, Duration::ZERO, clock);
+            let expected = expected.map_err(|seconds| Trouble::Busy {
+                again_in: Duration::from_secs(seconds),
+            });
+            let case = format!("{status} {says:?}, {times} times");
+            let got = service.get::<i64>("https://a.example/", &running());
+            assert_eq!(got, expected, "{case}");
+            assert_eq!(count.load(Ordering::SeqCst), asked, "{case}");
+            assert_eq!(passed.lock().unwrap().as_secs(), seconds, "{case}");
+        }
+    }
+
+    #[test]
+    fn an_overloaded_service_is_not_asked_again_for_nobody() {
+        let (mut clock, _) = clock();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        clock.wait = Arc::new(move |_| stopping.store(true, Ordering::SeqCst));
+        let count = Arc::new(AtomicUsize::new(0));
+        let counting = count.clone();
+        let ask: Ask = Arc::new(move |_| {
+            counting.fetch_add(1, Ordering::SeqCst);
+            Ok(Reply {
+                retry_after: Some("1".into()),
+                ..reply(503, "")
+            })
+        });
+        let service = Service::new(ask, Duration::ZERO, clock);
+        let got = service.get::<i64>("https://a.example/", &stop);
+        assert_eq!(got, Err(Trouble::Unreachable));
+        assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 
     #[test]
