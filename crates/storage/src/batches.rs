@@ -185,7 +185,9 @@ pub fn answered(item: &Item, source: Source, answer: &Answer) -> Item {
                     cover_url: None,
                     year: candidate.year,
                     format: candidate.format,
-                    media_type: Some(source.media_type().name().into()),
+                    media_type: source
+                        .media_type()
+                        .map(|media_type| media_type.name().into()),
                     country: candidate.country,
                     label: candidate.label,
                     catalogue_number: candidate.catalogue_number,

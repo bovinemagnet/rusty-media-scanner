@@ -13,26 +13,17 @@ pub const MOST_CANDIDATES: usize = 5;
 pub enum Source {
     MusicBrainz,
     OpenLibrary,
+    /// Shops' names for what they sell: the last to be asked.
+    Upcitemdb,
 }
 
 impl Source {
-    /// The one to ask about a barcode of this kind, if any does. MyMediaScanner asks Google Books about
-    /// an ISBN first, and other services after these; they need a key.
-    pub fn for_barcode(kind: BarcodeType) -> Option<Self> {
-        match kind {
-            BarcodeType::Ean13 | BarcodeType::UpcA | BarcodeType::Unknown => {
-                Some(Self::MusicBrainz)
-            }
-            BarcodeType::Isbn13 | BarcodeType::Isbn10 => Some(Self::OpenLibrary),
-            BarcodeType::ImdbId => None,
-        }
-    }
-
     /// As MyMediaScanner stores it, in `source_apis` and `barcode_cache`.
     pub fn name(self) -> &'static str {
         match self {
             Self::MusicBrainz => "musicbrainz",
             Self::OpenLibrary => "open_library",
+            Self::Upcitemdb => "upcitemdb",
         }
     }
 
@@ -40,15 +31,37 @@ impl Source {
         match self {
             Self::MusicBrainz => "MusicBrainz",
             Self::OpenLibrary => "Open Library",
+            Self::Upcitemdb => "UPCitemdb",
         }
     }
 
-    /// What it knows about.
-    pub fn media_type(self) -> MediaType {
+    /// What it knows about, if that is one kind of thing.
+    pub fn media_type(self) -> Option<MediaType> {
         match self {
-            Self::MusicBrainz => MediaType::Music,
-            Self::OpenLibrary => MediaType::Book,
+            Self::MusicBrainz => Some(MediaType::Music),
+            Self::OpenLibrary => Some(MediaType::Book),
+            Self::Upcitemdb => None,
         }
+    }
+
+    /// Who is asked about a barcode of this kind, one after another until one knows it.
+    /// MyMediaScanner asks more of them, which need a key. It also asks UPCitemdb about an IMDb ID,
+    /// which isn't on anything that a shop sells.
+    pub fn order(kind: BarcodeType) -> &'static [Self] {
+        match kind {
+            BarcodeType::Ean13 | BarcodeType::UpcA | BarcodeType::Unknown => {
+                &[Self::MusicBrainz, Self::Upcitemdb]
+            }
+            BarcodeType::Isbn13 | BarcodeType::Isbn10 => &[Self::OpenLibrary, Self::Upcitemdb],
+            BarcodeType::ImdbId => &[],
+        }
+    }
+
+    /// Who is asked if this one doesn't know a barcode of this kind.
+    pub fn after(self, kind: BarcodeType) -> Option<Self> {
+        let mut order = Self::order(kind).iter().copied();
+        order.find(|source| *source == self)?;
+        order.next()
     }
 }
 
@@ -63,7 +76,7 @@ pub fn service_label(sources: &[String]) -> String {
         "igdb" => "IGDB".into(),
         "tmdb" => "TMDB".into(),
         "tvdb" => "TVDB".into(),
-        "upcitemdb" => "UPCitemdb".into(),
+        "upcitemdb" => Source::Upcitemdb.label().into(),
         _ => name.clone(),
     };
     sources.iter().map(label).collect::<Vec<_>>().join(", ")
@@ -207,10 +220,12 @@ impl Coverless {
     /// looks like an album's.
     pub fn new(id: &str, media_type: MediaType, barcode: &str, title: &str) -> Option<Self> {
         let sources = [Source::MusicBrainz, Source::OpenLibrary];
-        let source = sources.into_iter().find(|s| s.media_type() == media_type)?;
+        let source = sources
+            .into_iter()
+            .find(|s| s.media_type() == Some(media_type))?;
         // One of an item that was added by hand is made up.
         let kind = barcode::detect(barcode);
-        let is_known = kind != BarcodeType::Unknown && Source::for_barcode(kind) == Some(source);
+        let is_known = kind != BarcodeType::Unknown && Source::order(kind).contains(&source);
         Some(Self {
             id: id.into(),
             source,
@@ -344,17 +359,24 @@ mod tests {
     }
 
     #[test]
-    fn a_barcode_is_asked_of_the_service_that_knows_its_kind() {
-        for (kind, source) in [
-            (BarcodeType::Ean13, Some(Source::MusicBrainz)),
-            (BarcodeType::UpcA, Some(Source::MusicBrainz)),
-            (BarcodeType::Unknown, Some(Source::MusicBrainz)),
-            (BarcodeType::Isbn10, Some(Source::OpenLibrary)),
-            (BarcodeType::Isbn13, Some(Source::OpenLibrary)),
-            (BarcodeType::ImdbId, None),
+    fn the_services_are_asked_in_turn() {
+        use Source::{MusicBrainz, OpenLibrary, Upcitemdb};
+        let anything = [MusicBrainz, Upcitemdb];
+        let book = [OpenLibrary, Upcitemdb];
+        for (kind, order) in [
+            (BarcodeType::Ean13, &anything[..]),
+            (BarcodeType::UpcA, &anything),
+            (BarcodeType::Unknown, &anything),
+            (BarcodeType::Isbn10, &book),
+            (BarcodeType::Isbn13, &book),
+            (BarcodeType::ImdbId, &[]),
         ] {
-            assert_eq!(Source::for_barcode(kind), source, "{kind:?}");
+            assert_eq!(Source::order(kind), order, "{kind:?}");
         }
+        assert_eq!(MusicBrainz.after(BarcodeType::Ean13), Some(Upcitemdb));
+        assert_eq!(OpenLibrary.after(BarcodeType::Isbn13), Some(Upcitemdb));
+        assert_eq!(Upcitemdb.after(BarcodeType::Ean13), None);
+        assert_eq!(OpenLibrary.after(BarcodeType::Ean13), None);
     }
 
     #[test]

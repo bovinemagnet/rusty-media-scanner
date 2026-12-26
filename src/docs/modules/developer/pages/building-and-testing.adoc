@@ -263,7 +263,7 @@ Every command is a separate process that opens the data directory through `DataD
 === Online lookup tests
 
 `cargo test -p scanner-integrations` runs on made-up answers and never uses the network.
-The lookup has been tested on made-up answers only: no real request has been made to MusicBrainz or Open Library yet.
+The lookup has been tested on made-up answers only: no real request has been made to MusicBrainz, Open Library or UPCitemdb yet.
 
 === Real-window checks
 

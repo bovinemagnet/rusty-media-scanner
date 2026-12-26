@@ -6,6 +6,7 @@ pub mod musicbrainz;
 pub mod net;
 pub mod open_library;
 pub mod service;
+pub mod upcitemdb;
 
 use std::sync::atomic::AtomicBool;
 
@@ -15,13 +16,15 @@ use scanner_domain::lookup::{Answer, Coverless, Found, Source, Trouble};
 pub struct Services {
     music: musicbrainz::MusicBrainz,
     books: open_library::OpenLibrary,
+    shops: upcitemdb::Upcitemdb,
 }
 
 impl Services {
     pub fn new(ask: service::Ask, clock: service::Clock) -> Self {
         Self {
             music: musicbrainz::MusicBrainz::new(ask.clone(), clock.clone()),
-            books: open_library::OpenLibrary::new(ask, clock),
+            books: open_library::OpenLibrary::new(ask.clone(), clock.clone()),
+            shops: upcitemdb::Upcitemdb::new(ask, clock),
         }
     }
 
@@ -35,6 +38,7 @@ impl Services {
         match source {
             Source::MusicBrainz => self.music.by_barcode(barcode, stop),
             Source::OpenLibrary => self.books.by_isbn(barcode, stop),
+            Source::Upcitemdb => self.shops.by_barcode(barcode, stop),
         }
     }
 
@@ -48,6 +52,8 @@ impl Services {
         match source {
             Source::MusicBrainz => self.music.by_title(title, stop),
             Source::OpenLibrary => self.books.by_title(title, stop),
+            // Its search has 40 requests a day, and finds shops' names. It isn't offered.
+            Source::Upcitemdb => Ok(Answer::Nothing),
         }
     }
 
@@ -56,6 +62,7 @@ impl Services {
         match item.source {
             Source::MusicBrainz => self.music.cover_for(item, stop),
             Source::OpenLibrary => self.books.cover_for(item, stop),
+            Source::Upcitemdb => Ok(None),
         }
     }
 
@@ -70,5 +77,6 @@ pub fn kept(source: Source, json: &str) -> Option<Found> {
     match source {
         Source::MusicBrainz => musicbrainz::kept(json),
         Source::OpenLibrary => open_library::kept(json),
+        Source::Upcitemdb => upcitemdb::kept(json),
     }
 }
