@@ -493,7 +493,9 @@ impl Scan {
                     was_there,
                 }
             } else {
-                Answer::Failed(format!("{code} wasn't added to the batch."))
+                Answer::Failed(format!(
+                    "{code} wasn't added to the batch, which couldn't be read."
+                ))
             });
             cx.notify();
             return;

@@ -226,6 +226,52 @@ REOPENED_STEPS = [
 
 
 # The Scan screen, worked as a USB scanner would: keys and Enter, one code after another.
+BATCH_STEPS = [
+    ("wait 1500", None),
+    ("click id:open-scan", None),
+    ("wait 300", None),
+    ("click id:look-up-online", None),
+    ("wait 300", None),
+    ("find id:batch-mode", {"role": "switch", "checked": False}),
+    ("click id:batch-mode", None),
+    ("wait 300", None),
+    ("find id:batch-status", {"role": "status", "label": "Nothing is in the batch yet."}),
+    ("find id:scan-field", {"focused": True}),
+    ("type 9780141036137", None),
+    ("key enter", None),
+    ("type 5012345678900", None),
+    ("key enter", None),
+    ("type 0000000000024", None),
+    ("key enter", None),
+    ("wait 1500", None),
+    ("find id:scan-answer", {"role": "status", "label": "0000000000024 was added to the batch."}),
+    ("find id:scan-field", {"value": "", "focused": True}),
+    ("find id:batch-item-0", {"label": "Made-up Book · A Writer · 1979 · A Press · 9780141036137 · Ready to save"}),
+    ("find id:batch-item-1", {"label": "5012345678900 · Already in your library, or scanned twice"}),
+    ("find id:batch-item-2", {"label": "0000000000024 · MusicBrainz couldn't be reached. Check the internet connection, then look it up again."}),
+    ("screenshot {shots}/batch.png", None),
+    ("click id:batch-remove-0", None),
+    ("wait 400", None),
+    ("find id:batch-status", {"label": "2 in the batch: 1 duplicate, 1 without details."}),
+    ("click id:batch-undo", None),
+    ("wait 400", None),
+    ("find id:batch-status", {"label": "3 in the batch: 1 ready to save, 1 duplicate, 1 without details."}),
+    ("find id:scan-field", {"focused": True}),
+    ("quit", None),
+]
+
+BATCH_AGAIN_STEPS = [
+    ("wait 1500", None),
+    ("click id:open-scan", None),
+    ("wait 400", None),
+    ("find id:batch-mode", {"checked": True}),
+    ("find id:batch-status", {"label": "3 in the batch: 1 ready to save, 1 duplicate, 1 without details."}),
+    ("find id:batch-item-0", {"label": "Made-up Book · A Writer · 1979 · A Press · 9780141036137 · Ready to save"}),
+    ("find id:batch-item-2", {"label": "0000000000024 · Not looked up"}),
+    ("find id:batch-undo", {"disabled": True}),
+    ("quit", None),
+]
+
 SCAN_STEPS = [
     ("wait 1500", None),
     ("click id:open-scan", None),
@@ -599,24 +645,30 @@ def check_library():
         return first + second, failures + reopened
 
 
+def scan_library(folder):
+    """A library made from the committed snapshot, given the answers to two barcodes that no service can be asked about."""
+    backup, data = Path(folder) / "backup.sqlite", Path(folder) / "data"
+    shutil.copy(ROOT / "tests/fixtures/flutter-schema-26-populated/snapshot.sqlite", backup)
+    data.mkdir()
+    storage = ["cargo", "run", "--locked", "-q", "-p", "scanner-storage", "--bin", "rms-storage", "--"]
+    subprocess.run([*storage, "--data-dir", str(data), "import", str(backup)], cwd=ROOT, check=True, capture_output=True)
+    db = sqlite3.connect(data / "library.sqlite")
+    answer = {"id": "made-up", "title": "Made-up Album with a Rather Long Title (Expanded Edition)", "date": "2001",
+              "artist-credit": [{"name": "A Band"}], "media": [{"format": "CD"}]}
+    book = {"title": "Made-up Book", "authors": [{"name": "A Writer"}], "publishers": [{"name": "A Press"}],
+            "publish_date": "October 12, 1979"}
+    for row in [("4006381333931", "music", json.dumps(answer), "musicbrainz"),
+                ("9780141036137", "book", json.dumps(book), "open_library")]:
+        db.execute("INSERT INTO barcode_cache VALUES (?, ?, ?, ?, ?)", (*row, int(time.time() * 1000)))
+    db.commit()
+    db.close()
+    return data
+
+
 def check_scan():
     """Scans into a temporary library, and checks what was stored for the item added from a scan."""
     with tempfile.TemporaryDirectory() as folder:
-        backup, data = Path(folder) / "backup.sqlite", Path(folder) / "data"
-        shutil.copy(ROOT / "tests/fixtures/flutter-schema-26-populated/snapshot.sqlite", backup)
-        data.mkdir()
-        storage = ["cargo", "run", "--locked", "-q", "-p", "scanner-storage", "--bin", "rms-storage", "--"]
-        subprocess.run([*storage, "--data-dir", str(data), "import", str(backup)], cwd=ROOT, check=True, capture_output=True)
-        db = sqlite3.connect(data / "library.sqlite")
-        answer = {"id": "made-up", "title": "Made-up Album with a Rather Long Title (Expanded Edition)", "date": "2001",
-                  "artist-credit": [{"name": "A Band"}], "media": [{"format": "CD"}]}
-        book = {"title": "Made-up Book", "authors": [{"name": "A Writer"}], "publishers": [{"name": "A Press"}],
-                "publish_date": "October 12, 1979"}
-        for row in [("4006381333931", "music", json.dumps(answer), "musicbrainz"),
-                    ("9780141036137", "book", json.dumps(book), "open_library")]:
-            db.execute("INSERT INTO barcode_cache VALUES (?, ?, ?, ?, ?)", (*row, int(time.time() * 1000)))
-        db.commit()
-        db.close()
+        data = scan_library(folder)
         steps, failures = drive(SCAN_STEPS, "--data-dir", str(data))
         db = sqlite3.connect(data / "library.sqlite")
         stored = db.execute("SELECT title, barcode, barcode_type FROM media_items ORDER BY rowid DESC LIMIT 1").fetchall()
@@ -639,6 +691,23 @@ def check_scan():
         failures += [f"the log holds {code!r}"
                      for code in ("12345678905", "0000000000024", "4006381333931", "9780141036137", "Scanned", "Made-up") if code in text]
         return steps, failures
+
+
+def check_batch():
+    """Scans a batch, leaves it, and goes on with it in a second run."""
+    with tempfile.TemporaryDirectory() as folder:
+        data = scan_library(folder)
+        first, failures = drive(BATCH_STEPS, "--data-dir", str(data))
+        second, more = drive(BATCH_AGAIN_STEPS, "--data-dir", str(data))
+        db = sqlite3.connect(data / "library.sqlite")
+        stored = db.execute("SELECT barcode, batch_queue_items.status, sort_order FROM batch_queue_items JOIN batch_sessions "
+                            "ON session_id = batch_sessions.id WHERE batch_sessions.status = 'active' ORDER BY sort_order").fetchall()
+        db.close()
+        if stored != [("9780141036137", "confirmed", 0), ("5012345678900", "duplicate", 1), ("0000000000024", "notFound", 2)]:
+            failures.append(f"the batch is stored as {stored}")
+        text = (data / "logs" / "rusty-media-scanner.log").read_text()
+        failures += [f"the log holds {code!r}" for code in ("9780141036137", "5012345678900", "0000000000024", "Made-up") if code in text]
+        return first + second, failures + more
 
 
 def check_first_run():
@@ -892,7 +961,7 @@ def main():
     # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
     # computer would make them unreliable.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_scan, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_quitting]))
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_scan, check_batch, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_quitting]))
     failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))

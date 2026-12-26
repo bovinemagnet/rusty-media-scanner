@@ -21,7 +21,7 @@ use jiff::Timestamp;
 use scanner_domain::{
     barcode,
     batch::{Item, Queue, Status},
-    lookup::{Answer, Candidate, Source, Trouble},
+    lookup::{self, Answer, Candidate, Source, Trouble},
 };
 use scanner_integrations::Services;
 use scanner_storage::{Database, batches};
@@ -459,9 +459,6 @@ impl Batch {
 
     fn choose(&mut self, id: &str, release: &str, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.field, cx);
-        if !self.is_online || self.is_pending(id) {
-            return;
-        }
         self.lookups.insert(id.into(), Lookup::Waiting);
         self.turns
             .push_front((id.into(), Wanted::Release(release.into())));
@@ -580,6 +577,7 @@ impl Batch {
                     if source == Source::MusicBrainz.name() {
                         format!("{count} possible match{es}. Choose yours.")
                     } else {
+                        let source = lookup::service_label(std::slice::from_ref(source));
                         format!(
                             "{count} possible match{es}, but this app can't ask {source} for them"
                         )
@@ -711,7 +709,7 @@ impl Batch {
             .when(!self.is_online, |matches| {
                 matches.child(
                     Label::new(
-                        "Turn on looking up barcodes to choose: the service is asked for it.",
+                        "Turn on “Look up barcodes online” to choose: MusicBrainz is asked for the one you choose.",
                     )
                     .text_sm(),
                 )
@@ -794,7 +792,10 @@ impl Render for Batch {
                         buttons.child(
                             Button::new("batch-look-up")
                                 .small()
-                                .label(format!("Look up {}", unasked.len()))
+                                .label(match unasked.len() {
+                                    1 => "Look up 1 item".to_string(),
+                                    count => format!("Look up {count} items"),
+                                })
                                 .on_click(cx.listener(|batch, _, window, cx| {
                                     window.focus(&batch.field, cx);
                                     let unasked = batch.unasked();
@@ -808,7 +809,7 @@ impl Render for Batch {
                 batch.child(
                     Button::new("batch-more")
                         .small()
-                        .label(format!("Show {} more of {older}", older.min(AT_ONCE)))
+                        .label(format!("Show {} more", older.min(AT_ONCE)))
                         .on_click(cx.listener(|batch, _, window, cx| {
                             window.focus(&batch.field, cx);
                             batch.at_most += AT_ONCE;

@@ -198,6 +198,17 @@ fn the_batch_is_there_after_a_restart_in_its_order() {
     );
 }
 
+#[test]
+fn an_answer_is_there_after_a_restart() {
+    let (_dir, mut conn) = library();
+    let item = batches::scanned("5016958020224", false, 1);
+    batches::store(&mut conn, std::slice::from_ref(&item), 1).unwrap();
+    let one = Answer::One(Box::new(found()));
+    let item = batches::answered(&item, Source::MusicBrainz, &one);
+    batches::store(&mut conn, std::slice::from_ref(&item), 2).unwrap();
+    assert_eq!(batches::waiting(&conn).unwrap(), [item]);
+}
+
 /// MyMediaScanner's rows: two active batches, one of them empty, and one that is done.
 fn imported(conn: &Connection) {
     conn.execute_batch(
@@ -273,6 +284,13 @@ fn json_that_cannot_be_read_is_nothing_and_stays() {
     let (_dir, mut conn) = library();
     batches::store(&mut conn, std::slice::from_ref(&item), 1).unwrap();
     assert_eq!(batches::waiting(&conn).unwrap(), [item]);
+
+    // `extra_metadata` is always an object.
+    let item = Item {
+        metadata: Some(r#"{"title":"A","extraMetadata":[1]}"#.into()),
+        ..batches::scanned("1", false, 1)
+    };
+    assert_eq!(batches::found(&item).unwrap().extra_metadata, "{}");
 }
 
 #[test]
