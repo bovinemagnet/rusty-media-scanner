@@ -74,7 +74,7 @@ Implement the Flutter-to-Rust/GPUI port described in `docs/PRD.md` and `docs/IMP
    - **Slice 4 (books) is built (2026-12-26, #86):** an ISBN is looked up at Open Library, checked and saved like a release. Google Books needs a key, so it is proposed for slice 5 (question 7).
    - **Slice 7 (search by title) is built for music and books (2026-12-26, #87):** offered on the Scan screen when nobody knows a barcode. Film, TV and games join it with slice 6.
    - **#85, #86 and #87 reach `main` with #88:** each was merged into the branch below it after that had already been merged. Give every pull request `main` as its base.
-   - **Slice 8 (the batch queue) is built (2026-12-26, branch `phase3/batch-queue`):** scans go one after another into a batch that survives a restart, each is looked up in its turn, and duplicates, several matches and what nobody knows wait for the user, with undo and redo. A batch imported from MyMediaScanner goes on here. It took question 4's proposed default. **It can't be saved yet.**
+   - **Slice 8 (the batch queue) is built (2026-12-26, #89, branch `phase3/batch-queue`):** scans go one after another into a batch that survives a restart, each is looked up in its turn, and duplicates, several matches and what nobody knows wait for the user, with undo and redo. A batch imported from MyMediaScanner goes on here. It took question 4's proposed default. **It can't be saved yet.**
    - **Next: slice 9 (saving a batch, and its history),** then slice 10 (missing covers). Slices 5 (keys, and Google Books) and 6 (film, TV and the rest) wait for questions 3 and 7. The first real request waits for question 2; what to look at then is in the record.
 
 ## Phase 0 exit checklist (closed 2026-12-19)
