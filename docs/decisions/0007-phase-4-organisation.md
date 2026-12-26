@@ -66,7 +66,7 @@ One pull request each, with `main` as its base, tests first.
 | Slice | What | What its tests must show |
 | --- | --- | --- |
 | 1. See it (P4.1–P4.3) | The detail panel shows an item's tags, shelves, location, series, purchase, value, progress and loans, read only | The populated snapshot's rows, without the deleted ones; a location, tag or borrower that is gone; nothing written |
-| 2. Tags | Create, assign, remove, rename, delete; a filter by tag | Assigning again after removing; a name that is taken, also by a deleted tag; the log |
+| 2. Tags | Create, assign, remove, rename, delete; then, in its own pull request, a filter by tag | Assigning again after removing; a name that is taken, also by a deleted tag; the log |
 | 3. Shelves | The list, create, rename, delete; add, remove, and reorder by keys and by dragging | Order kept across a restart; positions without gaps; the log (question 1) |
 | 4. Locations | The tree, create, rename, move, delete; an item's location | No circle; what is below a deleted one; a deep tree |
 | 5. Series | The list with owned of how many, and a series' items in order | The wishlist isn't counted; no total known |
@@ -96,6 +96,23 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 **Shown by** two storage tests on the populated snapshot, five tests of the words, two window tests and the real window. Of 16 deliberate faults, 15 were caught, and one showed a gap in a test, which is closed.
 
 **Not tried:** VoiceOver on the new lines, and a library that was used for years.
+
+### Slice 2: tags (2026-12-27, without the filter)
+
+"Tags" in the detail panel opens a dialog with every tag. A click puts one on the item or takes it off; a new one is typed; each can be renamed, or deleted after a question. Each change is saved at once and logged as MyMediaScanner logs it.
+
+- `scanner_storage::tags` makes the changes, `CollectionRows::change_tag` calls it, and `tags.rs` in the app is the dialog. A change of several steps is one transaction, and `sync_log::change_in` logs each step.
+- **Making a tag whose name is taken** uses the tag that has it. MyMediaScanner's insert fails there, and its dialog doesn't say so. Names are compared exactly, as the database does, so "Gift" and "gift" are two tags.
+- **A deleted tag comes back** when a tag with its name is made, because the database refuses a second one. Deleting marks only the tag, as in MyMediaScanner, so its assignments are still there. They are marked as removed first, or old items would have the tag again; only the item it is made for keeps it.
+- **Renaming is new.** MyMediaScanner has no way to do it, and its `save` always inserts. A name that another tag has is refused. So is one that a deleted tag has, because the two would become one; the dialog says how to bring that one back.
+- **Doing the same again** writes and logs nothing. MyMediaScanner logs each time.
+- A tag's colour is kept but not shown or set. MyMediaScanner's window can't set one either.
+
+**Shown by** eight storage tests, nine window tests and the real window. Of 28 deliberate faults, 23 were caught at first. Four showed gaps in the tests, which are closed, and one a guard that wasn't needed, which is gone.
+
+**Not tried:** VoiceOver in the dialog.
+
+**Still to come:** the filter by tag, with N02 to N05 measured again.
 
 ## For the owner to decide
 

@@ -72,7 +72,7 @@ The window opens with 10,000 synthetic items.
 == Viewing an imported library
 
 The window can also show a real library.
-From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand or from a <<lookup,barcode lookup>>, <<batch-save,save a batch of scans>>, <<missing-covers,find a missing cover>>, edit an item, rate an item, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
+From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand or from a <<lookup,barcode lookup>>, <<batch-save,save a batch of scans>>, <<missing-covers,find a missing cover>>, edit an item, rate an item, change its tags, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
 
 Start the app with a data folder:
 
@@ -259,10 +259,17 @@ The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…"
 *** PROGRESS: Reached.
 *** LENDING: Lent to and Before. A loan is overdue once the day it is due has passed. MyMediaScanner calls it overdue on that day already.
 ** A deleted tag, shelf, series or loan isn't shown. A deleted location or borrower is still named.
-** These four headings are read only for now. Later parts of Phase 4 let you change them, except for Series and Value, which come from a lookup.
+** Under these four headings, only Tags can be changed so far, with the "Tags" button. Later parts of Phase 4 let you change the others, except for Series and Value, which come from a lookup.
 ** A rating writes only the rating and its update time, and is logged for sync as an update. Rating the same value again writes nothing. The item stays selected.
 ** Tab reaches the stars and "Clear", and kbd:[Enter] or kbd:[Space] presses them. The panel scrolls the focused control into view.
 ** If the details cannot be read or a rating cannot be saved, the panel says so.
+* *Tags:* press "Tags", beside "Edit" and "Delete" in the detail panel. The dialog lists every tag, with how many items have each, not counting the Trash. A tick marks those that this item has.
+** Click a tag to put it on the item or take it off.
+** To make a tag and put it on the item, type a name and press kbd:[Enter] or choose "Add". If there is a tag with that name already, that one is used. Capital letters count, so "Gift" and "gift" are two tags.
+** "Rename" changes a tag's name. "Delete" asks first and says how many items the tag is taken off.
+** Every change is saved at once. There is no undo.
+** A deleted tag keeps its name. Adding a tag with that name brings the deleted one back, but not on the items it was on. A tag can't be renamed to a deleted tag's name, and the dialog says so.
+** You can't filter the collection by tag yet. That comes next.
 * *Delete:* select an item, then press the "Delete" button in the detail panel, or press kbd:[Delete] or kbd:[Backspace] with the table or grid focused. In the search box those keys still edit the text.
 ** The window asks "Delete item?" and names the item: "“Title” will be removed from your collection. You can restore it from Trash."
 ** Cancel has the focus first, and kbd:[Enter] presses the focused button, so kbd:[Enter] alone cancels. Press kbd:[Tab] to reach "Delete", then kbd:[Enter] or kbd:[Space].
@@ -676,6 +683,7 @@ The log records:
 * the start: the version, operating system, architecture and whether a library was given;
 * a library opening, with the number of items and of Trash items;
 * each item added or edited, each delete and each restore, by item ID;
+* each tag change, by the IDs of the tag and the item, never the tag's name;
 * each barcode search, with how many items were found, never the barcode;
 * each import, with the backup's schema and counts only;
 * each backup saved and each backup restored, with counts only;

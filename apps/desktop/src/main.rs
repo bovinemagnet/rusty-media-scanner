@@ -18,6 +18,7 @@ mod missing_covers;
 mod organised;
 mod remembered;
 mod scan;
+mod tags;
 
 /// What to show: `--demo` the labelled demo, `--data-dir DIR` the library in that folder, and
 /// otherwise the library in the default folder (`default`), which a first run creates only once
