@@ -136,7 +136,6 @@ impl MissingCovers {
         if !is_same {
             self.library = library;
             (self.counted, self.run, self.said) = (None, None, None);
-            self.asked.clear();
             cx.notify();
         }
     }

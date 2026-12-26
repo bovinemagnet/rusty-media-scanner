@@ -12422,6 +12422,7 @@ mod tests {
             "it stopped at the book, which came first: {again:?}"
         );
         assert!(again[0].contains("ISBN"));
+        let loads = cx.update(|cx| app.read(cx).table.read(cx).delegate().loads());
         // One answer that can't be read says nothing of the others.
         answer_lookups(cx, &app, |address| match address {
             address if address.contains("ISBN") => reply(200, "<html>"),
@@ -12436,6 +12437,8 @@ mod tests {
             stored(&data, COVERS_NOW),
             ["album https://covers.example/album.png 1, bare - 0, book - 0, film - 0"]
         );
+        let now = cx.update(|cx| app.read(cx).table.read(cx).delegate().loads());
+        assert_eq!(now, loads, "there is nothing new to show");
     }
 
     /// Starts to look, and runs until the first service has been asked but the cover isn't written.
@@ -12610,7 +12613,16 @@ mod tests {
             "",
             "that was the other"
         );
-        press(cx, handle, "find-cover");
+        turn(cx, handle, |window, cx| tab_to(window, "find-cover", cx));
+        // `turn` draws by itself; the window does only when the view says so.
+        let drawn = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = drawn.clone();
+        let _drawing = cx.update(|cx| cx.observe(&app, move |_, _| count.set(count.get() + 1)));
+        cx.update_window(handle.into(), |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        let before = drawn.get();
+        cx.run_until_parked();
+        assert!(drawn.get() > before, "what came of it isn't shown");
         assert_eq!(
             said(cx, handle, "find-cover-said"),
             "No cover that is certainly of this item was found."
