@@ -1,6 +1,6 @@
 # Phased implementation plan
 
-Date: 2026-12-17. Status: Phases 0 and 1 closed by the owner (2026-12-19); Phase 2 in progress. Current position: [STATUS.md](../STATUS.md). This plan implements the [PRD](PRD.md) using the [architecture and migration plan](ARCHITECTURE.md) and [source inventory](SOURCE_AUDIT.md).
+Date: 2026-12-17. Status: Phases 0 and 1 closed by the owner (2026-12-19), Phase 2 on 2026-12-26; Phase 3 is next. Current position: [STATUS.md](../STATUS.md). This plan implements the [PRD](PRD.md) using the [architecture and migration plan](ARCHITECTURE.md) and [source inventory](SOURCE_AUDIT.md).
 
 ## 1. Delivery strategy
 
@@ -122,7 +122,7 @@ All four are done; the owner closed Phase 1 on 2026-12-19.
 
 **Depends on:** Phase 1. **Requirements:** F01/F02/F03/F17, N02–N07.
 
-Started 2026-12-19, when the owner closed Phase 1. Decisions: [record 0005](decisions/0005-phase-2-collection.md).
+Started 2026-12-19, when the owner closed Phase 1. Closed by the owner on 2026-12-26. Decisions: [record 0005](decisions/0005-phase-2-collection.md).
 
 **Progress:** P2.2 has its first slice: `--data-dir DIR` shows a real library in the window, read-only, loaded once in the background and queried in memory. A failed open shows the error and never demo rows (record 0005). The second slice gives the table MyMediaScanner's columns and sorts, newest first by default, without the wishlist. The third searches a library's full-text index as MyMediaScanner does, best match first; it found and fixed MyMediaScanner's full-text update triggers (Rust schema 2). The fourth adds MyMediaScanner's year, rating and genre facets. The fifth adds its sort menu. The sixth adds its grid of cards, with placeholders where the covers will go. The seventh shows covers in the grid and the detail panel, off until they are turned on, with bounded disk and memory caches (item 23). P2.3 has three slices: delete an item and restore it from Trash; add an item by hand and edit one; the rating, the review and the rest of the detail panel. P2.1 has its log with redaction. P2.4 has four slices, which cover its plan: the storage seams for the data screens; start-up (the default library, a welcome screen that creates nothing until asked, `--demo`, refusal screens and the recovery notice); importing a MyMediaScanner backup from the window, with a preview; and backing up and restoring from the window. P2.5 has six slices: the measurements against N02–N05 (record 0005 item 19), the window's place and size, the view and the text size kept between launches (item 20), an import or a restore that stops at once when cancelled (N06, item 21), a backup that does too (item 22), covers measured (item 24), and the theme and the detail panel's width (item 25).
 
@@ -138,16 +138,16 @@ Started 2026-12-19, when the owner closed Phase 1. Decisions: [record 0005](deci
 
 **Exit gate:** a user can maintain an imported collection entirely offline without a developer console. F01–F03 and catalogue performance targets have recorded results.
 
-**Exit-gate evidence (gathered 2026-12-24, for the owner's review):** items are those of record 0005, "real window" is `tests/real-window/check.py`, which CI runs on macOS.
+**Exit-gate evidence (gathered 2026-12-24; the owner closed Phase 2 on 2026-12-26):** items are those of record 0005, "real window" is `tests/real-window/check.py`, which CI runs on macOS.
 
 | Clause | Evidence | State |
 | --- | --- | --- |
 | Import → find → edit → delete/restore → restart | Real window: an import from the window, on a first run and over a library; edits, deletes, restores and adds, checked again after a restart, with the `sync_log` rows in order (items 11, 13, 16, 17) | Done |
 | Offline operation (N07) | Covers are the only network access, and are off until turned on (item 23) | Done |
 | Data and full-text index agree after changes | Storage tests compare the index with a fresh one, word by word, after edits, deletes and restores (`repository.rs`) | Done |
-| Keyboard-only forms, Unicode, scaled text | Window tests, and the real window for typing and the clipboard; VoiceOver has not been tried on the newer screens | Owner to try |
+| Keyboard-only forms, Unicode, scaled text | Window tests, and the real window for typing and the clipboard; VoiceOver on the newer screens was left to the owner, who closed the phase without saying what it showed, so no outcome is recorded | Closed by the owner, 2026-12-26 |
 | Import, backup and restore without a console | Real window, with the file panels answered by the script (items 17 and 18). Seen with a computer-use client (2026-12-24), not by the owner: both macOS panels open, the save panel suggests the name and starts in the home folder, and Cancel changes nothing. The owner (2026-12-25) chose a backup to import and saved two in the panels; the backups pass SQLite's checks and hold the same rows as the library. A restore opens the same panel as an import; the test library has no record of one finished through it | Done |
-| Menus and quitting (P2.1) | A menu bar, Quit and quitting with the window (item 16); real window: the keys for Quit end the app. Seen with a computer-use client (2026-12-24), not by the owner: Quit, also with a dialog or a file panel open, Select All, Undo and Redo work from the menu bar | Done |
+| Menus and quitting (P2.1) | A menu bar, Quit and quitting with the window (item 16); real window: the keys for Quit end the app. Seen with a computer-use client (2026-12-24), not by the owner: Quit, also with a dialog or a file panel open, Select All, Undo and Redo work from the menu bar. No outcome is recorded for Cut, Copy and Paste from the menu | Done |
 | Cold and warm covers | Tests of kept, missing, damaged and unreachable covers (item 23) | Done |
 | F01 | Create, read, edit, delete and restore, ratings and reviews; the remaining fields' own screens are Phase 4 (P2.3) | Done for this phase |
 | F02 | Search, facets, sort, keyboard selection, table and grid (items 1–10); the view, the window, the panel's width and the theme come back (items 20 and 25) | Done |

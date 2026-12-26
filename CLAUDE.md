@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Rust/GPUI desktop port of the Flutter app **MyMediaScanner** (source at `/Volumes/mac_volume_1/gitHub/MyMediaScanner`, audited commit `456c25d7109b6e942a7149f61df3af2cb9e23705`, schema 27; the first audit was at `10991ed`, schema 26). The owner closed Phase 0 (GPUI feasibility prototype) and Phase 1 (storage) on 2026-12-19. **Phase 2 (offline collection vertical slice)** is in progress. The target is macOS on Apple Silicon first, then Windows and Linux.
+Rust/GPUI desktop port of the Flutter app **MyMediaScanner** (source at `/Volumes/mac_volume_1/gitHub/MyMediaScanner`, audited commit `456c25d7109b6e942a7149f61df3af2cb9e23705`, schema 27; the first audit was at `10991ed`, schema 26). The owner closed Phase 0 (GPUI feasibility prototype) and Phase 1 (storage) on 2026-12-19, and Phase 2 (offline collection vertical slice) on 2026-12-26. **Phase 3 (acquisition, metadata and batch workflow)** is next. The target is macOS on Apple Silicon first, then Windows and Linux.
 
 **Read `STATUS.md` first when resuming work.** It is the durable progress checkpoint: current position, validation done so far, and the next steps in order. Update it after meaningful checkpoints and before ending a session.
 

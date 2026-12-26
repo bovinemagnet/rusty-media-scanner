@@ -1,6 +1,6 @@
 # 0005: Phase 2 offline collection
 
-Status: **proposed**. Date: 2026-12-19. Author: Paul Snow.
+Status: **accepted** (the owner closed Phase 2 on 2026-12-26). Date: 2026-12-19. Author: Paul Snow.
 
 ## Context
 
@@ -329,6 +329,6 @@ The storage layer from Phase 1 ([record 0004](0004-phase-1-storage.md)) can impo
 
 ## Open
 
-- P2.2: covers are done (item 23) but for their measurements. Saved searches are P4.1 in the plan, so they are no longer listed here. The lent and ripped filters come with their features. No paging: the P2.5 measurements found no need for it (item 19).
-- P2.4: every planned slice is done; what is left is the owner's review (VoiceOver). The owner decided (2026-12-22, PRD §10): a plain launch opens the default library, with a first-run screen and the demo behind `--demo`; a restore or import swaps at once; settings are messages and a Backup & restore dialog only.
-- P2.5: the first slice measures (item 19), and the second keeps the window as you left it (item 20). The covers' memory and disk limits are in item 23; their measurements are still to be made. The third measures cancelling an import and a restore and makes both stop at once (N06, item 21), and the fourth does the same for a backup (item 22). Stale queries are already dropped (the generation counter).
+- P2.2: covers are done (item 23) and measured (item 24). Saved searches are P4.1 in the plan, so they are no longer listed here. The lent and ripped filters come with their features. No paging: the P2.5 measurements found no need for it (item 19).
+- P2.4: every planned slice is done. No outcome is recorded for VoiceOver on the newer screens. The owner decided (2026-12-22, PRD §10): a plain launch opens the default library, with a first-run screen and the demo behind `--demo`; a restore or import swaps at once; settings are messages and a Backup & restore dialog only.
+- P2.5: the first slice measures (item 19), and the second keeps the window as you left it (item 20). The covers' memory and disk limits are in item 23, and their measurements in item 24. The third measures cancelling an import and a restore and makes both stop at once (N06, item 21), and the fourth does the same for a backup (item 22). Stale queries are already dropped (the generation counter).
