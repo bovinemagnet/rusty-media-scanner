@@ -237,7 +237,7 @@ impl MissingCovers {
 
     /// Asks about the next item. Every request passes here.
     fn next(&mut self, cx: &mut Context<Self>) {
-        let Some(run) = self.run.as_mut().filter(|_| self.is_online) else {
+        let Some(run) = self.run.as_mut() else {
             return;
         };
         let Some(item) = run.left.pop_front() else {

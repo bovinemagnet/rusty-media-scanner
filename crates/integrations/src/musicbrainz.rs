@@ -76,8 +76,8 @@ impl MusicBrainz {
     }
 
     /// Where there is a cover for an item, if there is one that is certainly of it: the release's that it
-    /// was saved from, or else of the only release with its barcode, or with its title. An address is
-    /// never made up, as it is in [`Found`]. It blocks, as [`Self::by_barcode`] does.
+    /// was saved from, or else of the release with its barcode, if one is clearly the likeliest, or of the
+    /// only one with its title. An address is never made up, as it is in [`Found`]. It blocks, as [`Self::by_barcode`] does.
     pub fn cover_for(
         &self,
         item: &Coverless,

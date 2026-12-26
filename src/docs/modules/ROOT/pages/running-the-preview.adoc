@@ -72,7 +72,7 @@ The window opens with 10,000 synthetic items.
 == Viewing an imported library
 
 The window can also show a real library.
-From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand or from a <<lookup,barcode lookup>>, <<batch-save,save a batch of scans>>, edit an item, rate an item, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
+From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand or from a <<lookup,barcode lookup>>, <<batch-save,save a batch of scans>>, <<missing-covers,find a missing cover>>, edit an item, rate an item, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
 
 Start the app with a data folder:
 
@@ -517,8 +517,9 @@ Batches imported from MyMediaScanner are there too, and some of those say "Compl
 == Covers
 
 The grid and the detail panel can show covers from the internet.
-Covers are off until you turn them on, and until then none of your items' covers is asked for.
+Covers are off until you turn them on, and until then no cover picture of your items is fetched.
 <<lookup,Looking barcodes up>> is a separate switch, and asks the Cover Art Archive for the cover of a music release it finds.
+It also lets you <<missing-covers,look for missing covers>>.
 
 In an open library, press "Covers…" in the sidebar and turn on "Show covers from the internet".
 The demo, a first run and a library that couldn't be opened offer no covers.
@@ -534,6 +535,7 @@ A card shows its cover cropped to fill the space above the text.
 The detail panel shows the whole cover.
 A card whose item has no cover, or whose cover hasn't come, shows the placeholder icon.
 The detail panel shows the placeholder while a cover hasn't come, and leaves no space for one if the item has no cover address or covers are off.
+An item without a cover may have a <<missing-covers,"Find a cover">> button there.
 
 A server that can't be reached is tried again a minute later, if the item is still on screen.
 If there is no cover at the address, or it isn't a picture the app can show, it isn't asked again until you turn covers off and on, or restart the app.
@@ -542,6 +544,39 @@ Each cover is kept in `covers/` in the library's folder, so that it isn't asked 
 They take up to 256 MB, and the ones used longest ago are removed first.
 They are not part of a backup.
 Turning covers off keeps these files, so turning them on again doesn't ask for them twice.
+
+[#missing-covers]
+=== Looking for missing covers
+
+The "Covers…" dialog has a "Missing covers" part.
+It counts the items without a cover, those on the wishlist included.
+Only music and books can be looked for; films, TV and games can't be yet.
+
+Looking needs "Look up barcodes online", the same switch as on the <<lookup,Scan screen>>, which is in this dialog too.
+Nothing is sent until you press one of these buttons:
+
+* "Look for 3 covers", for example, in the dialog, looks for them one after another. It shows how far it is, with a "Stop" button. Closing the dialog lets it go on; open it again to see how far it is.
+* "Find a cover", in the details of a music item or book without a cover, looks for that one. With the switch off, it opens the dialog and looks for nothing. It can't be pressed while the app is already looking.
+
+To look, the app sends the item's MusicBrainz ID, its barcode or its title to MusicBrainz and the Cover Art Archive for music, or to Open Library for a book.
+The made-up barcode of an item added by hand is never sent.
+The artist or author is compared with the answer, but not sent.
+
+A cover is taken only if it is certainly of that item:
+
+* for music found at MusicBrainz, a cover of the release that it was saved from, or of that release's group;
+* otherwise, that of the release with its barcode, if it is the only one or clearly the likeliest, or that of the book with its ISBN;
+* failing that, that of the only release or book with exactly its title, by the same artist or author where both are known.
+
+An existing cover is never replaced, not even one that arrives while the app is looking.
+The pictures are fetched and shown only while "Show covers from the internet" is on.
+
+If a service can't be reached, is busy or refuses, looking stops and says so, and what was found stays.
+It also stops if a cover can't be saved, or if you turn the switch off.
+An answer that can't be read is counted, and looking goes on.
+The next time, the items that were already asked about in vain come last, until you quit the app.
+
+Looking for covers has been tried with made-up answers only, not with a real service or VoiceOver.
 
 [#remembered]
 == What is remembered
@@ -610,6 +645,7 @@ The log records:
 * where a panic happened (file and line);
 * settings that couldn't be read or saved;
 * that a cover couldn't be loaded or kept, never which one;
+* when <<missing-covers,looking for missing covers>>, that one was found or not, or couldn't be asked for or saved, with the item ID where one item is meant, never a title, barcode or address;
 * each <<lookup,online lookup>>: the service, the kind of answer (nothing, one, several, or what went wrong), whether it was a kept answer and the time taken, never the barcode, a title or an address. A search by title is logged in the same way, without the title;
 * warnings and errors from GPUI and GPUI Kit.
 

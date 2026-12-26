@@ -12519,6 +12519,35 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn turning_lookups_off_ends_the_search_and_a_second_one_doesnt_start(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = without_covers(&tmp);
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        let asked = asked_for_the_first(cx, handle, &app);
+        cx.update(|cx| {
+            let scan = app.read(cx).scan.clone();
+            let missing = scan.read(cx).missing.clone();
+            missing.update(cx, |missing, cx| missing.look(Some("bare".into()), cx));
+            assert!(
+                missing.read(cx).said_of("bare").is_none(),
+                "the first goes on"
+            );
+            scan.update(cx, |scan, cx| scan.set_online(false, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(asked.lock().unwrap().len(), 1, "nobody else is asked");
+        assert_eq!(
+            said(cx, handle, "missing-said"),
+            "Stopped. No cover was found. 3 items weren't asked about."
+        );
+        assert_eq!(
+            stored(&data, COVERS_NOW),
+            ["album - 0, bare - 0, book - 0, film - 0"]
+        );
+    }
+
+    #[gpui_kit::test]
     fn no_cover_is_written_to_another_library(cx: &mut TestAppContext) {
         let tmp = imported_library();
         let data = without_covers(&tmp);
@@ -12570,6 +12599,10 @@ mod tests {
         assert_eq!(asked.lock().unwrap().len(), 1, "only about this one");
         turn(cx, handle, |window, cx| {
             assert!(window.try_find("find-cover").is_none(), "it has one now");
+            assert!(
+                app.read(cx).panel_focus.is_focused(window),
+                "the focus isn't lost with the button"
+            );
             select(&app, "bare", cx);
         });
         assert_eq!(
