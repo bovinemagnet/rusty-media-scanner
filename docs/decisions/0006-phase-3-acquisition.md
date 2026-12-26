@@ -10,7 +10,7 @@ This record is a plan; [Built](#built) says how far it has got. It was written f
 
 What Phase 3 starts from:
 - `scanner_domain::barcode` already has MyMediaScanner's normalisation, cache key and type detection.
-- The library already has the `barcode_cache`, `batch_sessions` and `batch_queue_items` tables, and an import brings their rows across. Nothing in the app reads or writes them yet.
+- The library already has the `barcode_cache`, `batch_sessions` and `batch_queue_items` tables, and an import brings their rows across. Nothing in the app read or wrote them before this phase.
 - `SecretStore` has MyMediaScanner's key names, but only an in-memory store. The keychain adapter was moved to Phase 9.
 - Covers are the only network access, through `ureq` (record 0001), and are off until turned on.
 
@@ -49,7 +49,7 @@ What Phase 3 starts from:
 | A failed request looks the same as "not found": errors are only written to the debug log | "Not found", "offline", "the source is busy", and "the key was refused" are different answers, as F05 asks |
 | In batch mode, a barcode with several matches takes the first one by itself, and is queued as confirmed even if it is already in the collection | Duplicates are checked for every kind of answer. Whether to pick the first is question 4 |
 | In batch mode, a typed barcode that is already in the collection isn't queued: the screen stops to offer "Scan again" or "Add anyway" | It is queued as a duplicate, which the queue already has a status for |
-| A batch saves everything as owned, whatever was chosen on the Scan screen | The choice is kept |
+| A batch saves everything as owned, whatever was chosen on the Scan screen | The choice is asked for when the batch is saved (slice 9) |
 | The scan looks in the collection for the barcode as typed, while items are saved with the normalised one, so an 11-digit scan can miss its duplicate (when saving one item, the later check finds it; a batch has no later check) | The normalised barcode is searched for |
 | "Save all" records which items were saved only when it ends, so a crash part-way saves them again after a restart | Each item is saved and marked in one transaction |
 | The UPCitemdb title used to search TMDB is cached first, so a second scan of a film with several matches shows the UPCitemdb entry and not the choices | Only the answer that was used is cached |
@@ -199,14 +199,38 @@ Shown by 6 tests of the integrations crate and 6 in the app's, each seen failing
 
 **To check at the first real request:** that the brackets find titles of several words, and that Open Library's search sends the fields it is asked for.
 
+### Slice 8: the batch queue (2026-12-26)
+
+Choices made while building it:
+
+1. **The batch is on the Scan screen, behind a switch,** "Scan several into a batch". While it is off, the screen works as before, and says how many items wait. It is on by itself when a library that has unfinished work is opened.
+2. **A scan is stored as soon as it is read,** as `notFound`, and what the library and the service say of it is filled in afterwards. MyMediaScanner queues an item only once it has its answer. The window doesn't close until the last scan is stored.
+3. **Several matches wait for the user: question 4's default was taken,** because the owner hasn't answered it. To take the first instead is one line, in `Status::of`, and a request for the rest of that release.
+4. **One lookup at a time, in the order of the scans.** If the service can't be reached, is busy or refuses, the others aren't sent: they say why, and "Look up" asks about them again. Nothing is asked by itself after a restart.
+5. **A duplicate is asked about only once it is kept.** Until then its barcode goes nowhere. "Keep" then leads on to what is known of it; MyMediaScanner calls it confirmed even if nothing is.
+6. **What a service answers isn't a step to undo;** what the user does is: a scan, "Keep", a choice and "Remove". Undo and redo keep an answer that came in between. They have buttons and no shortcut, because Cmd+Z belongs to the field that has the focus.
+7. **The rows and their JSON are MyMediaScanner's.** The series, and what tells releases apart (country, label and catalogue number), come after its own keys, and its reader passes over those. A row is written only where its item changed, so that keys this app doesn't know stay. The other details of an offered release (its track count, for example) aren't kept: they only serve to rank it.
+8. **A confirmed item without details reads as not found.** MyMediaScanner can hold one, and never saves it.
+9. **Whether a duplicate is of the library or of the batch isn't stored,** there or here. "Already in the batch" is worked out; otherwise it says "Already in your library, or scanned twice".
+10. **Matches from a service that this app can't ask** (Discogs, say, in an imported batch) are counted but can't be chosen.
+11. **The newest fifty are drawn, and more when asked for.** Each item costs time in every frame: 500 took 17 ms, 50 take 2.
+
+The choice between the collection and the wishlist isn't in the batch: there is no column for it. Slice 9 asks when the batch is saved. **Until then a batch can't be saved,** and the screen says so.
+
+If the batch can't be stored as the window closes, the window stays and shows the Scan screen with the reason.
+
+Shown by 7 tests of the domain crate, 12 of the storage crate and 17 in the app's, and by `check_batch` in the real window, which goes on with the batch in a second run. All but two of them failed first: the test of the services' names, and that of an answer being there after a restart, were written after the code. 36 mutations of the rules were tried: 24 were caught at once and 9 after a test was made stronger. Of the other three, one only repeats a search, one was a check that wasn't needed and has gone, and one (whether the answer's line is a status or an alert) is seen only by the real-window script.
+
+**Not tried:** any real request, a real USB scanner, VoiceOver, and a batch written by a running MyMediaScanner. The committed snapshots have three queue items, none with JSON, so the JSON in the tests is written from its mapper's source and its own tests.
+
 ## For the owner to decide
 
-Slices 1 to 4 and 7 were built without them; slice 2 took the cautious side of the first two.
+Slices 1 to 4, 7 and 8 were built without them; slice 2 took the cautious side of the first two, and slice 8 the proposal of the fourth.
 
 1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. And one switch for all the services, or one for each? Slice 4 has one. Before slice 2.
 2. **The repository's address in requests** (decision 6)? The repository is public, but its address contains the owner's account name. The alternative is the app's name alone, which MusicBrainz may slow down or refuse. Before slice 2.
 3. **The login keychain now** (decision 3), or no source that needs a key until Phase 9? Before slice 5.
-4. **Several matches in a batch.** MyMediaScanner takes the first. Proposed: queue it for review, as P3.4 asks, because the first can be the wrong edition. It means more to go through afterwards. Before slice 8.
+4. **Several matches in a batch.** MyMediaScanner takes the first. Proposed: queue it for review, as P3.4 asks, because the first can be the wrong edition. It means more to go through afterwards. Slice 8 does that until it is decided.
 5. **Which MyMediaScanner to follow.** It has 58 commits since the audit. One of them (`ea61c07`) gives TMDB titles their genres, which slice 6 would want. Proposed: keep the audited commit, and look at the later changes to each part as its slice starts.
 6. **A USB scanner to test with.** The exit gate needs one real scanner tried by hand.
 7. **Google Books only with a key.** Its documentation asks for one, and for "powered by Google" and a link beside the results. Proposed, and how the slices above are now ordered: Open Library alone in slice 4, and Google Books in slice 5. The alternative is to ask without a key, as MyMediaScanner does. Before slice 5.

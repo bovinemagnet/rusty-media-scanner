@@ -168,6 +168,7 @@ The demo, a first run and a library that couldn't be opened have no "Backup…" 
 . Wait while the app saves and checks the backup. To stop it, press "Cancel", kbd:[Esc] or the close button. The dialog says "Stopping the backup…" and stays open until the work has stopped.
 . The dialog then says where the backup was saved. After a cancel it says "The backup was cancelled. Nothing was saved.", and no file is left. If the cancel came too late, it says where the backup was saved, and the file is kept.
 
+Closing also waits until the last scans of a <<batch,batch>> are stored.
 If you close the window, or quit with the keys or the menu, while a backup is being saved, the app cancels the backup and quits once it has stopped, so no unfinished file is left.
 If the backup fails instead, the window stays open to say so.
 
@@ -284,6 +285,7 @@ It has one field. Scan with a USB scanner, or type a barcode, ISBN or IMDb ID an
 A USB scanner works as a keyboard that types the code and presses kbd:[Enter].
 This has not yet been tried with a real scanner.
 After each code the field is emptied and keeps the focus, ready for the next one.
+You can also <<batch,scan several into a batch>>, to go through them later. A batch can't be saved yet.
 Clicking a button with the mouse doesn't take the focus from the field.
 
 The screen says that the code is in your collection, is only on your wishlist, or isn't in your collection.
@@ -328,7 +330,7 @@ While it is on, each scanned or typed barcode that is neither in your collection
 * an IMDb ID to nobody;
 * anything else to MusicBrainz.
 
-The text under the switch says so, and that a title you search for is sent to MusicBrainz or Open Library.
+The text under the switch says so, also of a barcode that you keep in a <<batch,batch>>, and that a title you search for is sent to MusicBrainz or Open Library.
 An ISBN-10 is asked for as it was scanned, with an x in upper case.
 For music that is found, the Cover Art Archive is asked for the cover.
 The requests carry the app's name and version, and nothing about you.
@@ -419,6 +421,58 @@ If you change the title or year, it is asked again.
 It isn't asked after "Add anyway", or for an item added with "Add item" in the header.
 
 NOTE: The lookup, choosing a release and searching by title included, has been tested on made-up answers only. No real request has been made to MusicBrainz or Open Library yet.
+
+[#batch]
+==== Scanning several into a batch
+
+IMPORTANT: A batch can't be saved to your library yet. Saving it is the next step of the work.
+
+Turn on "Scan several into a batch" on the Scan screen to scan one item after another and go through them later.
+The choice between "Collection" and "Wishlist" isn't shown while it is on.
+
+Each scan goes into the batch, and the screen says that it was added, or that the batch had it already.
+If the stored batch couldn't be read, it says that the code wasn't added.
+Press kbd:[Enter] for the next one as usual: the field keeps the focus, also after a button in the batch.
+The app looks for each new item in your library, your wishlist included.
+The newest item is on top.
+The newest fifty are shown, and a "Show 50 more" button shows older ones, or fewer when fewer are left.
+A line above the list says how many there are, and of what.
+
+Each item shows what was found, or else the barcode, and then what is known of it:
+
+* "Waiting to be looked up…" or "Asking MusicBrainz…".
+* "Ready to save".
+* A number of possible matches, to choose from.
+* "Not looked up", or that the service doesn't know it.
+* "Already in your library, or scanned twice", or "Already in the batch".
+* What went wrong with a lookup.
+* "Saved", which only an item from an imported batch can say.
+
+The buttons are:
+
+* "Choose", on an item with several matches, shows them. Press yours. Choosing needs "Look up barcodes online" to be on, because MusicBrainz is asked for the one you choose.
+* "Keep", on a duplicate, keeps it all the same. It then goes on from what is known of it, and is looked up if nothing is.
+* "Remove" takes an item out of the batch.
+* "Undo" and "Redo" take back and repeat a scan, a "Keep", a choice or a "Remove". What a service answered isn't a step. They have no keyboard shortcut.
+* "Look up 3 items", for example, or "Look up 1 item", asks about the items that nobody was asked about, or was asked in vain. It is shown while the switch is on.
+
+Lookups follow the same switch, "Look up barcodes online", which is off until you turn it on.
+A duplicate's barcode is sent only once you keep it.
+Items are looked up one at a time, in the order they were scanned.
+If a service can't be reached, is busy or refuses, the others waiting for it aren't sent. They say why, and "Look up" asks again.
+Turning the switch off drops the items that are waiting to be asked about.
+Turning it on asks nothing by itself, and neither does starting the app again.
+A batch has no search by title.
+
+The batch is stored as you scan, so it is there after a restart. Undo and redo are not.
+The window closes only once the last scans are stored. If storing fails while the window is closing, it stays open and shows the Scan screen with the reason. Closing again then closes it.
+When a library with a batch is opened, the switch is on.
+With it off, the screen works as before and says how many items wait in the batch.
+
+An unfinished batch imported from MyMediaScanner goes on here.
+Its matches that came from Discogs are counted, but can't be chosen.
+
+The batch has been tried with made-up answers only, not with a real service, a real USB scanner or VoiceOver.
 
 [#covers]
 == Covers
@@ -549,7 +603,7 @@ The app's own lines about covers never name an address.
 |Quit. It works from dialogs too.
 
 |kbd:[Enter] (in the Scan field)
-|Look for the code in the library, and, if <<lookup,looking barcodes up>> is on and it isn't there, ask the service for its kind.
+|Look for the code in the library, and, if <<lookup,looking barcodes up>> is on and it isn't there, ask the service for its kind. With a <<batch,batch>> on, add the code to it.
 
 |kbd:[Esc] (in the Scan field)
 |Empty the field.
