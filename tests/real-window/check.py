@@ -269,7 +269,7 @@ BATCH_AGAIN_STEPS = [
     ("find id:batch-item-0", {"label": "Made-up Book · A Writer · 1979 · A Press · 9780141036137 · Ready to save"}),
     ("find id:batch-item-2", {"label": "0000000000024 · Not looked up"}),
     ("find id:batch-undo", {"disabled": True}),
-    ("find id:batch-save", {"label": "Save 1 item"}),
+    ("find id:batch-save", {"label": "Save 1 item to your collection"}),
     ("click id:batch-save", None),
     ("wait 1500", None),
     ("find id:batch-saved", {"role": "status", "label": "1 item was saved to your collection."}),

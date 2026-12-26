@@ -492,6 +492,21 @@ fn what_the_library_has_by_now_is_saved_only_if_it_is_wanted_anyway() {
 }
 
 #[test]
+fn the_second_of_two_with_one_title_and_year_waits_to_be_kept() {
+    let (_dir, mut conn) = library();
+    // Two editions, say: both are called Homogenic, of 1997.
+    let items = ["1", "2"].map(|barcode| {
+        let scanned = batches::scanned(barcode, false, 1);
+        batches::chosen(&scanned, &found())
+    });
+    batches::store(&mut conn, &items, 1).unwrap();
+    let mut save =
+        |ix: usize, anyway| batches::save(&mut conn, &items[ix].id, anyway, false, 2).unwrap();
+    assert!(matches!(save(0, false), Saving::Saved(_)));
+    assert_eq!(save(1, false), Saving::There);
+}
+
+#[test]
 fn an_imported_item_is_saved_as_mymediascanner_would() {
     let (_dir, mut conn) = library();
     imported(&conn);

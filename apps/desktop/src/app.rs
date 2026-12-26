@@ -11514,6 +11514,26 @@ mod tests {
         said
     }
 
+    #[gpui_kit::test]
+    fn a_save_that_is_stopped_at_once_says_that_nothing_was_saved(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        // It is there already.
+        ready_batch(&data, &["5012345678900", "2222"]);
+        let (handle, _) = scanning(cx, &data);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("batch-save", cx);
+        })
+        .unwrap();
+        tick_until(cx, handle, "Saving 1 of 2…");
+        turn(cx, handle, |window, cx| window.click("batch-stop", cx));
+        assert_eq!(
+            said_of_saving(cx, handle),
+            "Stopped: nothing was saved to your collection. 1 is in your library already. Press Keep to save it all the same."
+        );
+    }
+
     /// Runs until this many of the batch are being saved, or were.
     fn tick_until(cx: &mut TestAppContext, handle: WindowHandle<base::Root>, progress: &str) {
         loop {
@@ -11536,9 +11556,19 @@ mod tests {
     #[gpui_kit::test]
     fn a_batch_is_saved_and_goes_into_the_history(cx: &mut TestAppContext) {
         let (log, _guard) = crate::logging::tests::capture();
-        for (place, said, owned) in [
-            (0, "2 items were saved to your collection.", "owned"),
-            (1, "2 items were saved to your wishlist.", "wishlist"),
+        for (place, button, said, owned) in [
+            (
+                0,
+                "Save 2 items to your collection",
+                "2 items were saved to your collection.",
+                "owned",
+            ),
+            (
+                1,
+                "Save 2 items to your wishlist",
+                "2 items were saved to your wishlist.",
+                "wishlist",
+            ),
         ] {
             let tmp = imported_library();
             let data = tmp.path().join("data");
@@ -11549,7 +11579,7 @@ mod tests {
                 window.click(("save-to", place as usize), cx);
             });
             turn(cx, handle, |window, cx| {
-                assert_eq!(window.find("batch-save").label(), Some("Save 2 items"));
+                assert_eq!(window.find("batch-save").label(), Some(button));
                 tab_to(window, "batch-save", cx);
                 window.press("enter", cx);
             });
@@ -11593,6 +11623,7 @@ mod tests {
             });
             // The next scan begins another batch.
             scan(cx, handle, "4006381333931");
+            assert_eq!(said_of_saving(cx, handle), "", "that was the last one");
             assert_eq!(stored(&data, BATCH), ["4006381333931 notFound"]);
         }
         let log = log.own_lines().join("\n");
@@ -11634,7 +11665,10 @@ mod tests {
             window.click(("batch-keep", 1usize), cx)
         });
         turn(cx, handle, |window, cx| {
-            assert_eq!(window.find("batch-save").label(), Some("Save 1 item"));
+            assert_eq!(
+                window.find("batch-save").label(),
+                Some("Save 1 item to your collection")
+            );
             window.click("batch-save", cx);
         });
         assert_eq!(
@@ -11743,7 +11777,26 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         assert!(said_of_saving(cx, handle).contains("no room"));
-        in_library(&data, "DROP TRIGGER no");
+        // The next scans don't take that away, nor does it keep the window open any longer.
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| window.click("batch-undo", cx));
+        assert!(said_of_saving(cx, handle).contains("“Album 2222” couldn't be saved: "));
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("batch-redo", cx);
+            assert!(!app.update(cx, |app, cx| app.may_close(window, cx)));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!is_open(cx, handle), "the scan is stored");
+
+        in_library(
+            &data,
+            "DROP TRIGGER no; DELETE FROM batch_queue_items WHERE barcode = '4006381333931'",
+        );
+        let mut again = cx.clone();
+        let cx = &mut again;
+        let (handle, _) = scanning(cx, &data);
         turn(cx, handle, |window, cx| window.click("batch-save", cx));
         assert_eq!(
             said_of_saving(cx, handle),

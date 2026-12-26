@@ -96,6 +96,11 @@ struct Save {
     failed: Option<String>,
 }
 
+/// Where what is saved goes, after "your".
+fn place(wishlist: bool) -> &'static str {
+    if wishlist { "wishlist" } else { "collection" }
+}
+
 impl Save {
     /// What came of it.
     fn said(&self) -> String {
@@ -103,6 +108,7 @@ impl Save {
         let is_cut = self.is_stopped && self.tried < self.total && self.failed.is_none();
         let s = if self.total == 1 { "" } else { "s" };
         let items = match self.saved {
+            0 if is_cut => "nothing was".into(),
             0 => "Nothing was".into(),
             saved => format!(
                 "{saved} {}item{s} {}",
@@ -114,11 +120,7 @@ impl Save {
                 if saved == 1 { "was" } else { "were" }
             ),
         };
-        let place = if self.wishlist {
-            "wishlist"
-        } else {
-            "collection"
-        };
+        let place = place(self.wishlist);
         let there = match self.there {
             0 => String::new(),
             1 => " 1 is in your library already. Press Keep to save it all the same.".into(),
@@ -169,8 +171,11 @@ pub struct Batch {
     /// Whether the batch has changed since it was last stored.
     is_changed: bool,
     save: Option<Save>,
-    /// What came of the last save, and whether it went wrong.
+    /// What came of the last save, and whether it went wrong. It stays until the next save, or until the
+    /// batch after this one begins: a scanner may go on meanwhile.
     saved: Option<(String, bool)>,
+    /// Whether a save has gone wrong and [`Settled`] hasn't said so yet.
+    went_wrong: bool,
     /// The user is asked whether to discard the batch.
     asks_discard: bool,
     /// The items that are to be discarded. One that is scanned after that is of the next batch.
@@ -218,6 +223,7 @@ impl Batch {
             is_changed: false,
             save: None,
             saved: None,
+            went_wrong: false,
             asks_discard: false,
             discarded: None,
             history: None,
@@ -251,6 +257,7 @@ impl Batch {
         self.is_changed = false;
         (self.save, self.saved, self.history) = (None, None, None);
         (self.asks_discard, self.discarded) = (false, None);
+        self.went_wrong = false;
         self.failure = None;
         (self.reading, self.storing) = (None, None);
         self.choosing = None;
@@ -332,7 +339,10 @@ impl Batch {
             self.early.extend(is_reading.then(|| barcode.into()));
             return is_reading;
         };
-        self.saved = None;
+        if self.shown.is_empty() {
+            // What was said is of the batch before.
+            self.saved = None;
+        }
         let is_there = queue.has(barcode);
         let item = batches::scanned(barcode, is_there, Timestamp::now().as_millisecond());
         let (id, barcode) = (item.id.clone(), item.barcode.clone());
@@ -565,7 +575,6 @@ impl Batch {
         if !self.queue.as_mut().is_some_and(act) {
             return;
         }
-        self.saved = None;
         // An item may have gone, or have been taken back to before it was asked about.
         let gone = |batch: &Self, id: &str| {
             !batch
@@ -652,8 +661,8 @@ impl Batch {
         }
     }
 
-    fn settle(&self, cx: &mut Context<Self>) {
-        let went_wrong = self.saved.as_ref().is_some_and(|(_, wrong)| *wrong);
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        let went_wrong = std::mem::take(&mut self.went_wrong);
         cx.emit(Settled {
             failed: self.failure.is_some() || went_wrong,
         });
@@ -777,7 +786,8 @@ impl Batch {
 
     fn end_save(&mut self, cx: &mut Context<Self>) {
         if let Some(save) = self.save.take() {
-            self.saved = Some((save.said(), save.failed.is_some()));
+            self.went_wrong = save.failed.is_some();
+            self.saved = Some((save.said(), self.went_wrong));
             if save.saved > 0 {
                 self.table
                     .update(cx, |table, cx| table.delegate_mut().read_again(cx));
@@ -847,16 +857,24 @@ impl Batch {
         let Some(reading) = self.table.read(cx).delegate().past_batches(at_most + 1, cx) else {
             return;
         };
+        let zone = self.table.read(cx).delegate().zone.clone();
+        let reading = cx.background_executor().spawn(async move {
+            let past = reading.await?;
+            Ok::<_, String>(
+                past.iter()
+                    .map(|past| past_said(past, &zone))
+                    .collect::<Vec<_>>(),
+            )
+        });
         let reading = cx.spawn(async move |this, cx| {
             let read = reading.await;
             let _ = this.update(cx, |batch, cx| {
                 match read {
                     Ok(mut past) => {
-                        let zone = batch.table.read(cx).delegate().zone.clone();
                         if let Some(history) = &mut batch.history {
                             history.has_more = past.len() > at_most;
                             past.truncate(at_most);
-                            history.past = past.iter().map(|past| past_said(past, &zone)).collect();
+                            history.past = past;
                         }
                     }
                     Err(message) => batch.failure = Some(message),
@@ -1323,10 +1341,11 @@ impl Render for Batch {
                             Button::new("batch-save")
                                 .small()
                                 .primary()
-                                .label(match ready {
-                                    1 => "Save 1 item".to_string(),
-                                    ready => format!("Save {ready} items"),
-                                })
+                                .label(format!(
+                                    "Save {ready} item{} to your {}",
+                                    if ready == 1 { "" } else { "s" },
+                                    place(self.wishlist)
+                                ))
                                 .on_click(cx.listener(|batch, _, window, cx| {
                                     batch.save_all(window, cx);
                                 })),

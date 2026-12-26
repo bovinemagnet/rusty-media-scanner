@@ -476,16 +476,19 @@ The batch has been tried with made-up answers only, not with a real service, a r
 [#batch-save]
 ===== Saving a batch
 
-"Save 3 items", for example, or "Save 1 item", saves everything that is ready, one item after another.
+"Save 3 items to your collection", for example, or "Save 1 item to your wishlist", saves everything that is ready, one item after another.
+The button names the place chosen with "Save to".
 The screen says, for example, "Saving 2 of 5…", with a "Stop" button.
 "Stop" lets the item being saved finish, and what was saved stays saved.
 Scanning goes on meanwhile and joins the batch.
 "Undo", "Redo", "Discard…" and the buttons on the items wait until saving has ended.
-The screen then says how many items were saved.
+The screen then says how many items were saved, and why an item failed if one did.
+That stays while you go on scanning, until the next save or the first scan of the next batch.
 
 Before each item is saved, the app looks in the library again, for the same barcode or the same title and year.
 If it is there by now, the item isn't saved but becomes a duplicate.
 To have it all the same, press "Keep" and save again.
+So of two items in one batch with the same title and year, the first is saved and the second becomes a duplicate that waits for "Keep", because they may be two editions.
 After a restart, an item that you had kept is checked once more.
 
 If an item can't be saved, saving stops there and says which one and why.
