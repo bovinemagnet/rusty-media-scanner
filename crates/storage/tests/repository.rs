@@ -1118,3 +1118,72 @@ fn details_read_as_mymediascanners_metadata_section() {
     );
     assert_eq!(media_items::details(&conn, "no-such-item").unwrap(), None);
 }
+
+#[test]
+fn a_barcode_finds_every_live_item_that_has_it_however_it_was_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let mut add = |title: &str, barcode: &str| {
+        let item = NewMediaItem {
+            barcode: barcode.into(),
+            title: title.into(),
+            year: Some(1998),
+            ..album()
+        };
+        media_items::add(&mut conn, &item, 1).unwrap()
+    };
+    add("B, as stored", "012345678905");
+    add("A, from another program", "0-12345-67890-5");
+    let wanted = add("C, wanted", "012345678905");
+    let deleted = add("D, deleted", "012345678905");
+    add("E, another", "5012345678900");
+    add("F, without one", "");
+    media_items::soft_delete(&mut conn, &deleted, 2).unwrap();
+    conn.execute(
+        "UPDATE media_items SET ownership_status = 'wishlist' WHERE id = ?1",
+        [&wanted],
+    )
+    .unwrap();
+    let found = media_items::with_barcode(&conn, "12345678905").unwrap();
+    let found: Vec<_> = found
+        .iter()
+        .map(|item| (item.title.as_str(), item.wishlist))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("A, from another program", false),
+            ("B, as stored", false),
+            ("C, wanted", true)
+        ]
+    );
+    let other = media_items::with_barcode(&conn, "5012345678900").unwrap();
+    assert_eq!(
+        (other[0].media_type.as_str(), other[0].year),
+        ("music", Some(1998))
+    );
+    assert!(media_items::with_barcode(&conn, "").unwrap().is_empty());
+}
+
+#[test]
+fn a_scanned_item_keeps_its_barcode_and_mymediascanners_name_for_its_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let metadata = ItemMetadata {
+        media_type: "music".into(),
+        title: "Vespertine".into(),
+        format: Some("CD".into()),
+        ..Default::default()
+    };
+    let id = media_items::add_scanned(&mut conn, &metadata, "12345678905", 5).unwrap();
+    let row = columns(&conn, &id);
+    let text = |name: &str| rusqlite::types::Value::Text(name.into());
+    assert_eq!(row["barcode"], text("012345678905"));
+    assert_eq!(row["barcode_type"], text("upcA"));
+    assert_eq!(row["ownership_status"], text("owned"));
+    assert_eq!(
+        media_items::metadata(&conn, &id).unwrap().unwrap(),
+        metadata
+    );
+    assert_eq!(log(&conn, &id).len(), 1);
+}

@@ -14,6 +14,7 @@ mod import;
 mod item_form;
 mod logging;
 mod remembered;
+mod scan;
 
 /// What to show: `--demo` the labelled demo, `--data-dir DIR` the library in that folder, and
 /// otherwise the library in the default folder (`default`), which a first run creates only once

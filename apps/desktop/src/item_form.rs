@@ -28,6 +28,8 @@ pub const CONTEXT: &str = "ItemForm";
 pub struct ItemForm {
     /// The item being edited; `None` adds one.
     pub id: Option<String>,
+    /// The barcode a new item was scanned with.
+    pub barcode: Option<String>,
     /// The fields as they were read, or an empty item.
     pub before: ItemMetadata,
     media_type: MediaType,
@@ -87,6 +89,7 @@ fn optional(changed: Option<SharedString>, before: &Option<String>) -> Option<St
 impl ItemForm {
     pub fn new(
         editing: Option<(String, ItemMetadata)>,
+        barcode: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -126,6 +129,7 @@ impl ItemForm {
             first_review: review.read(cx).value(),
             review,
             id,
+            barcode,
             before,
             title,
             subtitle,
@@ -284,6 +288,11 @@ impl Render for ItemForm {
             .on_action(|_: &NextField, window, cx| window.focus_next(cx))
             .on_action(|_: &PreviousField, window, cx| window.focus_prev(cx))
             .gap_3()
+            .children(self.barcode.as_ref().map(|barcode| {
+                Label::new(format!("Barcode {barcode}"))
+                    .id("form-barcode")
+                    .text_sm()
+            }))
             .child(labelled("Type", button_row().children(types)))
             .child(field("Title", "form-title", &self.title))
             .child(field(
