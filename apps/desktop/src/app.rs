@@ -500,6 +500,7 @@ impl CatalogueApp {
     fn leave_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.scanning {
             self.scanning = false;
+            self.scan.update(cx, |scan, _| scan.forget_search());
             window.focus(&self.results_focus(cx), cx);
             cx.notify();
         }
@@ -2067,7 +2068,8 @@ impl CatalogueApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let scanned = barcode.is_some();
+        // Whichever form it is, a scanner is likely to be in hand.
+        let scanning = self.is_scanning(cx);
         let (title, save_label) = if editing.is_some() {
             ("Edit item", "Save changes")
         } else {
@@ -2122,10 +2124,11 @@ impl CatalogueApp {
                                 ),
                         ),
                 )
-                // Enter in a one-line box saves too. The form closes itself once it is saved. After a
-                // scan only the button saves: the next scan would type into the form and press Enter.
+                // Enter in a one-line box saves too. The form closes itself once it is saved. On the
+                // Scan screen only the button does: the next scan would type into the form and press
+                // Enter.
                 .on_ok(move |_, window, cx| {
-                    if !scanned && !composing.update(cx, |form, cx| form.is_composing(cx)) {
+                    if !scanning && !composing.update(cx, |form, cx| form.is_composing(cx)) {
                         confirm.update(cx, |app, cx| app.save_form(window, cx));
                     }
                     false
@@ -8858,6 +8861,11 @@ mod tests {
             assert_eq!(value(window, "search"), "5012345678900", "only text");
             window.click("open-scan", cx);
         });
+        // The ordinary form, opened where a scanner is likely to be in hand.
+        turn(cx, handle, |window, cx| window.click("add-item", cx));
+        scan(cx, handle, "5012345678900");
+        turn(cx, handle, |window, cx| window.click("form-cancel", cx));
+        cx.executor().advance_clock(SECOND);
         // The form a scan opened: the next two scans land in its title.
         scan(cx, handle, "4006381333931");
         turn(cx, handle, |window, cx| window.click("scan-add", cx));
@@ -9060,5 +9068,68 @@ mod tests {
         });
         cx.executor().advance_clock(SECOND);
         assert_eq!(answered(cx, handle), "4006381333932 is in your collection.");
+    }
+
+    #[gpui_kit::test]
+    fn the_field_keeps_the_focus_whatever_is_clicked_beside_it(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = scanning(cx, &tmp.path().join("data"));
+        for (id, opens) in [
+            ("help", true),
+            ("toggle-theme", true),
+            ("open-trash", true),
+            ("open-covers", true),
+            ("open-backup", true),
+            ("add-item", true),
+            ("text-larger", false),
+            ("text-smaller", false),
+        ] {
+            turn(cx, handle, |window, cx| window.click(id, cx));
+            turn(cx, handle, |window, cx| {
+                if opens {
+                    window.press("escape", cx);
+                }
+            });
+            cx.executor().advance_clock(SECOND);
+            answered(cx, handle);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn nothing_is_looked_for_once_the_scan_screen_is_left(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        scan(cx, handle, "5012345678900");
+        turn(cx, handle, |window, cx| window.click("filter-all", cx));
+        turn(cx, handle, |_, cx| {
+            app.update(cx, |app, cx| {
+                app.change(Change::Delete("med-dvd-legacy".into()), cx)
+            });
+        });
+        let lines = log.own_lines();
+        assert_eq!(
+            lines.last().unwrap(),
+            "INFO rusty_media_scanner::collection_table: item deleted item=med-dvd-legacy"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_field_still_composing_keeps_enter_for_itself(cx: &mut TestAppContext) {
+        use gpui_kit::{ElementInputHandler, test::TestInput};
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        turn(cx, handle, |window, cx| {
+            let input = app.read(cx).scan.read(cx).input.clone();
+            let bounds = window.find("scan-field").bounds();
+            TestInput::new(ElementInputHandler::new(bounds, input.clone()), window)
+                .compose_text(None, "せん", None, cx);
+            assert!(input.read(cx).is_composing());
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("scan-answer").is_none());
+            assert_eq!(value(window, "scan-field"), "せん");
+        });
     }
 }

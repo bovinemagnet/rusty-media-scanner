@@ -77,7 +77,7 @@ fn describe(item: &BarcodeMatch) -> String {
 }
 
 pub struct Scan {
-    input: Entity<InputState>,
+    pub input: Entity<InputState>,
     table: Entity<TableState<CollectionRows>>,
     answer: Option<Answer>,
     /// The last code sent, and when.
@@ -109,7 +109,8 @@ impl Scan {
                 .clean_on_escape()
         });
         let entered = cx.subscribe_in(&input, window, |scan, input, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
+            // While an input method is composing, Enter belongs to it.
+            if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing() {
                 let text = input.read(cx).value().to_string();
                 input.update(cx, |input, cx| input.set_value("", window, cx));
                 scan.submit(&text, cx);
@@ -145,7 +146,8 @@ impl Scan {
         cx.notify();
     }
 
-    fn forget_search(&mut self) {
+    /// Looks for nothing more, and answers nothing that is still being looked for.
+    pub fn forget_search(&mut self) {
         self.looked_for = None;
         self.looking = None;
     }
