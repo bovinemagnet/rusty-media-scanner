@@ -265,7 +265,7 @@ Choices made while building it:
 
 An item whose stored address leads to nothing has a cover as far as this is concerned, as in MyMediaScanner. The Cover Art Archive was already asked for its listing when such an item was saved here, so asking again would seldom help.
 
-SHOWNBY
+**Shown by** tests on made-up answers and temporary libraries: what may be asked for each type and barcode; the release's own cover, then the barcode, then the title; trouble told apart from "none"; a cover that came meanwhile kept; one log entry for each cover written; nothing asked while lookups are off, even past the button; the order after trouble; Stop, a closed dialog, lookups turned off and another library opened, each in the middle of a search; one item from its details; and a log without titles, barcodes or addresses. Of 26 deliberate faults, 19 were caught at once, five after a test was added, and two showed code that wasn't needed, which is gone. `check.py` looks for covers in the real window without a network, and nothing changes. Its last full run passed but for the window's place, which can't be checked while the display is asleep.
 
 **Not tried:** any real request, so how often a cover is found for a real collection isn't known.
 
