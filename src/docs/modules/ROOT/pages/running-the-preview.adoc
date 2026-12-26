@@ -246,7 +246,7 @@ The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…"
 ** An added item clears the search and the filters, and is selected. An edited item stays selected, unless it no longer matches the search or the filters.
 ** An item added by hand gets a made-up barcode that starts with `MANUAL-`, as in MyMediaScanner. An item added after a <<scan,scan>> keeps the scanned barcode.
 ** The form also has a "Your review" box after Description. MyMediaScanner shows a review but has no way to write one, so this is a deliberate difference.
-** Not there yet: looking items up online.
+** Not there yet: filling the form in from an <<lookup,online lookup>>.
 * *Detail panel:* under the title, creator and type, the panel shows what MyMediaScanner's does. Empty values are left out.
 ** *Rating:* five star buttons, "Rate 1 star" to "Rate 5 stars". Star n is filled from a rating of n, and clicking it saves n. The rating is shown beside the stars with one decimal, so a half from an import shows. A "Clear" button appears when there is a rating. MyMediaScanner has no "Clear", so this is a deliberate difference.
 ** *Critic score:* shown as, for example, "87.0/100 fixture". A score above 10 is out of 100, and any other is out of 10.
@@ -297,7 +297,7 @@ Items in Trash don't count.
 * kbd:[Esc] empties the field.
 * A sidebar category, kbd:[⌘+F] or kbd:[Ctrl+F] leaves the Scan screen.
 
-Nothing is looked up on the internet yet.
+Nothing is looked up on the internet unless you turn on <<lookup,looking music up>>.
 
 Press "Add by hand", or "Add anyway" if an item matched, to open the form with the barcode.
 An 11-digit UPC gets a leading zero.
@@ -309,11 +309,47 @@ A button reached with kbd:[Tab] has the focus, and kbd:[Enter] presses it, inclu
 WARNING: A scan made while another box has the focus is typed into that box.
 In the "Add item by hand" and "Edit item" forms opened from the collection, the scanner's kbd:[Enter] in a one-line box then saves the form.
 
+[#lookup]
+==== Looking music up online
+
+The Scan screen has a switch, "Look up music online".
+It is off until you turn it on, and a library <<remembered,remembers the choice>>.
+Turning it on asks nothing until the next scan.
+
+While it is on, a scanned or typed barcode that is neither in your collection nor on your wishlist is looked up at MusicBrainz.
+An ISBN or IMDb ID is not looked up.
+MusicBrainz receives the barcode, and the Cover Art Archive is asked for the cover of the release found.
+The requests carry the app's name and version, and nothing about you.
+
+The screen then says one of these:
+
+* MusicBrainz has it, with the title, artist, year, format and label.
+* There are several releases with this barcode. Up to five are listed, the likeliest first.
+* MusicBrainz doesn't know the barcode.
+* MusicBrainz couldn't be reached.
+* MusicBrainz is busy, and how long to wait.
+* MusicBrainz refused the request.
+* MusicBrainz sent an answer that can't be read.
+
+You can always still add the item by hand.
+
+What is found is only shown for now.
+Filling in and saving the item from it, and choosing between several releases, come next.
+Books, films, TV and games can't be looked up yet.
+
+A single, complete answer is kept in the library for seven days, so the same barcode isn't asked about twice.
+Requests to MusicBrainz are at least 1.1 seconds apart.
+A service that says it is busy is left alone for as long as it says, up to 15 minutes, or for 10 seconds if it doesn't say.
+An answer must be complete within 20 seconds.
+
+NOTE: The lookup has been tested on made-up answers only. No real request has been made to MusicBrainz yet.
+
 [#covers]
 == Covers
 
 The grid and the detail panel can show covers from the internet.
-Covers are off until you turn them on, and until then nobody is asked for one.
+Covers are off until you turn them on, and until then none of your items' covers is asked for.
+<<lookup,Looking music up>> is a separate switch, and asks the Cover Art Archive for the cover of a release it finds.
 
 In an open library, press "Covers…" in the sidebar and turn on "Show covers from the internet".
 The demo, a first run and a library that couldn't be opened offer no covers.
@@ -341,7 +377,7 @@ Turning covers off keeps these files, so turning them on again doesn't ask for t
 [#remembered]
 == What is remembered
 
-A library keeps seven things between launches:
+A library keeps eight things between launches:
 
 * the window's place;
 * the window's size;
@@ -349,7 +385,8 @@ A library keeps seven things between launches:
 * the text size;
 * the theme (`theme_brightness`: `system`, `light` or `dark`);
 * the detail panel's width (`detail_panel_width`, in pixels; unset until you drag the panel);
-* whether <<covers,covers>> are shown (`show_covers`).
+* whether <<covers,covers>> are shown (`show_covers`);
+* whether <<lookup,music is looked up online>> (`look_up_online`).
 
 They are saved in `settings.json` in the library's folder, half a second after the last change, or at once when you quit.
 The other settings in that file keep their values.
@@ -376,7 +413,7 @@ The demo saves nothing, and neither does a library that couldn't be opened.
 Nothing is saved on the welcome screen either, but what you changed there is saved once you start, import or restore a library.
 
 If `settings.json` is from a newer version or can't be read, the library opens with the usual settings.
-A notice above the list says so, for example "The window's settings (settings.json in the library's folder) can't be read, so the usual ones are used, and changes to the window, the view, the text size, the theme, the detail panel's width and covers won't be kept. The file wasn't changed."
+A notice above the list says so, for example "The window's settings (settings.json in the library's folder) can't be read, so the usual ones are used, and changes to the window, the view, the text size, the theme, the detail panel's width, covers and looking music up online won't be kept. The file wasn't changed."
 Nothing is saved in that run.
 
 A <<backup,backup>> doesn't hold the settings, so restoring one leaves them alone.
@@ -404,6 +441,7 @@ The log records:
 * where a panic happened (file and line);
 * settings that couldn't be read or saved;
 * that a cover couldn't be loaded or kept, never which one;
+* each <<lookup,online lookup>>: the service, the kind of answer (nothing, one, several, or what went wrong), whether it was a kept answer and the time taken, never the barcode, a title or an address;
 * warnings and errors from GPUI and GPUI Kit.
 
 The log does not hold titles, barcodes, search text or other values from your library, secrets, or an error's full message.
@@ -435,7 +473,7 @@ The app's own lines about covers never name an address.
 |Quit. It works from dialogs too.
 
 |kbd:[Enter] (in the Scan field)
-|Look for the code in the library.
+|Look for the code in the library, and, if <<lookup,looking music up>> is on and it isn't there, at MusicBrainz.
 
 |kbd:[Esc] (in the Scan field)
 |Empty the field.

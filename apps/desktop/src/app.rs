@@ -8981,6 +8981,39 @@ mod tests {
             );
             assert_eq!(asked.lock().unwrap().len(), ix + 1);
         }
+        // The damaged one is gone, and another service's isn't ours to drop.
+        let left = "SELECT group_concat(source_api, ' ') FROM
+            (SELECT * FROM barcode_cache WHERE barcode LIKE '4006381%' ORDER BY barcode)";
+        assert_eq!(stored(&data, left), ["musicbrainz discogs"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_library_read_again_does_not_ask_again(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, |_| reply(200, r#"{"releases":[]}"#));
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // Something else is added, and so everything is read again.
+        turn(cx, handle, |window, cx| {
+            window.click("add-item", cx);
+            window.render_frame(cx);
+            window.input("By hand", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(online(cx, handle), ["MusicBrainz doesn't know it."]);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // Once the library has it, what the service said is no longer the point.
+        turn(cx, handle, |window, cx| window.click("scan-add", cx));
+        turn(cx, handle, |window, cx| {
+            window.input("Found it", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(answered(cx, handle), "4006381333931 is in your collection.");
+        assert_eq!(online(cx, handle), [""; 0]);
     }
 
     #[gpui_kit::test]
@@ -9389,6 +9422,40 @@ mod tests {
         });
         cx.executor().advance_clock(SECOND);
         assert_eq!(answered(cx, handle), "4006381333932 is in your collection.");
+    }
+
+    #[gpui_kit::test]
+    fn lookups_can_be_turned_on_from_the_keyboard_in_a_small_window_at_large_text(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        answer_lookups(cx, &app, one_release);
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        // With an answer above it, the switch is further down than the window is tall.
+        scan(cx, handle, "4006381333932");
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "look-up-online", cx)
+        });
+        turn(cx, handle, |window, cx| {
+            let switch = window.find("look-up-online").bounds();
+            assert!(
+                switch.top() >= px(0.) && switch.bottom() <= px(500.),
+                "in view: {switch:?}"
+            );
+            window.press("space", cx);
+        });
+        scan(cx, handle, "4006381333931");
+        assert_eq!(online(cx, handle).len(), 2);
+        turn(cx, handle, |window, _| {
+            for id in ["scan-online", "look-up-online"] {
+                let bounds = window.find(id).bounds();
+                assert!(bounds.right() <= px(800.), "{id} {bounds:?}");
+            }
+        });
     }
 
     #[gpui_kit::test]

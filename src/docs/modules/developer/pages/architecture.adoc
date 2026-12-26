@@ -8,7 +8,7 @@ The target design is in `docs/ARCHITECTURE.md`.
 
 == Crates today
 
-The Cargo workspace has three members.
+The Cargo workspace has four members.
 
 `scanner-domain` (`crates/domain`)::
 Framework-independent read models and rules.
@@ -26,6 +26,7 @@ This crate must never depend on GPUI, a database driver, HTTP clients or platfor
 A `Secret` value has a redacted `Debug` and no `Display`, so it cannot reach a log by accident; `expose()` gives the value to the one place that needs it.
 `save_secret` follows MyMediaScanner's settings screens: an empty or blank value deletes the key.
 `InMemorySecretStore` is for tests and development. The platform keychain adapter is deferred to Phase 9.
+`lookup.rs` holds the result types of an online lookup and the ranking of releases.
 The domain crate still has no dependencies.
 
 `scanner-storage` (`crates/storage`)::
@@ -139,6 +140,8 @@ It can contain:
 * re-enter API keys.
 
 Paths stay in memory. `import-report.json` holds counts only.
+
+`barcode_cache.rs` keeps a lookup answer, only when it is a single, complete one, for seven days, in the `barcode_cache` table, with the same rows as MyMediaScanner.
 
 `scanner_storage::Database` is the database worker.
 One thread owns the SQLite connection.
@@ -286,10 +289,11 @@ The file is versioned (`{"version": 1, "settings": {...}}`).
 A newer version or an unreadable file is refused and never overwritten, and a missing file gives the defaults.
 `Settings` carries MyMediaScanner's preference keys with its defaults: window 1200 × 800, theme `classic` and `system`, rip view `grid`, split ratio 0.45, playback speed 1.0, ReplayGain off, GnuDB user `mymediascanner`, Postgres port 5432 with TLS and certificate checks on, TMDB conflict policy `preferLatestTimestamp`, and so on.
 `collection_view_mode` is unset (`null`) until a view is chosen; what an unset view means is for the app to say, and today it is the table.
-`window_display`, `show_covers` and `detail_panel_width` are the three keys that MyMediaScanner doesn't have.
+`window_display`, `show_covers`, `look_up_online` and `detail_panel_width` are the four keys that MyMediaScanner doesn't have.
 `window_display` is the lasting ID of the display that `window_x` and `window_y` are measured on, because GPUI gives a window's place relative to its display.
 `detail_panel_width` is the width, in pixels, that the detail panel was dragged to, and is unset until it is.
 `show_covers` says whether covers are fetched and shown, and is `false` until they are turned on (see <<Covers>>).
+`look_up_online` says whether the Scan screen looks music up online, and is `false` until it is turned on.
 It also carries the values MyMediaScanner kept in secure storage that are not secret: the Postgres host, database and user, the `flac` path, click-detection sensitivity, and the TMDB account ID, username and list ID.
 Values are normalised on read as well as on write:
 
@@ -298,6 +302,13 @@ Values are normalised on read as well as on write:
 * An empty GnuDB user means the default.
 
 Writes are atomic: a temporary file, synced, then renamed.
+
+`scanner-integrations` (`crates/integrations`)::
+The online services. Its dependencies point inward to the domain crate.
+`net` holds the HTTPS agent and the public-address guard, which the covers share.
+`service` keeps the spacing between requests and the rests of each service, with a clock that tests replace.
+`musicbrainz` makes the requests and reads the answers, the reading being pure.
+Requests to MusicBrainz are at least 1.1 seconds apart. A busy service (429 or 503) is left alone for as long as it says, up to 15 minutes, or 10 seconds if it doesn't say. An answer must be complete within 20 seconds.
 
 `rusty-media-scanner` (`apps/desktop`)::
 The GPUI composition root and user interface.
@@ -323,7 +334,7 @@ Shorter text matches inside the title only (`TextMatch::Title`), and the demo ke
 A failure goes to `CollectionRows::write_failure`, and the window shows it. After a successful change `keep_place` is set, so the next query keeps the scroll position and does not bump `finished`; `request` clears it, so a new search, filter or sort still starts at the top. `trashed_label` formats a trash row.
 `item_form.rs` holds the form for a library's items. `CatalogueApp::open_form` opens it for an add or, through `edit_item`, an edit, and `save_form` validates it (a title is needed, and the year must be a number or empty) and saves it. `media_items::metadata` reads the item, `media_items::edit` writes only the changed fields, and `media_items::add_by_hand` adds an item with a `MANUAL-` barcode. Each change is logged for sync, and a failure leaves the form open.
 A form opened from a scan shows the barcode and saves it with `media_items::add_scanned`. No form opened while `is_scanning` is true saves on Enter, including the one from "Add item".
-`scan.rs` holds `Scan`, the Scan screen. It is an entity over the same `TableState`, kept from one visit to the next. It looks for a code with `CollectionRows::with_barcode`, which runs `media_items::with_barcode` in the background, and a newer scan replaces an older search. While the screen is shown, it looks again when the delegate's `loads()` changes. `CatalogueApp::leave_scan` calls `Scan::forget_search`, so nothing is looked for once the screen is left. Enter is ignored while an input method is composing. Its "Add" button emits `AddScanned`, which `CatalogueApp` answers by opening the form. `CatalogueApp::is_scanning` is true only for an open library, and `results_focus` then returns the Scan field.
+`scan.rs` holds `Scan`, the Scan screen. It is an entity over the same `TableState`, kept from one visit to the next. It looks for a code with `CollectionRows::with_barcode`, which runs `media_items::with_barcode` in the background, and a newer scan replaces an older search. While the screen is shown, it looks again when the delegate's `loads()` changes. `CatalogueApp::leave_scan` calls `Scan::forget_search`, so nothing is looked for once the screen is left. Enter is ignored while an input method is composing. Its "Add" button emits `AddScanned`, which `CatalogueApp` answers by opening the form. With "Look up music online" on, a code that is neither in the library nor on its wishlist, and is not an ISBN or IMDb ID, is looked up at MusicBrainz, and the screen shows the answer. `CatalogueApp::is_scanning` is true only for an open library, and `results_focus` then returns the Scan field.
 The detail panel reads `media_items::details` in the background when the selection changes, and again each time the library is read. The panel never shows one item's details beside another's title. A failure is an alert in the panel, logged by item ID. The star buttons send `Change::Rate`, and the app logs "item rated" with the item ID.
 `CatalogueApp::confirm_delete` opens the question, and `open_trash` opens the Trash dialog. The `DeleteItem` action is bound to Delete and Backspace in the `DataTable` and grid key contexts only.
 GPUI Kit's dialogs take Enter for themselves, so Enter on Cancel would confirm. A `NoAction` binding for Enter in the `DialogButtons` key context, set on the delete question's buttons, the import and restore dialog's buttons, the Backup & restore dialog, the Covers dialog and the Trash list, lets the focused button have it (`DIALOG_BUTTONS` in `app.rs`).
@@ -339,10 +350,11 @@ The arrow keys, Home, End, Page Up, Page Down and Esc are handled in the `Collec
 `set_menus` in `app.rs` builds the macOS menu bar, with Quit and the text inputs' editing commands; `main.rs` calls it after `bind_keys`, so that each command shows its keys.
 `main.rs` also sets `QuitMode::LastWindowClosed`, so the app quits with its window on every system.
 The close button and the `Quit` action both ask `CatalogueApp::may_close`, which cancels a backup being saved and holds the window until `save_backup` sees it stop and closes it, unless the backup failed.
-`remembered.rs` keeps the window's place and size, the view, the text size, the theme, the detail panel's width and whether covers are shown (see <<Covers>>). `Remembered::load` reads `settings.json`; the demo has no file, and a file that can't be read gives the defaults, a notice and no saving. `window_options` puts the window on its saved display, or the main one, sets the 800 × 600 minimum, and centres it if it was on another display or its title bar couldn't be reached. `keep_view`, `keep_text_scale`, `keep_covers`, `keep_brightness`, `keep_detail_width` and `keep_place` note a change and restart a 500 ms timer, and `on_app_quit` calls `save_now`, which saves what is waiting on the UI thread before returning, because GPUI stops waiting for tasks 200 ms after a quit. The window's bounds and display observers call `keep_place`, which ignores a full-screen or maximised window and a report without a change. Nothing is saved until `library_opened`. The timer's save runs on the background executor. Every save takes a lock: it reads the file again, applies only what changed and writes it with `save_settings`. On macOS the saved size is the viewport's, without the title bar, so the window does not grow at each launch. A failed save is logged and not shown in the window.
+`remembered.rs` keeps the window's place and size, the view, the text size, the theme, the detail panel's width, whether covers are shown (see <<Covers>>) and whether music is looked up online (`look_up_online`). `Remembered::load` reads `settings.json`; the demo has no file, and a file that can't be read gives the defaults, a notice and no saving. `window_options` puts the window on its saved display, or the main one, sets the 800 × 600 minimum, and centres it if it was on another display or its title bar couldn't be reached. `keep_view`, `keep_text_scale`, `keep_covers`, `keep_lookups`, `keep_brightness`, `keep_detail_width` and `keep_place` note a change and restart a 500 ms timer, and `on_app_quit` calls `save_now`, which saves what is waiting on the UI thread before returning, because GPUI stops waiting for tasks 200 ms after a quit. The window's bounds and display observers call `keep_place`, which ignores a full-screen or maximised window and a report without a change. Nothing is saved until `library_opened`. The timer's save runs on the background executor. Every save takes a lock: it reads the file again, applies only what changed and writes it with `save_settings`. On macOS the saved size is the viewport's, without the title bar, so the window does not grow at each launch. A failed save is logged and not shown in the window.
 `CollectionRows::load` checks `DataDir::has_library` first. A folder without a library gives `first_run`, and the welcome screen (`CatalogueApp::welcome`) offers "Import from MyMediaScanner…", "Restore a backup…" and "Start an empty library", which calls `start_empty`. Nothing is kept until you start an empty library or confirm an import or restore.
 `open_failure` turns a `StorageError` into a `Failure` with a heading and what to do, which the window draws in place of the list (`refused`); it never falls back to demo rows. When `StorageError::is_damaged` says the file is damaged, `Failure.restore` is set and the screen offers "Restore a backup…". A failed "Start an empty library" clears `first_run`, so its reason replaces the welcome screen. When recovery finished or undid an interrupted activation, a `notice` is shown above the list until dismissed.
 `apps/desktop` now depends on `scanner-storage`, and `scanner-storage` depends on `scanner-domain` for `MediaSummary`.
+`apps/desktop` also depends on `scanner-integrations`, which depends on `scanner-domain`.
 
 .Crate dependencies
 [mermaid]
@@ -391,6 +403,7 @@ Covers are decoded at the height they are drawn, in steps of 64 pixels.
 Up to 64 MB is held in memory; the ones seen longest ago go first, but never one on screen.
 
 The network is behind the `Fetch` function type, and `from_the_internet` is the real one, using `ureq` with `rustls`.
+The HTTPS agent and the public-address guard are in the `net` module of `scanner-integrations`, which the lookup uses too.
 Tests pass their own.
 
 GPUI's remote image loading isn't used: it decodes at full size, never lets go of a cover, follows a redirect to plain HTTP and puts the address in its errors.
@@ -409,6 +422,7 @@ The storage and domain crates do not log; the app logs where it handles a result
 * A panic hook logs the source place (file and line) of a panic. The panic message goes to standard error only, because it can quote a value.
 
 The app logs its start (version, operating system, architecture and whether a library was given), a library opening (item and Trash counts), each item added or edited, each delete and each restore by item ID, each import (schema and counts only), each backup saved and restored (counts only), each backup cancelled, and failures to open, read, search, add, edit, delete, restore, import or back up.
+Each online lookup is logged with the service, the kind of answer (nothing, one, several, or what went wrong), whether it was a kept answer and the time taken, never the barcode, a title or an address.
 It never logs titles, barcodes, search text or other library values, secrets, or an error's full message, because SQLite quotes search text and values in its messages.
 The window still shows the full message.
 A failure is logged with `StorageError::for_log`, `ImportError::for_log` or `SnapshotError::for_log`.
@@ -433,8 +447,8 @@ It is kept separate from real application data and must stay visibly labelled as
 
 `docs/ARCHITECTURE.md` section 2 plans these further crates:
 
-* `crates/storage` -- SQLite worker, repositories, migrations, backup and import. The crate now exists with all of these; its only repository so far is `media_items`.
-* `crates/integrations` -- metadata providers, PostgreSQL and TMDB adapters.
+* `crates/storage` -- SQLite worker, repositories, migrations, backup and import. The crate now exists with all of these; its only repository so far is `media_items`, and the lookup cache is in `barcode_cache.rs`.
+* `crates/integrations` -- metadata providers, PostgreSQL and TMDB adapters. The crate now exists, with MusicBrainz and the Cover Art Archive so far.
 * `crates/media` -- filesystem scanning, tags, CUE, audio and verification.
 * `crates/platform` -- keychain, dialogs and grants, notifications, camera and OCR.
 * `crates/ui` -- the GPUI shell, feature views and shared controls and theme.

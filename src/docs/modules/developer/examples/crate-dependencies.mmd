@@ -3,10 +3,10 @@ flowchart TD
         desktop["apps/desktop<br/>(rusty-media-scanner)<br/>GPUI composition root and UI"]
         domain["crates/domain<br/>(scanner-domain)<br/>framework-independent rules"]
         storage["crates/storage<br/>(scanner-storage)<br/>SQLite storage, import and backup"]
+        integrations["crates/integrations<br/>(scanner-integrations)<br/>HTTPS and online services"]
     end
     subgraph planned["Planned, created when their phase starts"]
         ui["crates/ui"]
-        integrations["crates/integrations"]
         media["crates/media"]
         platform["crates/platform"]
     end
@@ -15,6 +15,7 @@ flowchart TD
     desktop --> storage
     ui -.-> domain
     storage -->|read models; port traits still to come| domain
-    integrations -.-> domain
+    desktop --> integrations
+    integrations --> domain
     media -.-> domain
     platform -.-> domain

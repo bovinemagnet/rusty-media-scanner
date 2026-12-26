@@ -1,6 +1,6 @@
 # Implementation checkpoint
 
-Updated: 2026-12-25 (Phase 0 signed off; Phase 2 in progress). **Read this first when resuming.**
+Updated: 2026-12-26 (Phase 3 in progress). **Read this first when resuming.**
 
 ## Current goal
 
@@ -69,7 +69,8 @@ Implement the Flutter-to-Rust/GPUI port described in `docs/PRD.md` and `docs/IMP
 7. ~~Move `actions/checkout` and `actions/cache` off Node 20~~ (done 2026-12-19: `checkout@v7` and `cache@v6`; each release's `action.yml` declares `node24`).
 8. Phase 3: the plan and its slices are proposed in [record 0006](docs/decisions/0006-phase-3-acquisition.md). The owner's six questions are listed there.
    - **Slice 1 (scanning, offline) is built (2026-12-26, branch `phase3/scan-offline`, stacked on the plan):** a Scan screen for typing or a USB scanner, the search for the barcode in the library, and adding by hand with the barcode kept. A real USB scanner and VoiceOver on this screen haven't been tried.
-   - **Next: slice 2 (music lookup).** Questions 1 and 2 come first; until they are answered, only what works on saved answers (reading and ranking) can be built, and no live request is made.
+   - **Slice 2 (music lookup) is built (2026-12-26, branch `phase3/music-lookup`, stacked on slice 1):** the crate `crates/integrations`, MusicBrainz with the Cover Art Archive, the cache, and a switch on the Scan screen that is off until it is turned on. What is found is shown, not yet used. **No request has been made to a real service**; questions 1 and 2 are unanswered, so the app's name goes without an address.
+   - **Next: slice 3 (check and save)**, which needs no answer from the owner. The first real request waits for question 2; what to look at then is in the record.
 
 ## Phase 0 exit checklist (closed 2026-12-19)
 

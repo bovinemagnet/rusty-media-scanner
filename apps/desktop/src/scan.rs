@@ -440,8 +440,7 @@ impl Scan {
                     .test_support()
                     .aria_label(said.clone())
                     .max_w_full()
-                    .when(wrong, |said| said.text_color(cx.theme().danger))
-                    .child(Label::new(said)),
+                    .child(Label::new(said).when(wrong, |said| said.text_color(cx.theme().danger))),
             )
             .children(releases.map(|(ix, release)| {
                 div()
@@ -468,8 +467,7 @@ impl Scan {
                 .test_support()
                 .aria_label(said.clone())
                 .max_w_full()
-                .when(wrong, |said| said.text_color(cx.theme().danger))
-                .child(Label::new(said)),
+                .child(Label::new(said).when(wrong, |said| said.text_color(cx.theme().danger))),
         );
         let Some((barcode, found)) = looked else {
             return card;
@@ -551,12 +549,29 @@ impl Render for Scan {
                         )
                         .child(
                             Label::new(
-                                "While this is on, MusicBrainz is sent each barcode you scan that isn't in your library, unless it is of a book or a film, and the Cover Art Archive is asked for the cover of what it finds.",
+                                "While this is on, MusicBrainz is sent each barcode you scan that isn't in your library, unless it is an ISBN or an IMDb ID, and the Cover Art Archive is asked for the cover of what it finds.",
                             )
                             .text_sm()
                             .text_color(cx.theme().muted_foreground),
                         ),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letting_go_of_a_lookup_stops_it() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let asking = Asking {
+            stop: stop.clone(),
+            _task: Task::ready(()),
+        };
+        assert!(!stop.load(Ordering::SeqCst));
+        drop(asking);
+        assert!(stop.load(Ordering::SeqCst));
     }
 }

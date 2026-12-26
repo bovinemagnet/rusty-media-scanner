@@ -562,7 +562,7 @@ mod tests {
                 "coverartarchive.org/release/abc-123",
                 reply(200, &json!({"images": [
                     {"front": false, "thumbnails": {"large": "https://example.com/back.jpg"}},
-                    {"front": true, "image": "http://example.com/full.jpg", "thumbnails": {"large": "http://example.com/large.jpg"}}
+                    {"front": true, "image": "http://example.com/full.jpg", "thumbnails": {"250": "http://example.com/250.jpg", "large": "http://example.com/large.jpg"}}
                 ]}).to_string()),
             ),
         ]);

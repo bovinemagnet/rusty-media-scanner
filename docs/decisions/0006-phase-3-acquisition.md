@@ -111,9 +111,35 @@ Shown by three domain tests of the rules and one of the stored names, two storag
 
 **Not tried:** a real USB scanner (question 6), and VoiceOver on this screen.
 
+### Slice 2: music lookup (2026-12-26)
+
+The owner's questions 1 and 2 weren't answered when it was built, so both take the cautious side: lookups are off until they are turned on, and a request names the app and its version (`RustyMediaScanner/0.1.0`) without an address. **No request has been made to a real service.** Everything below is shown on made-up answers.
+
+What the services' documentation says, read on 2026-12-26 (the MusicBrainz API, its rate limits, search and examples, the Cover Art Archive API, and the data licence):
+
+- One request a second on average, or every request gets a 503. `Retry-After` isn't mentioned. A User-Agent is needed, with "enough information" to reach the maintainers, so question 2 matters: MusicBrainz may refuse the name alone.
+- The web service is free for non-commercial use. Titles, artists, labels, dates, barcodes and catalogue numbers are CC0. **Tags are CC BY-NC-SA.** MyMediaScanner stores them as genres when only the search answered. The full release is asked for without them, there and here, so that is rare.
+
+Choices made while building it:
+
+1. **Only what the library doesn't have is looked up,** and only if it may be music: not an ISBN or an IMDb ID. MyMediaScanner's screen looks first in the collection too.
+2. **The switch is on the Scan screen,** with what is sent to whom under it. It is kept in `look_up_online`. Turning it on asks nothing before the next scan.
+3. **What was found is shown, and can't be used yet;** that is slice 3. The cover's address is found already, because it is part of the answer.
+4. **MyMediaScanner's reading, field for field:** the same `extra_metadata`, byte for byte as worked out from its mapper, the same ranking, and at most 5 choices. Its own unit tests' releases are the examples. It wasn't run to compare.
+5. **Two differences.** If only the full release can't be had, the short answer is shown but not kept (it is kept for 7 days there). And `inc=artist-credits` is asked for in place of `artists`, which the documentation doesn't list for a release.
+6. **A kept answer is MyMediaScanner's own row** (`MusicBrainzReleaseDto.toJson()`), so either app can read the other's. That settles the question about imported rows: a MusicBrainz row under 7 days old is used, one that can't be read is dropped, and another service's is left alone and asked past. As there, a kept answer has the archive's usual address for its cover, not the one found.
+7. **A request waits for its turn, and gives up if nobody wants it any more:** another scan, leaving the screen, or turning lookups off. One that was sent can't be stopped, and its answer is dropped.
+8. **429 and 503 rest the service** for as long as it says, between 1 second and 15 minutes, or 10 seconds if it doesn't say. Until then nobody asks it, and the screen says how long is left. MyMediaScanner sets a flag that nothing checks.
+9. **One guard for everything that uses the network.** The covers' rules (HTTPS and public addresses only, at each redirect) moved to `scanner_integrations::net`, and both use it.
+10. **The log has the service, the kind of answer, whether it was kept, and the time.** Never the barcode, a title or an address.
+
+Shown by 20 tests of the new crate, 3 of the ranking, one of the cache and 10 in the app's, and by `check_scan` in the real window, with a kept answer and a proxy that isn't there in place of the network. Twenty-two mutations of the rules were each caught, five of them only after a test was added or made stronger.
+
+**To check at the first real request,** because the documentation doesn't settle it: that the name alone is accepted, whether a UPC-A sent as an EAN-13 (with a zero in front) is found, whether the score is a number or text (both are read), and that every redirect of the archive is HTTPS.
+
 ## For the owner to decide
 
-Slice 1 needs none of these.
+Slices 1 and 2 were built without them; slice 2 took the cautious side of the first two.
 
 1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. Before slice 2.
 2. **The repository's address in requests** (decision 6)? The repository is public, but its address contains the owner's account name. The alternative is the app's name alone, which MusicBrainz may slow down or refuse. Before slice 2.
@@ -124,5 +150,4 @@ Slice 1 needs none of these.
 
 ## Open
 
-- **Cached answers from an import.** MyMediaScanner caches its own form of each answer, not the source's exact text, and they expire after 7 days. Proposed for slice 2: use only answers this app has cached, and leave imported rows as they are until they are replaced.
 - Each service's current terms, limits and addresses are checked when its slice starts, not taken from MyMediaScanner. In particular, UPCitemdb is asked at its trial address there, even with a key.
