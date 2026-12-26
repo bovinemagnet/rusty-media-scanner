@@ -6,6 +6,7 @@ use crate::{
     covers::{self, Covers, Viewer, Wanted},
     import::{self, Import, Kind, Step},
     item_form::{self, Duplicate, ItemForm},
+    organised,
     remembered::{Brightness, Remembered},
     scan::{self, Scan, Scanned, TurnedLookups},
 };
@@ -2069,7 +2070,7 @@ impl CatalogueApp {
     fn library_details(&self, details: &ItemDetails, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let heading = |text: &'static str| Label::new(text).text_xs().text_color(muted);
-        let rows = details.rows.iter().map(|(label, value)| {
+        let row = |(label, value): (&'static str, String)| {
             h_flex()
                 .items_start()
                 .gap_3()
@@ -2077,16 +2078,20 @@ impl CatalogueApp {
                     div()
                         .flex_none()
                         .w(gpui_kit::rems(6.))
-                        .child(Label::new(*label).text_sm().text_color(muted)),
+                        .child(Label::new(label).text_sm().text_color(muted)),
                 )
                 .child(
                     div().flex_1().min_w_0().child(
-                        Label::new(value.clone())
+                        Label::new(value)
                             .id(SharedString::from(format!("detail-{label}")))
                             .text_sm(),
                     ),
                 )
-        });
+        };
+        let now = jiff::Timestamp::now().as_millisecond();
+        let zone = &self.table.read(cx).delegate().zone;
+        let mut sections = organised::sections(&details.organised, now, zone);
+        sections.push(("DETAILS", details.rows.clone()));
         v_flex()
             .gap_4()
             .child(self.rating(details.rating, cx))
@@ -2108,7 +2113,12 @@ impl CatalogueApp {
                     .child(heading("DESCRIPTION"))
                     .child(Label::new(description).id("detail-description").text_sm())
             }))
-            .child(v_flex().gap_2().child(heading("DETAILS")).children(rows))
+            .children(sections.into_iter().map(|(text, rows)| {
+                v_flex()
+                    .gap_2()
+                    .child(heading(text))
+                    .children(rows.into_iter().map(row))
+            }))
             .when(!details.sources.is_empty(), |panel| {
                 panel.child(
                     v_flex().gap_1().child(heading("SOURCES")).child(
@@ -5558,6 +5568,20 @@ mod tests {
             ] {
                 assert_eq!(value(window, row), expected, "{row}");
             }
+            // What it belongs to, as item_detail_screen.dart shows it.
+            for (row, expected) in [
+                ("detail-Tags", "favourite ⭐"),
+                ("detail-Shelves", "Fixture Shelf ✨"),
+                ("detail-Location", "Fixture Living Room 🛋 › Fixture Shelf A"),
+                ("detail-Series", "Fixture Saga, 1 of 3"),
+                ("detail-Condition", "Near Mint"),
+                ("detail-Price paid", "12.50"),
+            ] {
+                assert_eq!(value(window, row), expected, "{row}");
+            }
+            let lent = value(window, "detail-Lent to");
+            assert!(lent.starts_with("Fixture Borrower since Dec "), "{lent}");
+            assert!(lent.ends_with(" days overdue)"), "{lent}");
             // Nothing of the last item stays with the next one, not even for a frame.
             select(&app, "med-game-1", cx);
             window.render_frame(cx);
@@ -5574,6 +5598,8 @@ mod tests {
                 "detail-Format",
                 "detail-sources",
                 "clear-rating",
+                "detail-Tags",
+                "detail-Lent to",
             ] {
                 assert!(window.try_find(absent).is_none(), "{absent}");
             }
@@ -5596,6 +5622,40 @@ mod tests {
             assert_eq!(value(window, "detail-rating"), "5.0");
             assert!(window.find("grid").visible());
         });
+    }
+
+    #[gpui_kit::test]
+    fn loans_have_a_line_each(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "UPDATE borrowers SET name = 'A';
+             UPDATE loans SET lent_at = 1765000000000, due_at = NULL, returned_at = NULL;
+             INSERT INTO loans (id, media_item_id, borrower_id, lent_at, updated_at)
+             VALUES ('loan-3', 'med-book-1', 'bor-1', 1765000000000, 1);",
+        );
+        // Wide enough for both on one line, so that only a line break can part them.
+        std::fs::write(
+            data.join("settings.json"),
+            r#"{"version":1,"settings":{"detail_panel_width":600}}"#,
+        )
+        .unwrap();
+        let (handle, app) = mount_source(cx, Source::Library(data));
+        cx.simulate_window_resize(handle.into(), size(px(1600.), px(900.)));
+        cx.run_until_parked();
+        assert!(detail_width(cx, handle) > 500.);
+        let height = |id: &str, cx: &mut TestAppContext| {
+            turn(cx, handle, |_, cx| select(&app, id, cx));
+            let mut height = px(0.);
+            turn(cx, handle, |window, _| {
+                height = window.find("detail-Lent to").bounds().size.height;
+            });
+            height
+        };
+        let one = height("med-film-1", cx);
+        let two = height("med-book-1", cx);
+        assert!(two > one * 1.9, "{one:?} {two:?}");
     }
 
     #[gpui_kit::test]

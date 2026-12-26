@@ -203,6 +203,21 @@ LIBRARY_STEPS = [
     ("find id:detail-rating", {"value": "4.0"}),
     ("find id:rate-3", {"role": "button", "label": "Rate 4 stars"}),
     ("screenshot {shots}/rated.png", None),
+    # What an imported item belongs to.
+    ("click id:search", None),
+    ("type Café", None),
+    ("wait 600", None),
+    ("find id:collection-status", {"label": "1 item"}),
+    ("key down", None),
+    ("wait 300", None),
+    ("find id:detail-Tags", {"value": "favourite ⭐"}),
+    ("find id:detail-Location", {"value": "Fixture Living Room 🛋 › Fixture Shelf A"}),
+    ("find id:detail-Series", {"value": "Fixture Saga, 1 of 3"}),
+    ("screenshot {shots}/organised.png", None),
+    ("scroll id:detail-panel 0 -500", None),
+    ("wait 300", None),
+    ("find id:detail-Condition", {"value": "Near Mint", "visible": True}),
+    ("screenshot {shots}/lent.png", None),
     ("quit", None),
 ]
 # The app started again on the same folder.

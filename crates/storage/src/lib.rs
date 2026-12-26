@@ -7,6 +7,7 @@ pub mod cancel;
 pub mod data_dir;
 pub mod import;
 pub mod media_items;
+pub mod organised;
 pub mod paths;
 pub mod preview;
 pub mod schema;
@@ -24,6 +25,7 @@ pub use import::{
     CopiedTable, ImportError, ImportOptions, ImportReport, import_snapshot, import_snapshot_with,
 };
 pub use media_items::{BarcodeMatch, ItemDetails, ItemMetadata, MediaItemRow, NewMediaItem};
+pub use organised::{InSeries, Loan, Organised};
 pub use paths::{BUNDLE_ID, default_data_dir};
 pub use preview::{
     Attention, ImportPreview, ItemCounts, MediaCheck, preview_import, preview_import_with,

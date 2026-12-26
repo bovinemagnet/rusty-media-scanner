@@ -144,6 +144,8 @@ Paths stay in memory. `import-report.json` holds counts only.
 
 `barcode_cache.rs` keeps a lookup answer, only when it is a single, complete one, for seven days, in the `barcode_cache` table, with the same rows as MyMediaScanner. `barcode_cache::keep` takes a `Source`. `CollectionRows::kept_answer` says whose answer it is, and takes only one from a service in the barcode's `order`.
 
+`organised.rs` reads what an item belongs to and what was recorded of it, for the detail panel.
+
 `batches.rs` reads and writes the unfinished batch in MyMediaScanner's rows and JSON. `batches::store` keeps the whole queue, all or nothing, and writes a row only where its item changed, so that what this app doesn't know stays. It never changes or deletes what a `saved` row holds, only its place. `batches::save` saves one item in one transaction: the item, its series, their `sync_log` entries and the row's `saved` status. Batches themselves are never synced, so nothing is logged for their rows.
 
 `scanner_storage::Database` is the database worker.
@@ -327,6 +329,7 @@ Requests to MusicBrainz are at least 1.1 seconds apart, and so are requests to O
 The GPUI composition root and user interface.
 `app.rs` holds `CatalogueApp`, the shell view (sidebar filters, search input, table, detail panel and help dialog), and the UI tests.
 `collection_table.rs` holds `CollectionRows`, the table delegate, and `Source`, which says where the rows come from: `Demo { count }` or `Library(path)`.
+`organised.rs` in the desktop crate holds the detail panel's words for what an item belongs to and what was recorded of it.
 `import.rs` brings a library in from the window. Import and restore share one dialog and flow, told apart by `import::Kind`, and the element IDs are `import-*` for both. `import::read` clears abandoned workspaces, then works in `work/import-<milliseconds>/` or `work/restore-<milliseconds>/`, on the background executor, while the library stays open. An import runs `DataDir::import_with` and `preview_import_with`; a restore runs `DataDir::stage_restore_with` and `preview_restore_with`. Each is given the dialog's cancel flag. A failure or cancellation discards the workspace, and the data folder too if it was made for this. A finished restore discards its workspace; a finished import keeps its report. `import::failure`, `items` and `notes` word the refusals and the preview.
 `backup.rs` holds the steps of a backup, the suggested file name and the words for a failure. `CatalogueApp::open_backup` draws the "Backup & restore" dialog, `choose_backup` shows the save panel, and `CollectionRows::back_up` runs `backup_to_with` on the database worker from the background executor, with the dialog's cancel flag. While a backup is saved, the dialog's Done button is replaced by Cancel, and Esc and the close button do the same. `cancel_backup` sets the flag, and the dialog stays until the work has stopped, because the library is in use until then. A cancel that comes too late says that the backup was saved. A cancelled backup is logged as information, not as an error.
 `CatalogueApp` drives it with `choose_import` (the file panel), `read_import`, `open_import_dialog`, `cancel_import` and `confirm_import`. Cancelling works until the swap starts. Enter never imports or restores unless "Import", "Restore" or "Replace library" has the focus.
