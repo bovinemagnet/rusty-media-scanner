@@ -9050,6 +9050,12 @@ mod tests {
             ),
             (Trouble::Refused, "Open Library refused to answer."),
             (
+                Trouble::Busy {
+                    again_in: std::time::Duration::from_secs(10),
+                },
+                "Open Library is busy. Scan it again in 10 seconds.",
+            ),
+            (
                 Trouble::Unreadable,
                 "Open Library sent an answer that can't be read.",
             ),

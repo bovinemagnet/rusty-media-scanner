@@ -174,7 +174,7 @@ An ISBN is now looked up at Open Library, with the same switch, turn, rest, cach
 6. **A failure is shown as one.** MyMediaScanner takes any failure of Open Library to mean that it has no such book.
 7. **One request in 1.1 seconds.** Open Library allows one a second to a program that gives no contact, and three to one that does (question 2). MyMediaScanner doesn't wait.
 
-Shown by 5 tests of the integrations crate, one of the domain crate, three new ones in the app's and one made longer, and by `check_scan` in the real window with a kept book. They failed first because nothing asked about an ISBN, or because the code wasn't there. 18 mutations of the rules were each caught.
+Shown by 5 tests of the integrations crate, one of the domain crate, three new ones in the app's and one made longer, and by `check_scan` in the real window with a kept book. Those of the crate and the app failed first, because the code wasn't there or nothing asked about an ISBN. The domain's replaced an older test and was tried by mutation. 19 mutations of the rules were each caught.
 
 **Not tried:** any real request, and VoiceOver.
 
