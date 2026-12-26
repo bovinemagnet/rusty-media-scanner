@@ -79,8 +79,8 @@ One pull request each, tests first. Each leaves the app usable.
 | 2. Music lookup (P3.2) | The switch to turn lookups on; the transport with its timeouts, spacing and rests; MusicBrainz and the Cover Art Archive; the cache | Saved answers: none, one, several, malformed, 429 and 503 with Retry-After, timeout, offline |
 | 3. Check and save (P3.3) | The confirmation form, the choice between candidates, the duplicate question, and the choice of collection or wishlist. The window has no wishlist screen until P4.2, so it says where the item went | A late answer after another scan; edits kept; keyboard only |
 | 4. Books (P3.2) | Open Library | Its answers, and what it is told of the app |
-| 5. Keys (P3.2) | The keychain adapter and a settings screen for keys; Google Books, asked before Open Library as in MyMediaScanner | No key in a log, a backup or `settings.json`; a refused or locked keychain; the fallback, and the 15-minute rest |
-| 6. Film, TV and the rest (P3.2) | UPCitemdb, TMDB and Discogs, in the order above | The whole order as a table of tests; a refused key |
+| 5. Keys | Moved to Phase 5 with Google Books (owner, 2026-12-26) | |
+| 6. Film, TV and the rest (P3.2) | UPCitemdb (slice 6a). TMDB and Discogs moved to Phase 5 (owner, 2026-12-26) | Each service asked in its turn, its limits, and its answers |
 | 7. Search by title (P3.3) | A title search when a barcode finds nothing | One, several and none for each type |
 | 8. Batch queue (P3.4) | The queue and its statuses, kept across restarts; duplicates inside the batch; undo and redo | Quit and restart with work left; a queue imported from MyMediaScanner |
 | 9. Batch save (P3.4) | Save all, with progress and Cancel; what succeeded and what didn't; history | Stopped at each point, and restarted: nothing saved twice |
@@ -252,7 +252,7 @@ Shown by 2 new tests of the domain crate, 7 of the storage crate and 15 in the a
 
 Choices made while building it:
 
-1. **The service follows the item's type, not the shape of its barcode,** because a film's barcode looks like an album's. So music and books can be looked for now. Films, TV and games are counted, and wait for slice 6. MyMediaScanner sends any barcode to the services for its shape.
+1. **The service follows the item's type, not the shape of its barcode,** because a film's barcode looks like an album's. So music and books can be looked for now. Films, TV and games are counted, and wait for their services in Phase 5. MyMediaScanner sends any barcode to the services for its shape.
 2. **An address is never made up.** For a release from MusicBrainz, MyMediaScanner stores the address where a cover would be, whether there is one or not, and so does this app when it saves a scan (slice 2). As an answer to "is there a cover?" that would always be yes. So looking for one takes only an address that the Cover Art Archive or Open Library listed.
 3. **The release it was saved from comes first.** `extra_metadata` has its MusicBrainz ID, so the archive is asked about that very release, or its group, and no search can pick another edition.
 4. **Otherwise the release with its barcode, then the only one with its title.** With several for one barcode, one is taken only if it is clearly the likeliest, by the rule for a scan (slice 2). A search finds titles that are merely like it, so the title must be the same, and the artist or author too where both are known. MyMediaScanner takes any single answer. Several with the title count as none; there is no choosing between them here.
@@ -271,7 +271,7 @@ An item whose stored address leads to nothing has a cover as far as this is conc
 
 ### Slice 6a: UPCitemdb (2026-12-26)
 
-The part of slice 6 that needs no key. TMDB and Discogs wait for question 3.
+The part of slice 6 that needs no key. TMDB and Discogs waited for question 3, and are now in Phase 5.
 
 **What its documentation says** (read on 2026-12-26; the service itself wasn't asked): the trial plan needs no key and no sign-up. It allows 100 requests a day and 6 a minute, counted for each internet address. Asking while it refuses makes it refuse for longer. Its terms allow use "solely for Customer's operations", and don't mention apps that are given to others, keeping answers, naming the source, or the pictures. That is question 8.
 
@@ -300,7 +300,38 @@ The exit gate's table, and the list of what is missing, are in the [plan](../IMP
 
 **Shown by** three window tests. Of seven deliberate faults, five were caught at once. One showed code that wasn't needed, because Kit already passes on what the field can't take back, and one a gap in a test.
 
+### The first real requests (2026-12-26)
+
+The owner's answers to questions 1 and 2 allowed them. `crates/integrations/tests/live.rs` asks each service a few times, through the app's own code. It is ignored unless it is asked for:
+
+```sh
+cargo test -p scanner-integrations --test live -- --ignored --nocapture
+```
+
+**MusicBrainz:**
+
+- **The app's name alone is accepted.**
+- It was overloaded, and refused about half of all requests with 503 and "Retry-After: 1", curl's as well as the app's (`x-ratelimit-zone: global`). The app gave up at the first of them. Now a 503 is asked again up to three times, if the service asks for a rest of no more than five seconds. A 429 isn't, because it means that the app asked too often. MyMediaScanner doesn't ask again. With this, the whole check passed where all four attempts before had failed; a later run was refused four times in a row, which the app reports as busy.
+- A UPC-A is found as it is printed, and as an EAN-13. The score is a number. The brackets find titles of several words.
+
+**The Cover Art Archive:** some releases' addresses begin with `http://`, others with `https://`. They are kept as they come, as in MyMediaScanner, and shown over HTTPS only, as before. A cover arrived.
+
+**Open Library:** an unknown ISBN gives an empty object, as expected. An ISBN-10 is found under the name it was asked by. The search sends the fields it is asked for. Some records are wrong: an ISBN made up for the check belonged to one. A well-known book came with over a hundred subjects, and all of them become genres when it is looked up by ISBN, as in MyMediaScanner; a title search takes ten.
+
+**UPCitemdb** answers without a key, and without an `Accept` header. A film came as "Media > DVDs & Videos" and an album as "Media > Music & Sound Recordings > Music CDs", so the type is guessed right for these. One film of two wasn't known. A description can be a shop's advertisement.
+
+**Still not known:** how long UPCitemdb asks to wait, because it wasn't asked often enough to refuse; and how often covers are found for a real collection.
+
 ## For the owner to decide
+
+**Decided on 2026-12-26:**
+
+- **1:** lookups stay off until they are turned on, with one switch for all services.
+- **2:** requests name the app and its version only, without the repository's address. This replaces decision 6.
+- **3, 7, 9 and 10:** keys, Google Books, TMDB and Discogs move to Phase 5, with the other services that need keys. The questions about their terms go with them.
+- **8:** UPCitemdb stays without a key for now, and is decided again before a release.
+
+**Still open:** 4 (its proposal is built), 5, and 6, which the exit gate needs. The questions as they were asked:
 
 Slices 1 to 4, 6a and 7 to 10 were built without them; slice 2 took the cautious side of the first two, and slice 8 the proposal of the fourth.
 

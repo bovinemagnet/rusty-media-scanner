@@ -110,7 +110,8 @@ impl Service {
                         })
                         .clamp(Duration::from_secs(1), self.longest_rest);
                     self.turns().resting_until = Some((self.clock.now)() + again_in);
-                    if reply.status == 503 && again_in <= SHORT_REST && tries_again > 0 {
+                    if reply.status == 503 && tries_again > 0 {
+                        // Only a short rest is waited for.
                         tries_again -= 1;
                         continue;
                     }

@@ -3,6 +3,7 @@
 //!
 //! `cargo test -p scanner-integrations --test live -- --ignored --nocapture`
 //!
+//! MusicBrainz refuses many requests at busy times, whoever asks. If it says that it is busy, try later.
 //! The barcodes are of things that many shops sold. Only what is unlikely to change is checked; the
 //! answers are printed, to be read.
 
