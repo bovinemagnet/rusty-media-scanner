@@ -83,15 +83,12 @@ impl Answer {
 }
 
 /// What the services that know barcodes say of one that the library doesn't have.
-struct Online {
-    barcode: String,
-    /// `None` until the answer comes.
-    answer: Option<Result<lookup::Answer, Trouble>>,
-}
+/// `None` until the answer comes.
+struct Online(Option<Result<lookup::Answer, Trouble>>);
 
 impl Online {
     fn said(&self) -> String {
-        match &self.answer {
+        match &self.0 {
             None => "Asking MusicBrainz…".into(),
             Some(Ok(lookup::Answer::Nothing)) => "MusicBrainz doesn't know it.".into(),
             Some(Ok(lookup::Answer::One(_))) => "MusicBrainz has it.".into(),
@@ -124,7 +121,7 @@ impl Online {
             parts.collect::<Vec<_>>().join(" · ")
         };
         let year = |year: Option<i64>| year.map(|year| year.to_string());
-        match &self.answer {
+        match &self.0 {
             Some(Ok(lookup::Answer::One(found))) => vec![line(vec![
                 found.title.clone(),
                 found.subtitle.clone(),
@@ -188,6 +185,9 @@ pub struct Scan {
     is_online: bool,
     music: Arc<MusicBrainz>,
     online: Option<Online>,
+    /// The code just scanned, while it is looked for: it may be asked about, once. Nothing else is,
+    /// such as one that is looked for again because the library was read again.
+    may_ask: bool,
     asking: Option<Asking>,
     _subscriptions: [Subscription; 2],
 }
@@ -244,6 +244,7 @@ impl Scan {
             is_online: false,
             music: Arc::new(MusicBrainz::new(ask, Default::default())),
             online: None,
+            may_ask: false,
             asking: None,
             _subscriptions: [entered, reads],
         }
@@ -268,6 +269,7 @@ impl Scan {
 
     fn stop_asking(&mut self) {
         self.online = None;
+        self.may_ask = false;
         self.asking = None;
     }
 
@@ -316,6 +318,7 @@ impl Scan {
         self.last = Some((code.clone(), now));
         // A scan asks again, even about the same code.
         self.stop_asking();
+        self.may_ask = true;
         self.look_for(code, cx);
     }
 
@@ -344,24 +347,17 @@ impl Scan {
         }));
     }
 
-    /// Asks MusicBrainz what a barcode is of, unless its answer was kept. Not again when the library
-    /// was only read again.
+    /// Asks MusicBrainz what a barcode that was just scanned is of, unless its answer was kept.
     fn ask_about(&mut self, barcode: &str, cx: &mut Context<Self>) {
-        let asked = self.online.as_ref();
-        if !self.is_online
-            || !lookup::may_be_music(barcode::detect(barcode))
-            || asked.is_some_and(|online| online.barcode == barcode)
-        {
+        let may_ask = std::mem::take(&mut self.may_ask);
+        if !may_ask || !self.is_online || !lookup::may_be_music(barcode::detect(barcode)) {
             return;
         }
         let table = self.table.read(cx).delegate();
         let Some(kept) = table.kept_answer(barcode.into(), cx) else {
             return;
         };
-        self.online = Some(Online {
-            barcode: barcode.into(),
-            answer: None,
-        });
+        self.online = Some(Online(None));
         let stop = Arc::new(AtomicBool::new(false));
         let (music, stopping, barcode) = (self.music.clone(), stop.clone(), barcode.to_owned());
         let task = cx.spawn(async move |this, cx| {
@@ -406,10 +402,7 @@ impl Scan {
                         Err(trouble)
                     }
                 };
-                scan.online = Some(Online {
-                    barcode,
-                    answer: Some(answer),
-                });
+                scan.online = Some(Online(Some(answer)));
                 scan.asking = None;
                 cx.notify();
             });
@@ -427,7 +420,7 @@ impl Scan {
 
     fn online(&self, online: &Online, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let said = online.said();
-        let wrong = matches!(online.answer, Some(Err(_)));
+        let wrong = matches!(online.0, Some(Err(_)));
         let releases = online.releases().into_iter().enumerate();
         v_flex()
             .w_full()
@@ -436,7 +429,7 @@ impl Scan {
             .child(
                 div()
                     .id("scan-online")
-                    .role(Role::Status)
+                    .role(if wrong { Role::Alert } else { Role::Status })
                     .test_support()
                     .aria_label(said.clone())
                     .max_w_full()

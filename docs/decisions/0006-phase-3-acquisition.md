@@ -123,17 +123,19 @@ What the services' documentation says, read on 2026-12-26 (the MusicBrainz API, 
 Choices made while building it:
 
 1. **Only what the library doesn't have is looked up,** and only if it may be music: not an ISBN or an IMDb ID. MyMediaScanner's screen looks first in the collection too.
-2. **The switch is on the Scan screen,** with what is sent to whom under it. It is kept in `look_up_online`. Turning it on asks nothing before the next scan.
+2. **The switch is on the Scan screen,** with what is sent to whom under it. It is kept in `look_up_online`. Turning it on asks nothing before the next scan: only a scan leads to a request, never the library being read again, which looks for the last barcode once more.
 3. **What was found is shown, and can't be used yet;** that is slice 3. The cover's address is found already, because it is part of the answer.
-4. **MyMediaScanner's reading, field for field:** the same `extra_metadata`, byte for byte as worked out from its mapper, the same ranking, and at most 5 choices. Its own unit tests' releases are the examples. It wasn't run to compare.
+4. **MyMediaScanner's reading, field for field:** the same `extra_metadata`, byte for byte as worked out from its mapper, the same characters escaped in a search, the same ranking, and at most 5 choices. Its own unit tests' releases are the examples. It wasn't run to compare.
 5. **Two differences.** If only the full release can't be had, the short answer is shown but not kept (it is kept for 7 days there). And `inc=artist-credits` is asked for in place of `artists`, which the documentation doesn't list for a release.
-6. **A kept answer is MyMediaScanner's own row** (`MusicBrainzReleaseDto.toJson()`), so either app can read the other's. That settles the question about imported rows: a MusicBrainz row under 7 days old is used, one that can't be read is dropped, and another service's is left alone and asked past. As there, a kept answer has the archive's usual address for its cover, not the one found.
+6. **A kept answer is MyMediaScanner's own row** (`MusicBrainzReleaseDto.toJson()`, checked against its generated code), so either app can read the other's. That settles the question about imported rows: a MusicBrainz row under 7 days old is used, one that can't be read is dropped, and another service's is neither used nor dropped, until an answer from MusicBrainz takes its place. As there, a kept answer has the archive's usual address for its cover, not the one found.
 7. **A request waits for its turn, and gives up if nobody wants it any more:** another scan, leaving the screen, or turning lookups off. One that was sent can't be stopped, and its answer is dropped.
 8. **429 and 503 rest the service** for as long as it says, between 1 second and 15 minutes, or 10 seconds if it doesn't say. Until then nobody asks it, and the screen says how long is left. MyMediaScanner sets a flag that nothing checks.
 9. **One guard for everything that uses the network.** The covers' rules (HTTPS and public addresses only, at each redirect) moved to `scanner_integrations::net`, and both use it.
 10. **The log has the service, the kind of answer, whether it was kept, and the time.** Never the barcode, a title or an address.
 
-Shown by 20 tests of the new crate, 3 of the ranking, one of the cache and 10 in the app's, and by `check_scan` in the real window, with a kept answer and a proxy that isn't there in place of the network. Twenty-two mutations of the rules were each caught, five of them only after a test was added or made stronger.
+Shown by 21 tests of the new crate, 3 of the ranking, one of the cache and 11 in the app's, and by `check_scan` in the real window, with a kept answer and a proxy that isn't there in place of the network. The rules were tried by mutation: 27 were each caught, six of them only after a test was added or made stronger. Most tests were first seen failing because the code wasn't there, and not one by one, so the mutations are the better evidence.
+
+**Not tried:** any real request, VoiceOver on the switch and the answers, and the real-window script's step for the window's place, which can't be checked while the display is asleep, as it was.
 
 **To check at the first real request,** because the documentation doesn't settle it: that the name alone is accepted, whether a UPC-A sent as an EAN-13 (with a zero in front) is found, whether the score is a number or text (both are read), and that every redirect of the archive is HTTPS.
 

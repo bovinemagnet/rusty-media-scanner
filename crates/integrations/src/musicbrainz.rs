@@ -44,7 +44,7 @@ impl MusicBrainz {
         stop: &AtomicBool,
     ) -> Result<(Answer, Option<String>), Trouble> {
         let query = [
-            ("query", format!("barcode:{barcode}")),
+            ("query", format!("barcode:{}", term(barcode))),
             ("fmt", "json".into()),
             ("limit", lookup::MOST_CANDIDATES.to_string()),
         ];
@@ -115,6 +115,19 @@ impl MusicBrainz {
 pub fn kept(json: &str) -> Option<Found> {
     let release: Release = serde_json::from_str(json).ok()?;
     Some(release.found())
+}
+
+/// Text to look for, with nothing in it that the search takes for a command. MyMediaScanner escapes the
+/// same characters.
+fn term(text: &str) -> String {
+    let mut term = String::with_capacity(text.len());
+    for c in text.chars() {
+        if r#"+-!(){}[]^"~*?:\/"#.contains(c) {
+            term.push('\\');
+        }
+        term.push(c);
+    }
+    term
 }
 
 fn address(base: &str, path: &[&str], query: &[(&str, String)]) -> String {
@@ -588,6 +601,16 @@ mod tests {
             again.cover_url.as_deref(),
             Some("https://coverartarchive.org/release/abc-123/front-250")
         );
+    }
+
+    #[test]
+    fn a_search_term_cannot_change_the_search() {
+        assert_eq!(term("012345678905"), "012345678905");
+        assert_eq!(term(r#"1 OR a:"b*\"#), r#"1 OR a\:\"b\*\\"#);
+        assert_eq!(term("C++ (S-O) é/?"), r"C\+\+ \(S\-O\) é\/\?");
+        let (music, asked) = music(vec![]);
+        music.by_barcode("1*", &RUNNING).unwrap();
+        assert!(asked.lock().unwrap()[0].contains("query=barcode%3A1%5C*&"));
     }
 
     #[test]

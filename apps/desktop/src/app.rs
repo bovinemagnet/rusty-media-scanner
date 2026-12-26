@@ -8874,6 +8874,9 @@ mod tests {
             scan(cx, handle, "4006381333931");
             assert_eq!(online(cx, handle), said);
             turn(cx, handle, |window, _| {
+                let role = window.find("scan-online").role();
+                let failed = !said[0].contains("know") && !said[0].contains("releases");
+                assert_eq!(role == Some(gpui_kit::Role::Alert), failed, "{role:?}");
                 assert!(
                     window.try_find("scan-add").is_some(),
                     "by hand it still can be added"
@@ -8985,6 +8988,52 @@ mod tests {
         let left = "SELECT group_concat(source_api, ' ') FROM
             (SELECT * FROM barcode_cache WHERE barcode LIKE '4006381%' ORDER BY barcode)";
         assert_eq!(stored(&data, left), ["musicbrainz discogs"]);
+    }
+
+    #[gpui_kit::test]
+    fn only_a_scan_asks_and_not_a_library_read_again(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, |_| reply(200, r#"{"releases":[]}"#));
+        let read_again = |cx: &mut TestAppContext| {
+            turn(cx, handle, |window, cx| {
+                window.click("add-item", cx);
+                window.render_frame(cx);
+                window.input("By hand", cx);
+                window.click("form-save", cx);
+            });
+            cx.executor().advance_clock(SECOND);
+            answered(cx, handle);
+        };
+        // Scanned before lookups were turned on.
+        scan(cx, handle, "4006381333931");
+        look_up_online(cx, handle);
+        read_again(cx);
+        assert_eq!(asked.lock().unwrap().len(), 0);
+        // Turned on while the library is still being searched for a scan.
+        look_up_online(cx, handle);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.input("4006381333948", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.click("look-up-online", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            answered(cx, handle),
+            "4006381333948 isn't in your collection."
+        );
+        assert_eq!(asked.lock().unwrap().len(), 0);
+        // Scanned while they were on, and then they were turned off and on.
+        scan(cx, handle, "4006381333931");
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        look_up_online(cx, handle);
+        look_up_online(cx, handle);
+        read_again(cx);
+        assert_eq!(asked.lock().unwrap().len(), 1);
     }
 
     #[gpui_kit::test]
