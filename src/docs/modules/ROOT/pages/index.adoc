@@ -17,7 +17,8 @@ The target order is:
 
 == Current status
 
-Phase 1 (the Rust foundation and data safety) is closed, and Phase 2 (the offline collection vertical slice, with the app working on a real imported library) is in progress.
+Phase 1 (the Rust foundation and data safety) is closed, and the owner closed Phase 2 (the offline collection vertical slice, with the app working on a real imported library) on 2026-12-26.
+Phase 3 (barcode intake, metadata lookup and batches) is next and has not started.
 Phase 0, the GPUI feasibility prototype, was signed off by the owner on 2026-12-19.
 
 Phase 1 built the `scanner-storage` crate: SQLite storage, importing MyMediaScanner backups, an import preview, backup and restore, and a command-line harness, `rms-storage`.
