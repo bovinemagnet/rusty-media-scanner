@@ -1198,7 +1198,7 @@ fn looked_up() -> (ItemMetadata, Found) {
         ..Default::default()
     };
     let found = Found {
-        source: "musicbrainz",
+        source: scanner_domain::lookup::Source::MusicBrainz,
         media_type: scanner_domain::catalogue::MediaType::Music,
         title: Some("As it was found".into()),
         subtitle: None,

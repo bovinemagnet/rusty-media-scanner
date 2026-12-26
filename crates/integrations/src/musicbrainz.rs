@@ -5,15 +5,12 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use scanner_domain::catalogue::MediaType;
-use scanner_domain::lookup::{self, Answer, Candidate, Found, Trouble};
+use scanner_domain::lookup::{self, Answer, Candidate, Found, Source, Trouble};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use url::Url;
 
 use crate::service::{Ask, Clock, Service};
-
-/// MyMediaScanner's name for it, in `source_apis` and `barcode_cache`.
-pub const SOURCE: &str = "musicbrainz";
 
 const RELEASES: &str = "https://musicbrainz.org/ws/2/release/";
 const COVERS: &str = "https://coverartarchive.org/";
@@ -388,7 +385,7 @@ impl Release {
         };
         let tags = self.tags.iter().flatten();
         Found {
-            source: SOURCE,
+            source: Source::MusicBrainz,
             media_type: MediaType::Music,
             title: self.title.clone(),
             subtitle: self.artist(),
@@ -468,7 +465,7 @@ mod tests {
         assert_eq!(
             found,
             Found {
-                source: "musicbrainz",
+                source: Source::MusicBrainz,
                 media_type: MediaType::Music,
                 title: Some("Vertigo 2005 // Live From Chicago".into()),
                 subtitle: Some("U2".into()),
