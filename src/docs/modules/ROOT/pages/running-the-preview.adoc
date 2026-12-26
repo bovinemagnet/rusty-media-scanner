@@ -72,7 +72,7 @@ The window opens with 10,000 synthetic items.
 == Viewing an imported library
 
 The window can also show a real library.
-From the window you can <<import,import a MyMediaScanner backup>>, add an item by hand, edit an item, rate an item, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
+From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand, edit an item, rate an item, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
 
 Start the app with a data folder:
 
@@ -227,6 +227,7 @@ A notice above the list says which, and has a "Dismiss" button:
 In this mode the window shows the items you own, as MyMediaScanner's collection does. Wishlist items and deleted items are not shown. These are absent: the demo label, the stress-test button, and the demo artwork. The "Add item" button is there, but it opens the library's own form (see below).
 The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…" and "Backup…" buttons. The demo has no delete, Trash, covers, import or backup.
 
+* The "Scan" button at the top of the sidebar opens the <<scan,Scan screen>>.
 * The library is loaded once, in the background.
 * Search works as MyMediaScanner's collection search does. The search box hint is "Search collection…".
 ** Text of two or more characters uses the library's full-text index. It searches title, Artist / Director, description, publisher and genres, but not the barcode.
@@ -243,7 +244,7 @@ The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…"
 ** kbd:[Esc] or "Cancel" closes the form without saving. Clicking outside the form does not close it.
 ** Only the fields you changed are written, and the change is logged for sync. Saving with no change writes nothing.
 ** An added item clears the search and the filters, and is selected. An edited item stays selected, unless it no longer matches the search or the filters.
-** An item added by hand gets a made-up barcode that starts with `MANUAL-`, as in MyMediaScanner.
+** An item added by hand gets a made-up barcode that starts with `MANUAL-`, as in MyMediaScanner. An item added after a <<scan,scan>> keeps the scanned barcode.
 ** The form also has a "Your review" box after Description. MyMediaScanner shows a review but has no way to write one, so this is a deliberate difference.
 ** Not there yet: looking items up online.
 * *Detail panel:* under the title, creator and type, the panel shows what MyMediaScanner's does. Empty values are left out.
@@ -265,12 +266,48 @@ The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…"
 ** A restored item is back in the collection and in search, and is logged for sync as an update with the whole row, as MyMediaScanner does.
 ** "Done" or kbd:[Esc] closes Trash.
 * *Failures:* if a change cannot be saved, the window says so ("The item couldn't be deleted: …", or "…restored: …") and nothing changes. The message appears above the results, with a "Dismiss" button, and in Trash while it is open. The failure is also written to the log, as described in <<The log>>, but without the full message.
-* The help dialog says: "You can add, edit, rate and delete items, and restore deleted ones from Trash. Import and Backup are in the sidebar."
+* The help dialog says: "You can add, edit, rate and delete items, and restore deleted ones from Trash. Scan, Import and Backup are in the sidebar."
 It says this only while a library is open; on a first run or for a refused library it says "No library is open. The window says how to begin, or what went wrong."
 * "Artist / Director" is MyMediaScanner's subtitle field.
 * A stored media type that the app does not know, such as the legacy `dvd`, is shown as Unknown.
 * If the library cannot be opened, the window shows the reason as an alert and the status bar says "Library unavailable".
 Demo rows are never shown in its place.
+
+[#scan]
+=== Scanning a barcode
+
+In an open library, press "Scan" at the top of the sidebar.
+The demo, the welcome screen and a library that couldn't be opened have no "Scan" button.
+
+The Scan screen takes the place of the search, the results and the detail panel.
+It has one field. Scan with a USB scanner, or type a barcode, ISBN or IMDb ID and press kbd:[Enter].
+A USB scanner works as a keyboard that types the code and presses kbd:[Enter].
+This has not yet been tried with a real scanner.
+After each code the field is emptied and keeps the focus, ready for the next one.
+Clicking a button with the mouse doesn't take the focus from the field.
+
+The screen says that the code is in your collection, is only on your wishlist, or isn't in your collection.
+It lists the matching items with their type and year, and marks wishlist items.
+Items in Trash don't count.
+
+* Upper and lower case, spaces, dashes and leading zeroes don't matter when codes are compared.
+* The same code sent again within 300 ms is ignored.
+* The field takes digits of any length, an ISBN-10 or an IMDb ID. Anything else is refused with a message.
+* If the last digit of an EAN-13, UPC-A or ISBN doesn't fit the others, a warning says so. It doesn't stop you adding the item.
+* kbd:[Esc] empties the field.
+* A sidebar category, kbd:[⌘+F] or kbd:[Ctrl+F] leaves the Scan screen.
+
+Nothing is looked up on the internet yet.
+
+Press "Add by hand", or "Add anyway" if an item matched, to open the form with the barcode.
+An 11-digit UPC gets a leading zero.
+No form opened on the Scan screen saves on kbd:[Enter] in a box, because a scan would otherwise save it.
+This includes the form that "Add item" in the header opens there.
+Press "Save to collection". The Scan screen then says that the code is in your collection, and the field is ready again.
+A button reached with kbd:[Tab] has the focus, and kbd:[Enter] presses it, including one sent by a scanner.
+
+WARNING: A scan made while another box has the focus is typed into that box.
+In the "Add item by hand" and "Edit item" forms opened from the collection, the scanner's kbd:[Enter] in a one-line box then saves the form.
 
 [#covers]
 == Covers
@@ -359,10 +396,11 @@ The log records:
 * the start: the version, operating system, architecture and whether a library was given;
 * a library opening, with the number of items and of Trash items;
 * each item added or edited, each delete and each restore, by item ID;
+* each barcode search, with how many items were found, never the barcode;
 * each import, with the backup's schema and counts only;
 * each backup saved and each backup restored, with counts only;
 * each backup cancelled;
-* failures to open, read, search, add, edit, delete, restore, import or back up;
+* failures to open, read, search, look for a barcode, add, edit, delete, restore, import or back up;
 * where a panic happened (file and line);
 * settings that couldn't be read or saved;
 * that a cover couldn't be loaded or kept, never which one;
@@ -388,13 +426,19 @@ The app's own lines about covers never name an address.
 |Key |Action
 
 |kbd:[⌘+F]
-|Focus the search box.
+|Focus the search box. On the Scan screen, it goes back to the collection first.
 
 |kbd:[F1]
 |Open the help dialog.
 
 |kbd:[⌘+Q]
 |Quit. It works from dialogs too.
+
+|kbd:[Enter] (in the Scan field)
+|Look for the code in the library.
+
+|kbd:[Esc] (in the Scan field)
+|Empty the field.
 
 |kbd:[Down] (from the search box)
 |Move into the results.
@@ -427,7 +471,7 @@ The app's own lines about covers never name an address.
 |Move between the fields and buttons. In a library's description box, it leaves the box.
 
 |kbd:[Enter] (in the add-item dialog)
-|Add the item, or show what needs correcting. In a library's form it saves from a one-line box and presses a focused button; in the description it starts a new line.
+|Add the item, or show what needs correcting. In a library's form it saves from a one-line box and presses a focused button; in the description it starts a new line. In a form opened on the Scan screen, kbd:[Enter] in a box does not save.
 
 |kbd:[Esc]
 |Close the help dialog, the add-item or edit form, the Covers dialog, the Backup & restore dialog, or the import or restore dialog.

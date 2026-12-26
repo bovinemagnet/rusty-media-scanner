@@ -67,7 +67,9 @@ Implement the Flutter-to-Rust/GPUI port described in `docs/PRD.md` and `docs/IMP
 5. P0.4: the automatable spikes are done (decision record 0003, `spikes/`). The folder grant and camera checks passed (2026-12-18). The owner ran the unplug check (2026-12-19). The packaged keychain is deferred to Phase 9 (see the exit checklist).
 6. Keep the Antora docs in `src/docs` up to date with each change. They build with `./gradlew antora` (output in `build/site`; Gradle is used only for the docs). The README's build and test instructions are now in the developer module, so the README can be trimmed to point at them.
 7. ~~Move `actions/checkout` and `actions/cache` off Node 20~~ (done 2026-12-19: `checkout@v7` and `cache@v6`; each release's `action.yml` declares `node24`).
-8. Phase 3: the plan and its slices are proposed in [record 0006](docs/decisions/0006-phase-3-acquisition.md). Slice 1 (scanning, offline) needs no decision first; the owner's six questions are listed there.
+8. Phase 3: the plan and its slices are proposed in [record 0006](docs/decisions/0006-phase-3-acquisition.md). The owner's six questions are listed there.
+   - **Slice 1 (scanning, offline) is built (2026-12-26, branch `phase3/scan-offline`, stacked on the plan):** a Scan screen for typing or a USB scanner, the search for the barcode in the library, and adding by hand with the barcode kept. A real USB scanner and VoiceOver on this screen haven't been tried.
+   - **Next: slice 2 (music lookup).** Questions 1 and 2 come first; until they are answered, only what works on saved answers (reading and ranking) can be built, and no live request is made.
 
 ## Phase 0 exit checklist (closed 2026-12-19)
 

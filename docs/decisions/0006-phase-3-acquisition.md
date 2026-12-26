@@ -6,7 +6,7 @@ Status: **proposed**. Date: 2026-12-26. Author: Paul Snow.
 
 Phase 3 (P3.1–P3.5 in the [implementation plan](../IMPLEMENTATION_PLAN.md)) lets a user scan or type a barcode, look it up, check what was found, and save it, one item at a time or in a batch. It covers F04 and F06, and the first part of F05.
 
-This record is a plan. Nothing in it is built yet. It was written from MyMediaScanner's source at the audited commit (`456c25d`), read only.
+This record is a plan; [Built](#built) says how far it has got. It was written from MyMediaScanner's source at the audited commit (`456c25d`), read only.
 
 What Phase 3 starts from:
 - `scanner_domain::barcode` already has MyMediaScanner's normalisation, cache key and type detection.
@@ -88,6 +88,28 @@ One pull request each, tests first. Each leaves the app usable.
 | 11. Evidence | The real-window checks, a small live test run by hand, the exit gate's table and the list of what is missing | The exit gate |
 
 TVDB, IGDB, TheAudioDB and fanart.tv are Phase 5; the camera is Phase 7; saving to TMDB is Phase 6. Until Phase 5, a game barcode gives only what UPCitemdb knows.
+
+## Built
+
+### Slice 1: scan, offline (2026-12-26)
+
+Choices made while building it:
+
+1. **Scan is a screen in the collection's place, not a dialog.** The forms open over it as dialogs, and the batch queue will need the room. Only an open library has it.
+2. **The field has the focus after every answer,** and after the form it opens. A scanner is a keyboard: if a button had the focus, the next scan's Enter would press it. A click on another button of the window doesn't take the focus from the field; Tab does, and then the button keeps it, as keyboard users expect. Nothing listens for a scan anywhere else, so a scan with the focus elsewhere is only typing.
+3. **On the Scan screen, Enter doesn't save a form;** only its button does. The next scan would otherwise type into the title and save it. Over the collection, Enter still saves the Add and Edit forms, so a scan made into one of those saves its digits as text. That is how they already worked, and it is left as it is.
+4. **The field takes anything, and what it was given is checked on Enter.** MyMediaScanner drops every character but digits, X and T, so a web address with digits in it becomes a barcode. Here it is refused, and shown. Digits of any length are taken, as there, because EAN-8 and others have no type name.
+5. **A check digit that doesn't fit gives a warning,** for EAN-13, UPC-A and ISBNs, and doesn't stop anything. MyMediaScanner doesn't check it. An 8-digit code isn't checked, because EAN-8 and UPC-E can't be told apart by length.
+6. **One rule for the same barcode:** upper or lower case, dashes, spaces and leading zeroes don't matter. It is MyMediaScanner's rule inside a batch, used everywhere here. So an 11-digit scan, a UPC-A and the same code sent as an EAN-13 match. An ISBN-10 and its ISBN-13 don't.
+7. **The wishlist is searched too, and named; Trash isn't.** MyMediaScanner's search finds both kinds of live item but doesn't say which.
+8. **What is stored:** the normalised barcode, and MyMediaScanner's name for its type (`upcA`, `isbn13` and so on).
+9. **The log says that a barcode was looked for and how many items have it,** never the barcode.
+
+The search reads every live item, so that the rule is in one place (`scanner_domain::barcode::is_same`) and not also in SQL. On 100,000 items it took 36–38 ms in a release build on an M4 Pro (77–84 ms while SQLite sorted them first), on the background thread.
+
+Shown by three domain tests of the rules and one of the stored names, two storage tests, 15 UI tests (among them scans into both open forms, a repeat at 299 ms and at 300 ms, a swapped library, and the keyboard alone at 160% in an 800 × 500 window) and `check_scan` in the real window. Fifteen mutations of the rules were each caught. The real-window script's other steps passed too, but for the window's place, which can't be checked while the display is asleep, as it was.
+
+**Not tried:** a real USB scanner (question 6), and VoiceOver on this screen.
 
 ## For the owner to decide
 
