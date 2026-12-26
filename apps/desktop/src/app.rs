@@ -5892,14 +5892,16 @@ mod tests {
         let (handle, app) = mount_source(cx, Source::Library(data.clone()));
         cx.run_until_parked();
         turn(cx, handle, |window, cx| {
-            window.click("search", cx);
+            // The selected item is scrolled out of view.
             app.update(cx, |app, cx| {
-                app.table
-                    .update(cx, |table, cx| table.set_selected_row(200, cx))
+                app.table.update(cx, |table, cx| {
+                    table.set_selected_row(200, cx);
+                    table.scroll_to_row(0, cx);
+                })
             });
-            window.press("down", cx);
+            window.render_frame(cx);
         });
-        turn(cx, handle, |window, cx| window.press("up", cx));
+        turn(cx, handle, |_, _| {});
         let seen = |cx: &mut TestAppContext| {
             cx.update(|cx| app.read(cx).table.read(cx).visible_range().rows().clone())
         };
@@ -5923,7 +5925,7 @@ mod tests {
             let said = "Delete “A”? No item has it.";
             assert_eq!(window.find("tag-question").label(), Some(said));
         });
-        assert!(before.contains(&200), "{before:?}");
+        assert!(!before.contains(&200), "{before:?}");
         assert_eq!(seen(cx), before);
     }
 
