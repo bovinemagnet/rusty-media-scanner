@@ -19,7 +19,7 @@ use scanner_storage::{
 };
 
 use super::CatalogueApp;
-use crate::collection_table::{CollectionRows, Source};
+use crate::collection_table::{CollectionRows, Source, TagChange};
 use crate::covers::{self, Failure, Fetch};
 use crate::import::{self, Kind};
 use crate::remembered::Remembered;
@@ -413,7 +413,7 @@ impl Run {
 
     async fn search(&mut self, cx: &mut AsyncApp) -> String {
         type Change = fn(&mut CatalogueApp, &mut Window, &mut Context<CatalogueApp>);
-        let changes: [(&str, Change); 11] = [
+        let changes: [(&str, Change); 13] = [
             ("one letter", |app, w, cx| app.type_text("h", w, cx)),
             ("two letters", |app, w, cx| app.type_text("ha", w, cx)),
             ("a word", |app, w, cx| app.type_text("harbour", w, cx)),
@@ -428,6 +428,14 @@ impl Run {
                 app.filter(Some(MediaType::Film), window, cx)
             }),
             ("all types", |app, window, cx| app.filter(None, window, cx)),
+            ("a tag", |app, _, cx| {
+                app.change_facets(cx, |facets| {
+                    facets.tags.insert("measure-tag-1".into());
+                })
+            }),
+            ("any tag", |app, _, cx| {
+                app.change_facets(cx, |facets| facets.tags.clear())
+            }),
             ("by title", |app, _, cx| app.sort(SortField::Title, cx)),
         ];
         let mut report = String::from(r#","results":{"#);
@@ -465,6 +473,25 @@ impl Run {
             self.time(&|app, w, cx| app.type_text("", w, cx), cx).await;
         }
         list(&mut report, "typed_us", last.into_iter());
+        // A changed tag is written, and then the library is read again.
+        let mut tagged = Vec::new();
+        for on in [true, false].repeat(5) {
+            let switch = move |app: &mut CatalogueApp, _: &mut Window, cx: &mut Context<_>| {
+                app.table.update(cx, |table, cx| {
+                    let data = table.delegate_mut();
+                    let item = data.items[0].id.clone();
+                    let tag = "measure-tag-0".to_string();
+                    let change = if on {
+                        TagChange::Assign { tag, item }
+                    } else {
+                        TagChange::Remove { tag, item }
+                    };
+                    data.change_tag(change, cx).detach();
+                });
+            };
+            tagged.push(self.time(&switch, cx).await);
+        }
+        list(&mut report, "tagged_us", tagged.into_iter());
         report
     }
 

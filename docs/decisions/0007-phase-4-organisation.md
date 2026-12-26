@@ -97,7 +97,7 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 
 **Not tried:** VoiceOver on the new lines, and a library that was used for years.
 
-### Slice 2: tags (2026-12-27, without the filter)
+### Slice 2: tags (2026-12-27)
 
 "Tags" in the detail panel opens a dialog with every tag. A click puts one on the item or takes it off; a new one is typed; each can be renamed, or deleted after a question. Each change is saved at once and logged as MyMediaScanner logs it.
 
@@ -112,7 +112,17 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 
 **Not tried:** VoiceOver in the dialog.
 
-**Still to come:** the filter by tag, with N02 to N05 measured again.
+#### The filter by tag
+
+"More filters" has the tags below the genres, if there are any. An item matches if it has any of the chosen ones, as for genres. MyMediaScanner can't filter by tag.
+
+- The collection is read with each item's tag IDs, in one query for all items, so filtering stays in memory (record 0005 item 19). The filter holds IDs: a renamed tag still filters.
+- A chosen tag that is deleted stops filtering when the library is read again. Otherwise the list could be empty with nothing left to switch off.
+- An item that loses the tag being filtered by leaves the list, and the selection goes with it. The Tags dialog stays on that item, so the tag can be put back.
+
+**Shown by** tests at each level: the rule, the reading, and the window with a tag renamed, taken off and deleted while it filters.
+
+**To be measured** before this is merged: N02 to N05, with a library that has tags. `make_library.rs` gives three items of four a tag, and `measure.py` also times the filter and a changed tag. On 100,000 items, without a window, reading all the tags takes about 77 ms and the dialog's list about 320 ms, which is in the background.
 
 ## For the owner to decide
 
