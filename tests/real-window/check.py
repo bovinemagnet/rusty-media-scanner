@@ -225,6 +225,53 @@ REOPENED_STEPS = [
 ]
 
 
+# The Scan screen, worked as a USB scanner would: keys and Enter, one code after another.
+SCAN_STEPS = [
+    ("wait 1500", None),
+    ("click id:open-scan", None),
+    ("wait 300", None),
+    ("find id:scan-field", {"role": "textinput", "label": "Barcode, ISBN or IMDb ID", "focused": True}),
+    # An 11-digit scan of an album stored with 12, sent twice.
+    ("type 12345678905", None),
+    ("key enter", None),
+    ("key enter", None),
+    ("wait 400", None),
+    ("find id:scan-answer", {"role": "status", "label": "012345678905 is in your collection."}),
+    ("find id:scan-field", {"value": "", "focused": True}),
+    ("screenshot {shots}/scan-found.png", None),
+    ("type not a barcode", None),
+    ("key enter", None),
+    ("wait 300", None),
+    ("find id:scan-answer", {"role": "alert", "label": "“not a barcode” isn't a barcode, an ISBN or an IMDb ID."}),
+    ("type 0000000000024", None),
+    ("key enter", None),
+    ("wait 400", None),
+    ("find id:scan-answer", {"label": "0000000000024 isn't in your collection."}),
+    ("find id:scan-field", {"value": "", "focused": True}),
+    ("screenshot {shots}/scan-new.png", None),
+    ("click id:scan-add", None),
+    ("wait 600", None),
+    ("find id:form-barcode", {"value": "Barcode 0000000000024"}),
+    ("type Scanned", None),
+    ("key enter", None),
+    ("wait 600", None),
+    ("find id:form-title", {"value": "Scanned", "focused": True}),
+    ("screenshot {shots}/scan-form.png", None),
+    ("click id:form-save", None),
+    ("wait 1200", None),
+    ("find id:form-title", {"visible": None}),
+    ("find id:scan-answer", {"label": "0000000000024 is in your collection."}),
+    ("find id:scan-field", {"value": "", "focused": True}),
+    ("find id:collection-status", {"label": "7 items"}),
+    ("click id:filter-all", None),
+    ("wait 400", None),
+    ("find id:scan-field", {"visible": None}),
+    ("find id:table", {"focused": True}),
+    ("find id:detail-title", {"value": "Scanned"}),
+    ("quit", None),
+]
+
+
 FIRST_RUN_STEPS = [
     ("wait 800", None),
     ("find id:welcome-title", {"value": "Welcome to Rusty Media Scanner"}),
@@ -492,6 +539,27 @@ def check_library():
         return first + second, failures + reopened
 
 
+def check_scan():
+    """Scans into a temporary library, and checks what was stored for the item added from a scan."""
+    with tempfile.TemporaryDirectory() as folder:
+        backup, data = Path(folder) / "backup.sqlite", Path(folder) / "data"
+        shutil.copy(ROOT / "tests/fixtures/flutter-schema-26-populated/snapshot.sqlite", backup)
+        data.mkdir()
+        storage = ["cargo", "run", "--locked", "-q", "-p", "scanner-storage", "--bin", "rms-storage", "--"]
+        subprocess.run([*storage, "--data-dir", str(data), "import", str(backup)], cwd=ROOT, check=True, capture_output=True)
+        steps, failures = drive(SCAN_STEPS, "--data-dir", str(data))
+        db = sqlite3.connect(data / "library.sqlite")
+        stored = db.execute("SELECT title, barcode, barcode_type FROM media_items ORDER BY rowid DESC LIMIT 1").fetchall()
+        db.close()
+        if stored != [("Scanned", "0000000000024", "ean13")]:
+            failures.append(f"the scanned item is stored as {stored}")
+        text = (data / "logs" / "rusty-media-scanner.log").read_text()
+        if (searches := text.count("a barcode was looked for")) != 3:
+            failures.append(f"expected 3 searches, for two scans and the item saved, got {searches}")
+        failures += [f"the log holds {code!r}" for code in ("12345678905", "0000000000024", "Scanned") if code in text]
+        return steps, failures
+
+
 def check_first_run():
     """A plain launch with HOME in a temporary folder: the default library is made only when asked."""
     with tempfile.TemporaryDirectory() as home:
@@ -743,7 +811,7 @@ def main():
     # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
     # computer would make them unreliable.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_quitting]))
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_scan, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_quitting]))
     failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))

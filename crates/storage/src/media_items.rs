@@ -1,6 +1,7 @@
 //! Media item repository: each mutation and its `sync_log` entry commit together.
 
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
+use scanner_domain::barcode;
 use scanner_domain::catalogue::{MediaSummary, MediaType, one_decimal};
 
 use crate::sync_log::{Entity, Operation, logged_change};
@@ -63,6 +64,15 @@ pub struct MediaItemRow {
     pub updated_at: i64,
 }
 
+/// A live item that has the barcode that was looked for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BarcodeMatch {
+    pub title: String,
+    pub media_type: String,
+    pub year: Option<i64>,
+    pub wishlist: bool,
+}
+
 /// Adds an owned item with a new UUID v7 and logs the insert, in one transaction. It is acquired now,
 /// as in MyMediaScanner's `SaveMediaItemUseCase`.
 pub fn add(conn: &mut Connection, item: &NewMediaItem, now_ms: i64) -> rusqlite::Result<String> {
@@ -82,10 +92,27 @@ pub fn add_by_hand(
     item: &ItemMetadata,
     now_ms: i64,
 ) -> rusqlite::Result<String> {
+    let barcode = format!("MANUAL-{}", uuid::Uuid::now_v7());
+    add(conn, &new_item(item, barcode, "MANUAL"), now_ms)
+}
+
+/// Adds an item the user filled in for a barcode that was typed or scanned.
+pub fn add_scanned(
+    conn: &mut Connection,
+    item: &ItemMetadata,
+    barcode: &str,
+    now_ms: i64,
+) -> rusqlite::Result<String> {
+    let barcode = barcode::canonicalise(barcode);
+    let barcode_type = barcode::detect(&barcode).name();
+    add(conn, &new_item(item, barcode, barcode_type), now_ms)
+}
+
+fn new_item(item: &ItemMetadata, barcode: String, barcode_type: &str) -> NewMediaItem {
     let item = item.clone();
-    let item = NewMediaItem {
-        barcode: format!("MANUAL-{}", uuid::Uuid::now_v7()),
-        barcode_type: "MANUAL".into(),
+    NewMediaItem {
+        barcode,
+        barcode_type: barcode_type.into(),
         media_type: item.media_type,
         title: item.title,
         subtitle: item.subtitle,
@@ -95,8 +122,7 @@ pub fn add_by_hand(
         format: item.format,
         resolution: item.resolution,
         review: item.review,
-    };
-    add(conn, &item, now_ms)
+    }
 }
 
 /// A live item's form fields, or `None` if there is no such item.
@@ -376,6 +402,29 @@ pub fn trash(conn: &Connection) -> rusqlite::Result<Vec<MediaItemRow>> {
     ))?
     .query_map([], row)?
     .collect()
+}
+
+/// Live items with this barcode, the wishlist included, by title. Compared here and not in SQL, so
+/// that there is one rule for what is the same barcode.
+pub fn with_barcode(conn: &Connection, barcode: &str) -> rusqlite::Result<Vec<BarcodeMatch>> {
+    let mut items = conn.prepare(
+        "SELECT barcode, title, media_type, year, ownership_status IS 'wishlist' FROM media_items
+         WHERE deleted = 0",
+    )?;
+    let mut rows = items.query([])?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        if barcode::is_same(barcode, &row.get::<_, String>(0)?) {
+            found.push(BarcodeMatch {
+                title: row.get(1)?,
+                media_type: row.get(2)?,
+                year: row.get(3)?,
+                wishlist: row.get(4)?,
+            });
+        }
+    }
+    found.sort_by(|a, b| a.title.cmp(&b.title));
+    Ok(found)
 }
 
 /// MyMediaScanner's FTS5 query (`_buildFtsQuery`): every word quoted, so punctuation in user input
