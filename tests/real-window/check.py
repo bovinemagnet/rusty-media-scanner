@@ -269,6 +269,26 @@ BATCH_AGAIN_STEPS = [
     ("find id:batch-item-0", {"label": "Made-up Book · A Writer · 1979 · A Press · 9780141036137 · Ready to save"}),
     ("find id:batch-item-2", {"label": "0000000000024 · Not looked up"}),
     ("find id:batch-undo", {"disabled": True}),
+    ("find id:batch-save", {"label": "Save 1 item"}),
+    ("click id:batch-save", None),
+    ("wait 1500", None),
+    ("find id:batch-saved", {"role": "status", "label": "1 item was saved to your collection."}),
+    ("find id:batch-status", {"label": "3 in the batch: 1 duplicate, 1 without details, 1 saved."}),
+    ("find id:scan-field", {"focused": True}),
+    ("screenshot {shots}/batch-saved.png", None),
+    ("click id:batch-discard", None),
+    ("wait 400", None),
+    ("find id:batch-discard-question", {"role": "alert", "label": "Discard this batch? The 2 items that aren't saved can't be brought back."}),
+    ("click id:batch-discard-yes", None),
+    ("wait 800", None),
+    ("find id:batch-status", {"label": "Nothing is in the batch yet."}),
+    ("click id:batch-history", None),
+    ("wait 800", None),
+    ("click id:past-0", None),
+    ("wait 400", None),
+    ("find id:past-item-0", {"label": "Made-up Book · A Writer · 1979 · A Press · 9780141036137 · Saved"}),
+    ("find id:past-item-1", {"label": "5012345678900 · Duplicate"}),
+    ("screenshot {shots}/batch-history.png", None),
     ("quit", None),
 ]
 
@@ -694,17 +714,21 @@ def check_scan():
 
 
 def check_batch():
-    """Scans a batch, leaves it, and goes on with it in a second run."""
+    """Scans a batch, leaves it, and in a second run saves what is ready and discards the rest."""
     with tempfile.TemporaryDirectory() as folder:
         data = scan_library(folder)
         first, failures = drive(BATCH_STEPS, "--data-dir", str(data))
         second, more = drive(BATCH_AGAIN_STEPS, "--data-dir", str(data))
         db = sqlite3.connect(data / "library.sqlite")
-        stored = db.execute("SELECT barcode, batch_queue_items.status, sort_order FROM batch_queue_items JOIN batch_sessions "
-                            "ON session_id = batch_sessions.id WHERE batch_sessions.status = 'active' ORDER BY sort_order").fetchall()
+        stored = db.execute("SELECT barcode, batch_queue_items.status, batch_sessions.status FROM batch_queue_items JOIN batch_sessions "
+                            "ON session_id = batch_sessions.id WHERE batch_sessions.id != 'bs-done' ORDER BY sort_order").fetchall()
+        saved = db.execute("SELECT title, ownership_status, (SELECT count(*) FROM sync_log WHERE entity_id = media_items.id) "
+                           "FROM media_items WHERE barcode = '9780141036137'").fetchall()
         db.close()
-        if stored != [("9780141036137", "confirmed", 0), ("5012345678900", "duplicate", 1), ("0000000000024", "notFound", 2)]:
+        if stored != [("9780141036137", "saved", "discarded"), ("5012345678900", "duplicate", "discarded"), ("0000000000024", "notFound", "discarded")]:
             failures.append(f"the batch is stored as {stored}")
+        if saved != [("Made-up Book", "owned", 1)]:
+            failures.append(f"the item of the batch was saved as {saved}")
         text = (data / "logs" / "rusty-media-scanner.log").read_text()
         failures += [f"the log holds {code!r}" for code in ("9780141036137", "5012345678900", "0000000000024", "Made-up") if code in text]
         return first + second, failures + more

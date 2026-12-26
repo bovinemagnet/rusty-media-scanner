@@ -11726,6 +11726,13 @@ mod tests {
             stored(&data, BATCH),
             ["1111 saved, 2222 confirmed, 3333 confirmed"]
         );
+        // The next try saves none.
+        turn(cx, handle, |window, cx| window.click("batch-save", cx));
+        let said = said_of_saving(cx, handle);
+        assert!(
+            said.ends_with(" Nothing was saved to your collection."),
+            "{said}"
+        );
         // As the window closes, it stays to say so.
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -11768,6 +11775,94 @@ mod tests {
             );
             assert_eq!(batch(cx, handle).len(), 3);
         }
+    }
+
+    #[gpui_kit::test]
+    fn two_presses_save_a_batch_once(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        ready_batch(&data, &["1111", "2222"]);
+        let (handle, app) = scanning(cx, &data);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("batch-save", cx);
+            // Before the button has gone.
+            let batch = app.read(cx).scan.read(cx).batch.clone();
+            batch.update(cx, |batch, cx| batch.save_all(window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            said_of_saving(cx, handle),
+            "2 items were saved to your collection."
+        );
+        assert_eq!(stored(&data, FROM_BATCH), ["1111 owned 1, 2222 owned 1"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_save_stops_and_says_so_if_the_batch_cannot_be_stored(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        ready_batch(&data, &["1111", "2222", "3333"]);
+        in_library(
+            &data,
+            "CREATE TRIGGER no BEFORE INSERT ON batch_queue_items BEGIN SELECT raise(ABORT, 'no room'); END",
+        );
+        let (handle, app) = scanning(cx, &data);
+        let loads = cx.update(|cx| app.read(cx).table.read(cx).delegate().loads());
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("batch-save", cx);
+        })
+        .unwrap();
+        tick_until(cx, handle, "Saving 1 of 3…");
+        scan(cx, handle, "4006381333931");
+        assert_eq!(
+            said_of_saving(cx, handle),
+            "Stopped: 1 of 3 items was saved to your collection."
+        );
+        turn(cx, handle, |window, cx| {
+            assert!(label(window, "batch-error").unwrap().contains("no room"));
+            assert!(window.try_find("batch-saving").is_none());
+            let table = app.read(cx).table.read(cx);
+            assert_eq!(
+                table.delegate().loads(),
+                loads + 1,
+                "the saved one is shown"
+            );
+        });
+        assert_eq!(stored(&data, FROM_BATCH), ["1111 owned 1"]);
+        assert_eq!(
+            batch(cx, handle).len(),
+            4,
+            "the scan is still on the screen"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_batch_that_was_all_saved_is_ended_at_the_next_start(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        ready_batch(&data, &["1111"]);
+        in_library(
+            &data,
+            "UPDATE batch_queue_items SET status = 'saved' WHERE id = 'r0'",
+        );
+        let (handle, _) = scanning(cx, &data);
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                window.find("batch-mode").checked(),
+                Some(false),
+                "no work is left"
+            );
+        });
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT status FROM batch_sessions WHERE id = 'bs-active'"
+            ),
+            ["completed"]
+        );
     }
 
     #[gpui_kit::test]

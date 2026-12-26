@@ -344,6 +344,13 @@ mod tests {
         while queue.redo() {}
         let now: Vec<_> = queue.items().iter().map(|i| (&*i.id, i.status)).collect();
         assert_eq!(now, [("a", Status::Saved), ("b", Status::Confirmed)]);
+        // Nor by doing again what was undone before it was saved.
+        queue.remove("b");
+        queue.undo();
+        queue.saved("b");
+        assert!(!queue.redo());
+        assert!(queue.is_done());
+        assert_eq!(queue.items().len(), 2);
     }
 
     #[test]

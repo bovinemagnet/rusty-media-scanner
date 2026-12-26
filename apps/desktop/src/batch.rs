@@ -101,13 +101,19 @@ impl Save {
     fn said(&self) -> String {
         let failed = self.failed.as_ref().map(|failed| format!("{failed} "));
         let is_cut = self.is_stopped && self.tried < self.total && self.failed.is_none();
-        let of = if self.saved == self.total {
-            String::new()
-        } else {
-            format!("of {} ", self.total)
-        };
         let s = if self.total == 1 { "" } else { "s" };
-        let were = if self.saved == 1 { "was" } else { "were" };
+        let items = match self.saved {
+            0 => "Nothing was".into(),
+            saved => format!(
+                "{saved} {}item{s} {}",
+                if saved == self.total {
+                    String::new()
+                } else {
+                    format!("of {} ", self.total)
+                },
+                if saved == 1 { "was" } else { "were" }
+            ),
+        };
         let place = if self.wishlist {
             "wishlist"
         } else {
@@ -121,10 +127,9 @@ impl Save {
             ),
         };
         format!(
-            "{}{}{} {of}item{s} {were} saved to your {place}.{there}",
+            "{}{}{items} saved to your {place}.{there}",
             failed.unwrap_or_default(),
             if is_cut { "Stopped: " } else { "" },
-            self.saved,
         )
     }
 }
@@ -265,9 +270,10 @@ impl Batch {
                 batch.reading = None;
                 match read {
                     Ok(items) => {
+                        let queue = Queue::new(items);
                         // Work that was left is shown.
-                        batch.is_on |= !items.is_empty();
-                        batch.queue = Some(Queue::new(items));
+                        batch.is_on |= !queue.items().is_empty() && !queue.is_done();
+                        batch.queue = Some(queue);
                         batch.show();
                         for barcode in std::mem::take(&mut batch.early) {
                             batch.scan(&barcode, cx);
@@ -288,7 +294,7 @@ impl Batch {
 
     /// Whether something is still to be written.
     pub fn is_storing(&self) -> bool {
-        self.storing.is_some() || self.save.is_some()
+        self.storing.is_some()
     }
 
     /// Saves no more items than the one that is being saved.
@@ -556,7 +562,7 @@ impl Batch {
         act: impl FnOnce(&mut Queue) -> bool,
     ) {
         window.focus(&self.field, cx);
-        if self.save.is_some() || !self.queue.as_mut().is_some_and(act) {
+        if !self.queue.as_mut().is_some_and(act) {
             return;
         }
         self.saved = None;
@@ -668,13 +674,11 @@ impl Batch {
             let _ = this.update(cx, |batch, cx| {
                 batch.storing = None;
                 batch.failure = stored.err();
-                if batch.failure.is_some() && !batch.is_changed && batch.discarded.is_none() {
-                    // Nothing goes on from a batch that isn't stored.
-                    batch.save = None;
-                    batch.settle(cx);
-                } else {
-                    batch.go_on(cx);
+                if batch.failure.is_some() {
+                    // No more is saved from a batch that isn't stored.
+                    batch.stop_saving();
                 }
+                batch.go_on(cx);
                 cx.notify();
             });
         }));
@@ -686,7 +690,7 @@ impl Batch {
     }
 
     /// Saves all that is ready, one after another.
-    fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.field, cx);
         let left: VecDeque<_> = self.ready().map(|item| item.id.clone()).collect();
         if self.save.is_some() || left.is_empty() {
@@ -804,7 +808,6 @@ impl Batch {
                     let next = items.filter(|item| !ended.contains(&item.id));
                     batch.queue = Some(Queue::new(next.cloned().collect()));
                     batch.lookups.retain(|id, _| !ended.contains(id));
-                    batch.kept.clear();
                     batch.at_most = AT_ONCE;
                     batch.show();
                     if let Some(history) = &batch.history {
