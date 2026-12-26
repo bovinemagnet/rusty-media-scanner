@@ -182,6 +182,7 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 
 | Clause | Evidence | State |
 | --- | --- | --- |
+| Barcode and mapper fixtures | Barcodes: MyMediaScanner's cases for normalising and telling their type, and check digits (`scanner_domain::barcode`). Answers: made-up ones for each service, whose kept JSON is compared with MyMediaScanner's, key by key (`musicbrainz`, `open_library`, `upcitemdb`; `crates/storage/tests/batches.rs` and `barcode_cache.rs`) | Done; no answer was recorded from a real service |
 | Import | Phase 2's exit. A batch and kept answers from MyMediaScanner are read and go on here (slices 2 and 8) | Done |
 | Manual scan | Leading zeroes, double Enter, a late answer, a scan with the focus elsewhere, small windows and large text (slice 1); real window | Done |
 | USB scan | A scanner is a keyboard that ends with Enter, and the tests type as one does | **Open:** a real scanner, tried by the owner (question 6) |
@@ -205,7 +206,8 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 | Discogs, for music that MusicBrainz doesn't have | Slice 6, after question 3 |
 | Google Books, before Open Library | Slice 5, after question 7 |
 | A screen for the services' keys | Slice 5, after question 3 |
-| "Look up as", the kinds of media to look for, and its ISBN mode, which takes any barcode for a book's. Here the barcode's own shape decides | Not planned yet. It matters most once TMDB is there |
+| "Look up as", which switches CD, DVD/Blu-ray, TV, book and game on and off for a lookup, and its ISBN mode, which takes any barcode for a book's. Here the barcode's own shape decides | Not planned yet. It matters most once TMDB is there |
+| In a batch: filters (all, needs review, confirmed, saved), covers beside the items, and the share that was matched. Here the counts are one line of text | Not planned yet |
 | Games from IGDB, series from TVDB, and more details from TheAudioDB and fanart.tv | Phase 5 |
 | Saving to TMDB only, or to both, and its watchlist and favourites | Phase 6 |
 | The camera, and reading a cover's text | Phase 7 |

@@ -12919,6 +12919,9 @@ mod tests {
         press(cx, "secondary-z");
         assert_eq!(batch(cx, handle), ["4006381333931 · Not looked up"]);
         // Its keys aren't the same on every system.
+        #[cfg(target_os = "macos")]
+        press(cx, "secondary-shift-z");
+        #[cfg(not(target_os = "macos"))]
         cx.update_window(handle.into(), |_, window, cx| {
             window.dispatch_action(Box::new(gpui_kit::component::input::Redo), cx);
         })

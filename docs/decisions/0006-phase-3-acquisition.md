@@ -238,7 +238,7 @@ Choices made while building it:
 9. **What is written is what MyMediaScanner writes:** "Unknown" for a missing title, and the row's own barcode type.
 10. **The history is read-only,** twenty batches at a time. How many were saved is counted from the items, because MyMediaScanner calls some batches completed that weren't all saved (the committed snapshot has one). A status that this app doesn't know is shown as it is.
 
-MyMediaScanner can also save one row by itself; here only all that is ready is saved together. An item that nobody knows can still only be removed. To fill it in by hand, scan it with the batch switched off.
+MyMediaScanner can also save one row by itself; slice 11 added that here. An item that nobody knows can still only be removed. To fill it in by hand, scan it with the batch switched off.
 
 If the batch can't be stored during a save, the save stops after the item in hand and says how far it came.
 
@@ -295,7 +295,7 @@ Choices made while building it:
 
 The exit gate's table, and the list of what is missing, are in the [plan](../IMPLEMENTATION_PLAN.md), under Phase 3. Comparing the screens for it showed two gaps in the batch, which are closed:
 
-1. **Each item that is ready has its own "Save".** It goes where "Save to" says, and is written as in slice 9.
+1. **Each item that is ready has its own "Save".** It goes where "Save to" says, and is checked and written as in slice 9. A save under way isn't stored, so after a restart nothing is saved until it is asked for again.
 2. **Undo and Redo work with their usual keys and from the menu bar.** The scan field has the focus, so what is being typed there comes first; once it has nothing to take back, they are the batch's. They do nothing while a batch is being saved, as their buttons do.
 
 **Shown by** three window tests. Of seven deliberate faults, five were caught at once. One showed code that wasn't needed, because Kit already passes on what the field can't take back, and one a gap in a test.
