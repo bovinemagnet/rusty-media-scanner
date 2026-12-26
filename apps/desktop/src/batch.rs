@@ -9,31 +9,43 @@ use std::sync::{Arc, Weak};
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Selectable as _, Sizable as _, button::Button, h_flex,
-    label::Label, table::TableState, v_flex,
+    ActiveTheme, Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    label::Label,
+    table::TableState,
+    v_flex,
 };
 use gpui_kit::{
     Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement, Render, Role, StatefulInteractiveElement as _, Styled, Subscription, Task,
     Window, div, prelude::FluentBuilder as _,
 };
-use jiff::Timestamp;
+use jiff::{Timestamp, tz::TimeZone};
 use scanner_domain::{
     barcode,
     batch::{Item, Queue, Status},
     lookup::{self, Answer, Candidate, Source, Trouble},
 };
 use scanner_integrations::Services;
-use scanner_storage::{Database, batches};
+use scanner_storage::{
+    Database,
+    batches::{self, Past, Saving},
+};
 
-use crate::collection_table::CollectionRows;
+use crate::collection_table::{CollectionRows, local_time};
 use crate::scan::{Asking, candidate_line, found_line, line, log_answer, went_wrong};
 
 /// How many of the newest items are drawn, and how many more each time. Every one takes time in each
 /// frame: 500 take about 17 ms, and 50 about 2.
 const AT_ONCE: usize = 50;
 
-/// The batch isn't being written any more: it is stored, or it couldn't be.
+/// How many past batches are read at a time, as in MyMediaScanner.
+const PAST_AT_ONCE: usize = 20;
+/// The most items that are drawn of a past batch.
+const PAST_ITEMS: usize = 200;
+
+/// The batch isn't being written any more: it is stored and saved, or it couldn't be.
 pub struct Settled {
     pub failed: bool,
 }
@@ -62,10 +74,69 @@ struct Shown {
     id: String,
     barcode: String,
     status: Status,
+    title: Option<String>,
     /// What was found, in one line.
     found: Option<String>,
     is_twice: bool,
     offered: Option<(String, Vec<Candidate>)>,
+}
+
+/// Saving under way.
+struct Save {
+    left: VecDeque<String>,
+    total: usize,
+    /// How many were tried, the one being saved included.
+    tried: usize,
+    saved: usize,
+    /// How many the library has by now.
+    there: usize,
+    wishlist: bool,
+    is_stopped: bool,
+    /// Which one couldn't be saved, and why.
+    failed: Option<String>,
+}
+
+impl Save {
+    /// What came of it.
+    fn said(&self) -> String {
+        let failed = self.failed.as_ref().map(|failed| format!("{failed} "));
+        let is_cut = self.is_stopped && self.tried < self.total && self.failed.is_none();
+        let of = if self.saved == self.total {
+            String::new()
+        } else {
+            format!("of {} ", self.total)
+        };
+        let s = if self.total == 1 { "" } else { "s" };
+        let were = if self.saved == 1 { "was" } else { "were" };
+        let place = if self.wishlist {
+            "wishlist"
+        } else {
+            "collection"
+        };
+        let there = match self.there {
+            0 => String::new(),
+            1 => " 1 is in your library already. Press Keep to save it all the same.".into(),
+            there => format!(
+                " {there} are in your library already. Press Keep to save them all the same."
+            ),
+        };
+        format!(
+            "{}{}{} {of}item{s} {were} saved to your {place}.{there}",
+            failed.unwrap_or_default(),
+            if is_cut { "Stopped: " } else { "" },
+            self.saved,
+        )
+    }
+}
+
+/// The batches that have ended, in words.
+struct History {
+    /// What each was, and its items.
+    past: Vec<(String, Vec<String>)>,
+    has_more: bool,
+    at_most: usize,
+    open: Option<usize>,
+    _reading: Task<()>,
 }
 
 pub struct Batch {
@@ -77,6 +148,8 @@ pub struct Batch {
     is_online: bool,
     /// Whether scans go here.
     pub is_on: bool,
+    /// Whether what is saved goes to the wishlist.
+    pub wishlist: bool,
     /// The library that the batch is of.
     library: Option<Weak<Database>>,
     /// `None` until the stored batch was read. Nothing is written before that.
@@ -85,9 +158,19 @@ pub struct Batch {
     early: Vec<String>,
     shown: Rc<Vec<Shown>>,
     reading: Option<Task<()>>,
-    /// Under way, and whether the batch has changed since it began.
+    /// The one thing that is being written: the batch, an item of it to the library, or its end. They
+    /// take turns (`go_on`), so that an older batch is never written over what was saved since.
     storing: Option<Task<()>>,
+    /// Whether the batch has changed since it was last stored.
     is_changed: bool,
+    save: Option<Save>,
+    /// What came of the last save, and whether it went wrong.
+    saved: Option<(String, bool)>,
+    /// The user is asked whether to discard the batch.
+    asks_discard: bool,
+    /// The items that are to be discarded. One that is scanned after that is of the next batch.
+    discarded: Option<HashSet<String>>,
+    history: Option<History>,
     failure: Option<String>,
     /// Looking in the library for the items with these IDs.
     looking: HashMap<String, Task<()>>,
@@ -120,6 +203,7 @@ impl Batch {
             services,
             is_online: false,
             is_on: false,
+            wishlist: false,
             library: None,
             queue: None,
             early: Vec::new(),
@@ -127,6 +211,11 @@ impl Batch {
             reading: None,
             storing: None,
             is_changed: false,
+            save: None,
+            saved: None,
+            asks_discard: false,
+            discarded: None,
+            history: None,
             failure: None,
             looking: HashMap::new(),
             lookups: HashMap::new(),
@@ -155,6 +244,8 @@ impl Batch {
         self.queue = None;
         self.early.clear();
         self.is_changed = false;
+        (self.save, self.saved, self.history) = (None, None, None);
+        (self.asks_discard, self.discarded) = (false, None);
         self.failure = None;
         (self.reading, self.storing) = (None, None);
         self.choosing = None;
@@ -181,6 +272,8 @@ impl Batch {
                         for barcode in std::mem::take(&mut batch.early) {
                             batch.scan(&barcode, cx);
                         }
+                        // It may have been stopped after its last item was saved.
+                        batch.go_on(cx);
                     }
                     Err(message) => batch.failure = Some(message),
                 }
@@ -193,8 +286,16 @@ impl Batch {
         self.shown.len()
     }
 
+    /// Whether something is still to be written.
     pub fn is_storing(&self) -> bool {
-        self.storing.is_some()
+        self.storing.is_some() || self.save.is_some()
+    }
+
+    /// Saves no more items than the one that is being saved.
+    pub fn stop_saving(&mut self) {
+        if let Some(save) = &mut self.save {
+            save.is_stopped = true;
+        }
     }
 
     /// Whether the batch has this barcode, to be saved yet.
@@ -225,6 +326,7 @@ impl Batch {
             self.early.extend(is_reading.then(|| barcode.into()));
             return is_reading;
         };
+        self.saved = None;
         let is_there = queue.has(barcode);
         let item = batches::scanned(barcode, is_there, Timestamp::now().as_millisecond());
         let (id, barcode) = (item.id.clone(), item.barcode.clone());
@@ -454,9 +556,10 @@ impl Batch {
         act: impl FnOnce(&mut Queue) -> bool,
     ) {
         window.focus(&self.field, cx);
-        if !self.queue.as_mut().is_some_and(act) {
+        if self.save.is_some() || !self.queue.as_mut().is_some_and(act) {
             return;
         }
+        self.saved = None;
         // An item may have gone, or have been taken back to before it was asked about.
         let gone = |batch: &Self, id: &str| {
             !batch
@@ -521,13 +624,36 @@ impl Batch {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.show();
         self.is_changed = true;
-        if self.storing.is_none() {
-            self.store(cx);
-        }
+        self.go_on(cx);
         cx.notify();
     }
 
-    /// Stores the batch as it is now. One write at a time, so that an older one can't come last.
+    /// Does what is to be written next, unless something is being written: that goes on from here.
+    fn go_on(&mut self, cx: &mut Context<Self>) {
+        if self.storing.is_some() {
+            return;
+        }
+        if let Some(discarded) = self.discarded.take() {
+            self.finish(discarded, cx);
+        } else if self.is_changed {
+            self.store(cx);
+        } else if self.save.is_some() {
+            self.save_next(cx);
+        } else if self.queue.as_ref().is_some_and(Queue::is_done) {
+            self.finish(self.ids(), cx);
+        } else {
+            self.settle(cx);
+        }
+    }
+
+    fn settle(&self, cx: &mut Context<Self>) {
+        let went_wrong = self.saved.as_ref().is_some_and(|(_, wrong)| *wrong);
+        cx.emit(Settled {
+            failed: self.failure.is_some() || went_wrong,
+        });
+    }
+
+    /// Stores the batch as it is now.
     fn store(&mut self, cx: &mut Context<Self>) {
         let Some(queue) = &self.queue else {
             return;
@@ -542,32 +668,226 @@ impl Batch {
             let _ = this.update(cx, |batch, cx| {
                 batch.storing = None;
                 batch.failure = stored.err();
-                if batch.is_changed {
-                    batch.store(cx);
-                }
-                if batch.storing.is_none() {
-                    cx.emit(Settled {
-                        failed: batch.failure.is_some(),
-                    });
+                if batch.failure.is_some() && !batch.is_changed && batch.discarded.is_none() {
+                    // Nothing goes on from a batch that isn't stored.
+                    batch.save = None;
+                    batch.settle(cx);
+                } else {
+                    batch.go_on(cx);
                 }
                 cx.notify();
             });
         }));
     }
 
+    fn ready(&self) -> impl Iterator<Item = &Shown> {
+        let shown = self.shown.iter();
+        shown.filter(|item| item.status == Status::Confirmed)
+    }
+
+    /// Saves all that is ready, one after another.
+    fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.field, cx);
+        let left: VecDeque<_> = self.ready().map(|item| item.id.clone()).collect();
+        if self.save.is_some() || left.is_empty() {
+            return;
+        }
+        self.saved = None;
+        self.asks_discard = false;
+        self.save = Some(Save {
+            total: left.len(),
+            left,
+            tried: 0,
+            saved: 0,
+            there: 0,
+            wishlist: self.wishlist,
+            is_stopped: false,
+            failed: None,
+        });
+        self.go_on(cx);
+        cx.notify();
+    }
+
+    fn save_next(&mut self, cx: &mut Context<Self>) {
+        let Some(save) = &mut self.save else {
+            return;
+        };
+        let next = if save.is_stopped {
+            None
+        } else {
+            save.left.pop_front()
+        };
+        let wishlist = save.wishlist;
+        let table = self.table.read(cx).delegate();
+        let saving = next.and_then(|id| {
+            let saving = table.save_batched(id.clone(), self.kept.contains(&id), wishlist, cx)?;
+            Some((id, saving))
+        });
+        let Some((id, saving)) = saving else {
+            return self.end_save(cx);
+        };
+        if let Some(save) = &mut self.save {
+            save.tried += 1;
+        }
+        self.storing = Some(cx.spawn(async move |this, cx| {
+            let saved = saving.await;
+            let _ = this.update(cx, |batch, cx| {
+                batch.storing = None;
+                batch.item_saved(&id, saved);
+                batch.show();
+                batch.go_on(cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    fn item_saved(&mut self, id: &str, saved: Result<Saving, String>) {
+        let name = self.shown.iter().find(|item| item.id == id);
+        let name = name.map(|item| item.title.clone().unwrap_or(item.barcode.clone()));
+        let (Some(save), Some(queue)) = (&mut self.save, &mut self.queue) else {
+            return;
+        };
+        match saved {
+            Ok(Saving::Saved(_) | Saving::WasSaved) => {
+                save.saved += 1;
+                queue.saved(id);
+            }
+            Ok(Saving::There) => {
+                save.there += 1;
+                let item = queue.items().iter().find(|item| item.id == id).cloned();
+                if let Some(item) = item {
+                    queue.answer(Item {
+                        status: Status::Duplicate,
+                        ..item
+                    });
+                }
+            }
+            Ok(Saving::NotReady) => {}
+            Err(message) => {
+                save.is_stopped = true;
+                let name = name.unwrap_or_default();
+                save.failed = Some(format!("“{name}” couldn't be saved: {message}."));
+            }
+        }
+    }
+
+    fn end_save(&mut self, cx: &mut Context<Self>) {
+        if let Some(save) = self.save.take() {
+            self.saved = Some((save.said(), save.failed.is_some()));
+            if save.saved > 0 {
+                self.table
+                    .update(cx, |table, cx| table.delegate_mut().read_again(cx));
+            }
+        }
+        self.go_on(cx);
+    }
+
+    fn ids(&self) -> HashSet<String> {
+        let items = self.queue.iter().flat_map(Queue::items);
+        items.map(|item| item.id.clone()).collect()
+    }
+
+    /// Ends the batch, which had these items. What is scanned meanwhile begins the next one.
+    fn finish(&mut self, ended: HashSet<String>, cx: &mut Context<Self>) {
+        let Some(finishing) = self.table.read(cx).delegate().finish_batch(cx) else {
+            return;
+        };
+        self.storing = Some(cx.spawn(async move |this, cx| {
+            let finished = finishing.await;
+            let _ = this.update(cx, |batch, cx| {
+                batch.storing = None;
+                if let Err(message) = finished {
+                    batch.failure = Some(message);
+                    batch.settle(cx);
+                } else {
+                    let items = batch.queue.iter().flat_map(Queue::items);
+                    let next = items.filter(|item| !ended.contains(&item.id));
+                    batch.queue = Some(Queue::new(next.cloned().collect()));
+                    batch.lookups.retain(|id, _| !ended.contains(id));
+                    batch.kept.clear();
+                    batch.at_most = AT_ONCE;
+                    batch.show();
+                    if let Some(history) = &batch.history {
+                        batch.read_history(history.at_most, cx);
+                    }
+                    batch.go_on(cx);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn ask_discard(&mut self, asks: bool, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.field, cx);
+        self.asks_discard = asks;
+        cx.notify();
+    }
+
+    fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_discard(false, window, cx);
+        self.stop_asking();
+        self.saved = None;
+        self.discarded = Some(self.ids());
+        self.go_on(cx);
+    }
+
+    fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.field, cx);
+        if self.history.take().is_none() {
+            self.read_history(PAST_AT_ONCE, cx);
+        }
+        cx.notify();
+    }
+
+    fn read_history(&mut self, at_most: usize, cx: &mut Context<Self>) {
+        // One more, to know whether there is one.
+        let Some(reading) = self.table.read(cx).delegate().past_batches(at_most + 1, cx) else {
+            return;
+        };
+        let reading = cx.spawn(async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update(cx, |batch, cx| {
+                match read {
+                    Ok(mut past) => {
+                        let zone = batch.table.read(cx).delegate().zone.clone();
+                        if let Some(history) = &mut batch.history {
+                            history.has_more = past.len() > at_most;
+                            past.truncate(at_most);
+                            history.past = past.iter().map(|past| past_said(past, &zone)).collect();
+                        }
+                    }
+                    Err(message) => batch.failure = Some(message),
+                }
+                cx.notify();
+            });
+        });
+        let before = self.history.take();
+        self.history = Some(History {
+            open: before.as_ref().and_then(|before| before.open),
+            past: before.map(|before| before.past).unwrap_or_default(),
+            has_more: false,
+            at_most,
+            _reading: reading,
+        });
+    }
+
     fn show(&mut self) {
         let items = self.queue.as_ref().map_or(&[][..], Queue::items);
-        let shown = items.iter().enumerate().map(|(ix, item)| Shown {
-            id: item.id.clone(),
-            barcode: item.barcode.clone(),
-            status: item.status,
-            found: batches::found(item).map(|found| found_line(&found)),
-            is_twice: item.status == Status::Duplicate
-                && items[..ix].iter().any(|before| {
-                    before.status != Status::Saved
-                        && barcode::is_same(&before.barcode, &item.barcode)
-                }),
-            offered: batches::offered(item),
+        let shown = items.iter().enumerate().map(|(ix, item)| {
+            let found = batches::found(item);
+            Shown {
+                id: item.id.clone(),
+                barcode: item.barcode.clone(),
+                status: item.status,
+                found: found.as_ref().map(found_line),
+                title: found.and_then(|found| found.title),
+                is_twice: item.status == Status::Duplicate
+                    && items[..ix].iter().any(|before| {
+                        before.status != Status::Saved
+                            && barcode::is_same(&before.barcode, &item.barcode)
+                    }),
+                offered: batches::offered(item),
+            }
         });
         self.shown = Rc::new(shown.collect());
     }
@@ -655,9 +975,11 @@ impl Batch {
         let can_choose = item.status == Status::Conflict
             && (item.offered.as_ref()).is_some_and(|(of, _)| of == Source::MusicBrainz.name());
         let is_choosing = can_choose && self.choosing.as_ref() == Some(&item.id);
+        let is_saving = self.save.is_some();
         let button = |id: &'static str, label: &'static str| {
             Button::new((id, ix))
                 .small()
+                .disabled(is_saving)
                 .label(label)
                 .accessibility_label(format!("{label}: {name}"))
         };
@@ -726,7 +1048,7 @@ impl Batch {
 
     fn matches(&self, item: &Shown, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let offered = item.offered.iter().flat_map(|(_, offered)| offered);
-        let is_disabled = !self.is_online || self.is_pending(&item.id);
+        let is_disabled = !self.is_online || self.save.is_some() || self.is_pending(&item.id);
         v_flex()
             .w_full()
             .gap_1()
@@ -757,11 +1079,196 @@ impl Batch {
     }
 }
 
+/// What a past batch was, and its items, in words.
+fn past_said(past: &Past, zone: &TimeZone) -> (String, Vec<String>) {
+    let status = match past.status.as_str() {
+        "completed" => "Completed",
+        "discarded" => "Discarded",
+        other => other,
+    };
+    let saved = past.items.iter().filter(|i| i.status == Status::Saved);
+    let said = line([
+        Some(local_time(past.created_at, zone, "%-d %b %Y, %H:%M")),
+        Some(status.into()),
+        Some(format!("{} of {} saved", saved.count(), past.items.len())),
+    ]);
+    let items = past.items.iter().map(|item| {
+        let status = match item.status {
+            Status::Confirmed => "Not saved",
+            Status::Conflict => "Several matches",
+            Status::NotFound => "Without details",
+            Status::Duplicate => "Duplicate",
+            Status::Saved => "Saved",
+        };
+        line([
+            batches::found(item).map(|found| found_line(&found)),
+            Some(item.barcode.clone()),
+            Some(status.into()),
+        ])
+    });
+    (said, items.collect())
+}
+
+impl Batch {
+    fn past(&self, history: &History, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let rows = history.past.iter().enumerate().map(|(ix, (said, items))| {
+            let is_open = history.open == Some(ix);
+            let more = items.len().saturating_sub(PAST_ITEMS);
+            v_flex()
+                .w_full()
+                .gap_1()
+                .items_start()
+                .child(
+                    Button::new(("past", ix))
+                        .small()
+                        .label(said.clone())
+                        .selected(is_open)
+                        .toggled(is_open)
+                        .on_click(cx.listener(move |batch, _, window, cx| {
+                            window.focus(&batch.field, cx);
+                            if let Some(history) = &mut batch.history {
+                                history.open = (history.open != Some(ix)).then_some(ix);
+                            }
+                            cx.notify();
+                        })),
+                )
+                .when(is_open, |row| {
+                    row.children(items.iter().take(PAST_ITEMS).enumerate().map(|(ix, item)| {
+                        div()
+                            .id(("past-item", ix))
+                            .test_support()
+                            .aria_label(item.clone())
+                            .pl_3()
+                            .text_sm()
+                            .text_left()
+                            .child(item.clone())
+                    }))
+                    .when(more > 0, |row| {
+                        row.child(Label::new(format!("and {more} more")).text_sm().pl_3())
+                    })
+                })
+        });
+        let rows: Vec<_> = rows.collect();
+        let at_most = history.at_most;
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(Label::new("Past batches"))
+            .when(rows.is_empty(), |past| {
+                past.child(Label::new("There are none yet.").text_sm())
+            })
+            .children(rows)
+            .when(history.has_more, |past| {
+                past.child(
+                    Button::new("past-more")
+                        .small()
+                        .label(format!("Show {PAST_AT_ONCE} more"))
+                        .on_click(cx.listener(move |batch, _, window, cx| {
+                            window.focus(&batch.field, cx);
+                            batch.read_history(at_most + PAST_AT_ONCE, cx);
+                            cx.notify();
+                        })),
+                )
+            })
+    }
+
+    /// How far saving is, and what came of the last.
+    fn saving(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let progress = self.save.as_ref().map(|save| {
+            if save.is_stopped {
+                "Stopping…".to_string()
+            } else {
+                format!("Saving {} of {}…", save.tried.max(1), save.total)
+            }
+        });
+        v_flex()
+            .w_full()
+            .gap_2()
+            .items_center()
+            .children(self.saved.clone().map(|(said, wrong)| {
+                div()
+                    .id("batch-saved")
+                    .role(if wrong { Role::Alert } else { Role::Status })
+                    .test_support()
+                    .aria_label(said.clone())
+                    .max_w_full()
+                    .child(Label::new(said).when(wrong, |said| said.text_color(cx.theme().danger)))
+            }))
+            .children(progress.map(|said| {
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("batch-saving")
+                            .role(Role::Status)
+                            .test_support()
+                            .aria_label(said.clone())
+                            .child(Label::new(said)),
+                    )
+                    .child(
+                        Button::new("batch-stop")
+                            .small()
+                            .label("Stop")
+                            .on_click(cx.listener(|batch, _, window, cx| {
+                                window.focus(&batch.field, cx);
+                                batch.stop_saving();
+                                cx.notify();
+                            })),
+                    )
+            }))
+    }
+
+    fn discard_question(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let left = self.shown.iter().filter(|i| i.status != Status::Saved);
+        let said = match left.count() {
+            1 => "Discard this batch? The item that isn't saved can't be brought back.".into(),
+            left => format!(
+                "Discard this batch? The {left} items that aren't saved can't be brought back."
+            ),
+        };
+        v_flex()
+            .gap_1()
+            .items_center()
+            .child(
+                div()
+                    .id("batch-discard-question")
+                    .role(Role::Alert)
+                    .test_support()
+                    .aria_label(said.clone())
+                    .max_w_full()
+                    .child(Label::new(said)),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new("batch-discard-yes")
+                            .small()
+                            .danger()
+                            .label("Discard the batch")
+                            .on_click(cx.listener(|batch, _, window, cx| {
+                                batch.discard(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("batch-discard-no")
+                            .small()
+                            .label("Keep it")
+                            .on_click(cx.listener(|batch, _, window, cx| {
+                                batch.ask_discard(false, window, cx);
+                            })),
+                    ),
+            )
+    }
+}
+
 impl Render for Batch {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let summary = self.summary();
         let can = |can: fn(&Queue) -> bool| self.queue.as_ref().is_some_and(can);
-        let (can_undo, can_redo) = (can(Queue::can_undo), can(Queue::can_redo));
+        let is_saving = self.save.is_some();
+        let can_undo = !is_saving && can(Queue::can_undo);
+        let can_redo = !is_saving && can(Queue::can_redo);
         let unasked = if self.is_online {
             self.unasked()
         } else {
@@ -770,7 +1277,17 @@ impl Render for Batch {
         let shown = self.shown.clone();
         let rows = shown.iter().enumerate().rev().take(self.at_most);
         let older = shown.len().saturating_sub(self.at_most);
-        let rows: Vec<_> = rows.map(|(ix, item)| self.row(ix, item, cx)).collect();
+        let rows: Vec<_> = match &self.history {
+            Some(_) => Vec::new(),
+            None => rows.map(|(ix, item)| self.row(ix, item, cx)).collect(),
+        };
+        let older = if self.history.is_some() { 0 } else { older };
+        let past = self.history.as_ref().map(|history| self.past(history, cx));
+        let ready = self.ready().count();
+        let saving = self.saving(cx);
+        let question = (self.asks_discard && !is_saving && !shown.is_empty())
+            .then(|| self.discard_question(cx));
+        let is_history = self.history.is_some();
         v_flex()
             .w_full()
             .gap_2()
@@ -794,7 +1311,24 @@ impl Render for Batch {
             )
             .child(
                 h_flex()
+                    .max_w_full()
+                    .flex_wrap()
+                    .justify_center()
                     .gap_1()
+                    .when(!is_saving && ready > 0, |buttons| {
+                        buttons.child(
+                            Button::new("batch-save")
+                                .small()
+                                .primary()
+                                .label(match ready {
+                                    1 => "Save 1 item".to_string(),
+                                    ready => format!("Save {ready} items"),
+                                })
+                                .on_click(cx.listener(|batch, _, window, cx| {
+                                    batch.save_all(window, cx);
+                                })),
+                        )
+                    })
                     .child(
                         Button::new("batch-undo")
                             .small()
@@ -826,8 +1360,32 @@ impl Render for Batch {
                                     batch.look_up(cx);
                                 })),
                         )
-                    }),
+                    })
+                    .when(!shown.is_empty(), |buttons| {
+                        buttons.child(
+                            Button::new("batch-discard")
+                                .small()
+                                .label("Discard…")
+                                .disabled(is_saving)
+                                .on_click(cx.listener(|batch, _, window, cx| {
+                                    batch.ask_discard(true, window, cx);
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new("batch-history")
+                            .small()
+                            .label("History")
+                            .selected(is_history)
+                            .toggled(is_history)
+                            .on_click(cx.listener(|batch, _, window, cx| {
+                                batch.show_history(window, cx);
+                            })),
+                    ),
             )
+            .child(saving)
+            .children(question)
+            .children(past)
             .child(v_flex().w_full().children(rows))
             .when(older > 0, |batch| {
                 batch.child(
@@ -841,10 +1399,5 @@ impl Render for Batch {
                         })),
                 )
             })
-            .child(
-                Label::new("A batch can't be saved to your library yet.")
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground),
-            )
     }
 }
