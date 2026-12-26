@@ -38,6 +38,7 @@ use gpui_kit::{
 use scanner_domain::{
     barcode::{self, BarcodeType},
     catalogue::{self, Facets, MediaSummary, MediaType, SortField},
+    lookup::Coverless,
 };
 use scanner_storage::{ItemDetails, ItemMetadata};
 use std::{
@@ -381,6 +382,8 @@ impl CatalogueApp {
             });
         });
         let cover_updates = cx.observe(&covers, |_, _, cx| cx.notify());
+        let missing = scan.read(cx).missing.clone();
+        let missing_updates = cx.observe(&missing, |_, _, cx| cx.notify());
         table.update(cx, |table, cx| table.delegate_mut().load(cx));
         let add_title = cx.new(|cx| InputState::new(window, cx));
         let add_barcode =
@@ -429,6 +432,7 @@ impl CatalogueApp {
                 to_events,
                 table_updates,
                 cover_updates,
+                missing_updates,
                 moves,
                 displays,
             ],
@@ -479,6 +483,8 @@ impl CatalogueApp {
     /// Asks before the app contacts anyone, and says whom it would ask and what they learn.
     fn open_covers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity();
+        let missing = self.scan.read(cx).missing.clone();
+        missing.update(cx, |missing, cx| missing.count(cx));
         window.open_dialog(cx, move |dialog, window, cx| {
             let show = view.read(cx).covers.read(cx).is_on();
             let turn = view.clone();
@@ -515,6 +521,14 @@ impl CatalogueApp {
                                 "Each cover is kept in your library's folder, up to 256 MB in all, so it isn't asked for every time.",
                             )
                             .text_sm(),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .border_t_1()
+                                .border_color(cx.theme().border)
+                                .pt_3()
+                                .child(missing.clone()),
                         ),
                 )
                 .footer(
@@ -755,6 +769,7 @@ impl CatalogueApp {
     }
 
     fn detail_contents(&self, cx: &mut Context<Self>) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let find_cover = self.find_cover(cx);
         let table = self.table.read(cx);
         let data = table.delegate();
         let item = table
@@ -820,6 +835,7 @@ impl CatalogueApp {
                         .child(Label::new("Demo artwork").text_xs())
                 })
                 .children(cover)
+                .children(find_cover)
                 .child(Label::new(item.title.clone()).id("detail-title").text_xl())
                 .when(!item.creator.is_empty(), |panel| {
                     panel.child(Label::new(item.creator.clone()).text_sm())
@@ -876,6 +892,70 @@ impl CatalogueApp {
             )
         }
         .id("detail-contents")
+    }
+
+    /// The button that looks for an item's cover, if it has none, and what came of it.
+    fn find_cover(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let table = self.table.read(cx);
+        let data = table.delegate();
+        if data.source.is_demo() {
+            return None;
+        }
+        let item = &data.items[*data.rows.get(table.selected_row()?)?];
+        let missing = self.scan.read(cx).missing.read(cx);
+        let can_look =
+            item.cover_url.is_none() && Coverless::new(&item.id, item.media_type, "", "").is_some();
+        let said = missing.said_of(&item.id).map(|(said, is_wrong)| {
+            let is_hidden = item.cover_url.is_some() && !self.covers.read(cx).is_on();
+            let hint = if is_hidden {
+                " Turn covers on, under Covers…, to see it."
+            } else {
+                ""
+            };
+            (format!("{said}{hint}"), is_wrong)
+        });
+        if !can_look && said.is_none() {
+            return None;
+        }
+        let is_looking = missing.is_looking();
+        let id = item.id.clone();
+        Some(
+            v_flex()
+                .gap_1()
+                .items_start()
+                .when(can_look, |view| {
+                    view.child(
+                        Button::new("find-cover")
+                            .small()
+                            .label("Find a cover")
+                            .disabled(is_looking)
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                // The button goes once there is a cover.
+                                window.focus(&app.panel_focus, cx);
+                                let missing = app.scan.read(cx).missing.clone();
+                                if missing.read(cx).is_online() {
+                                    let id = id.clone();
+                                    missing.update(cx, |missing, cx| missing.look(Some(id), cx));
+                                } else {
+                                    // It says what would be sent, and has the switch.
+                                    app.open_covers(window, cx);
+                                }
+                            })),
+                    )
+                })
+                .children(said.map(|(said, is_wrong)| {
+                    div()
+                        .id("find-cover-said")
+                        .role(if is_wrong { Role::Alert } else { Role::Status })
+                        .test_support()
+                        .aria_label(said.clone())
+                        .child(
+                            Label::new(said)
+                                .text_sm()
+                                .when(is_wrong, |said| said.text_color(cx.theme().danger)),
+                        )
+                })),
+        )
     }
 
     /// Down in the search box selects the first result (if nothing is selected) and hands focus to the table.
@@ -12140,5 +12220,363 @@ mod tests {
         assert_eq!(stored(&data, FROM_BATCH), ["NULL"]);
         assert_eq!(said_of_saving(cx, handle), "");
         assert_eq!(batch_status(cx, handle), "2 in the batch: 2 ready to save.");
+    }
+
+    /// A library where four items have no cover: two albums, a book and a film. The services have one
+    /// for `album` and for `book`.
+    fn without_covers(library: &tempfile::TempDir) -> std::path::PathBuf {
+        let data = with_covers(library);
+        in_library(
+            &data,
+            r#"INSERT INTO media_items (id, barcode, barcode_type, media_type, title, subtitle, extra_metadata, date_added, date_scanned, updated_at, ownership_status) VALUES
+            ('album', 'MANUAL-1', 'MANUAL', 'music', 'Private Album', 'A Band', '{"musicbrainz_release_id":"r-1"}', 9000000000004, 1, 1, 'owned'),
+            ('bare', 'MANUAL-2', 'MANUAL', 'music', 'Bare', 'A Band', '{"musicbrainz_release_id":"r-2"}', 9000000000003, 1, 1, 'owned'),
+            ('book', '9780141036137', 'isbn13', 'book', 'Private Book', NULL, '{}', 9000000000002, 1, 1, 'wishlist'),
+            ('film', '5099999999987', 'ean13', 'film', 'Private Film', NULL, '{}', 9000000000001, 1, 1, 'owned');"#,
+        );
+        data
+    }
+
+    fn some_covers(address: &str) -> Result<Reply, Trouble> {
+        if address.contains("release/r-1/") {
+            reply(
+                200,
+                r#"{"images":[{"front":true,"image":"https://covers.example/album.png"}]}"#,
+            )
+        } else if address.contains("bibkeys=ISBN") {
+            reply(
+                200,
+                r#"{"ISBN:9780141036137":{"title":"X","cover":{"large":"https://covers.example/book.png"}}}"#,
+            )
+        } else {
+            reply(404, "")
+        }
+    }
+
+    /// The cover of each of the four, and how often it was logged.
+    const COVERS_NOW: &str = "SELECT group_concat(id || ' ' || coalesce(cover_url, '-') || ' ' ||
+        (SELECT count(*) FROM sync_log WHERE entity_id = media_items.id), ', ')
+        FROM (SELECT * FROM media_items WHERE date_added > 9000000000000 ORDER BY date_added DESC) AS media_items";
+
+    fn open_missing(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) {
+        turn(cx, handle, |window, cx| window.click("open-covers", cx));
+        turn(cx, handle, |_, _| {});
+    }
+
+    /// Presses a button of the dialog, which may have to be scrolled to.
+    fn press(cx: &mut TestAppContext, handle: WindowHandle<base::Root>, id: &'static str) {
+        turn(cx, handle, |window, cx| {
+            tab_to(window, id, cx);
+            window.press("enter", cx);
+        });
+    }
+
+    fn said(cx: &mut TestAppContext, handle: WindowHandle<base::Root>, id: &'static str) -> String {
+        let mut said = String::new();
+        turn(cx, handle, |window, _| {
+            said = label(window, id).unwrap_or_default();
+        });
+        said
+    }
+
+    fn turn_on_lookups(cx: &mut TestAppContext, app: &Entity<CatalogueApp>) {
+        cx.update(|cx| {
+            let scan = app.read(cx).scan.clone();
+            scan.update(cx, |scan, cx| scan.set_online(true, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn missing_covers_are_looked_for_and_saved(cx: &mut TestAppContext) {
+        let (log, _guard) = crate::logging::tests::capture();
+        let tmp = imported_library();
+        let data = without_covers(&tmp);
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        let asked = answer_lookups(cx, &app, some_covers);
+        turn_on_lookups(cx, &app);
+        let loads = cx.update(|cx| app.read(cx).table.read(cx).delegate().loads());
+        open_missing(cx, handle);
+        assert_eq!(
+            said(cx, handle, "missing-covers"),
+            "4 items have no cover. 1 of them can't be looked for yet: only music and books can."
+        );
+        assert!(asked.lock().unwrap().is_empty(), "to count asks nobody");
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                window.find("missing-look").label(),
+                Some("Look for 3 covers")
+            );
+        });
+        press(cx, handle, "missing-look");
+        assert_eq!(
+            said(cx, handle, "missing-said"),
+            "2 covers were found. For 1 item there was none."
+        );
+        assert_eq!(
+            stored(&data, COVERS_NOW),
+            [
+                "album https://covers.example/album.png 1, bare - 0, book https://covers.example/book.png 1, film - 0"
+            ]
+        );
+        assert_eq!(
+            said(cx, handle, "missing-covers"),
+            "2 items have no cover. 1 of them can't be looked for yet: only music and books can."
+        );
+        let asked = asked.lock().unwrap().join(" ");
+        assert!(
+            !asked.contains("5099999999987") && !asked.contains("MANUAL"),
+            "{asked}"
+        );
+        assert!(!asked.contains("Film"), "{asked}");
+        let now = cx.update(|cx| app.read(cx).table.read(cx).delegate().loads());
+        assert_eq!(now, loads + 1, "read again once");
+        let log = log.own_lines().join("\n");
+        assert!(
+            log.contains("a missing cover was found item=album"),
+            "{log}"
+        );
+        for private in ["Private", "9780141036137", "covers.example", "r-1"] {
+            assert!(!log.contains(private), "{private} is in the log: {log}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn no_cover_is_looked_for_while_lookups_are_off(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = without_covers(&tmp);
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        let asked = answer_lookups(cx, &app, some_covers);
+        open_missing(cx, handle);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("missing-look").is_none());
+            assert_eq!(window.find("missing-online").checked(), Some(false));
+        });
+        // Not even past the button.
+        for only in [None, Some("album".to_string())] {
+            cx.update(|cx| {
+                let missing = app.read(cx).scan.read(cx).missing.clone();
+                missing.update(cx, |missing, cx| missing.look(only, cx));
+            });
+            cx.run_until_parked();
+        }
+        assert!(asked.lock().unwrap().is_empty());
+        // It is the switch of the Scan screen.
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "missing-online", cx);
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("missing-look").is_some());
+        });
+        assert!(
+            asked.lock().unwrap().is_empty(),
+            "turning it on asks nobody"
+        );
+        press(cx, handle, "covers-done");
+        turn(cx, handle, |window, cx| window.click("open-scan", cx));
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("look-up-online").checked(), Some(true));
+        });
+        cx.executor().advance_clock(SECOND);
+        cx.run_until_parked();
+        let settings = std::fs::read_to_string(data.join("settings.json")).unwrap();
+        assert!(settings.contains(r#""look_up_online": true"#), "{settings}");
+    }
+
+    #[gpui_kit::test]
+    fn trouble_stops_the_search_and_the_rest_are_asked_about_first_next_time(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = imported_library();
+        let data = without_covers(&tmp);
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        let asked = answer_lookups(cx, &app, |address| match address {
+            address if address.contains("ISBN") => Err(Trouble::Unreachable),
+            address => some_covers(address),
+        });
+        turn_on_lookups(cx, &app);
+        open_missing(cx, handle);
+        press(cx, handle, "missing-look");
+        assert_eq!(
+            said(cx, handle, "missing-said"),
+            "Open Library couldn't be reached. Check the internet connection, then look for covers again. \
+             1 cover was found. For 1 item there was none. 1 item wasn't asked about."
+        );
+        let before = asked.lock().unwrap().len();
+        press(cx, handle, "missing-look");
+        let again = asked.lock().unwrap()[before..].to_vec();
+        assert_eq!(
+            again.len(),
+            1,
+            "it stopped at the book, which came first: {again:?}"
+        );
+        assert!(again[0].contains("ISBN"));
+        // One answer that can't be read says nothing of the others.
+        answer_lookups(cx, &app, |address| match address {
+            address if address.contains("ISBN") => reply(200, "<html>"),
+            address => some_covers(address),
+        });
+        press(cx, handle, "missing-look");
+        assert_eq!(
+            said(cx, handle, "missing-said"),
+            "No cover was found. For 1 item there was none. For 1 item the answer couldn't be read."
+        );
+        assert_eq!(
+            stored(&data, COVERS_NOW),
+            ["album https://covers.example/album.png 1, bare - 0, book - 0, film - 0"]
+        );
+    }
+
+    /// Starts to look, and runs until the first service has been asked but the cover isn't written.
+    fn asked_for_the_first(
+        cx: &mut TestAppContext,
+        handle: WindowHandle<base::Root>,
+        app: &Entity<CatalogueApp>,
+    ) -> Asked {
+        let asked = answer_lookups(cx, app, some_covers);
+        turn_on_lookups(cx, app);
+        open_missing(cx, handle);
+        cx.update_window(handle.into(), |_, window, cx| {
+            tab_to(window, "missing-look", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        while asked.lock().unwrap().is_empty() {
+            assert!(cx.executor().tick(), "nobody was asked");
+        }
+        asked
+    }
+
+    #[gpui_kit::test]
+    fn a_cover_that_came_meanwhile_is_kept(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = without_covers(&tmp);
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        asked_for_the_first(cx, handle, &app);
+        in_library(
+            &data,
+            "UPDATE media_items SET cover_url = 'https://mine.example/' WHERE id = 'album'",
+        );
+        cx.run_until_parked();
+        assert!(stored(&data, COVERS_NOW)[0].starts_with("album https://mine.example/ 0, "));
+        assert_eq!(
+            said(cx, handle, "missing-said"),
+            "1 cover was found. For 1 item there was none."
+        );
+    }
+
+    #[gpui_kit::test]
+    fn looking_goes_on_behind_the_dialog_and_can_be_stopped(cx: &mut TestAppContext) {
+        for stop in [false, true] {
+            let tmp = imported_library();
+            let data = without_covers(&tmp);
+            let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+            cx.run_until_parked();
+            let asked = asked_for_the_first(cx, handle, &app);
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(
+                    label(window, "missing-progress").as_deref(),
+                    Some("Looking for 1 of 3… 0 found.")
+                );
+                assert!(window.try_find("missing-look").is_none());
+                tab_to(
+                    window,
+                    if stop { "missing-stop" } else { "covers-done" },
+                    cx,
+                );
+                window.press("enter", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            if stop {
+                assert_eq!(asked.lock().unwrap().len(), 1, "nobody else is asked");
+                assert_eq!(
+                    said(cx, handle, "missing-said"),
+                    "Stopped. No cover was found. 3 items weren't asked about."
+                );
+                assert!(stored(&data, COVERS_NOW)[0].starts_with("album - 0, "));
+            } else {
+                open_missing(cx, handle);
+                assert_eq!(
+                    said(cx, handle, "missing-said"),
+                    "2 covers were found. For 1 item there was none."
+                );
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn no_cover_is_written_to_another_library(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = without_covers(&tmp);
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        let asked = asked_for_the_first(cx, handle, &app);
+        swap_library(
+            cx,
+            &app,
+            &data,
+            "UPDATE media_items SET cover_url = NULL WHERE id = 'album'",
+        );
+        assert_eq!(
+            stored(&data, COVERS_NOW),
+            ["album - 0, bare - 0, book - 0, film - 0"]
+        );
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!(said(cx, handle, "missing-said"), "");
+    }
+
+    #[gpui_kit::test]
+    fn one_items_cover_is_looked_for_from_its_details(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = without_covers(&tmp);
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        let asked = answer_lookups(cx, &app, some_covers);
+        turn(cx, handle, |_, cx| select(&app, "film", cx));
+        turn(cx, handle, |window, cx| {
+            assert!(
+                window.try_find("find-cover").is_none(),
+                "nobody knows films yet"
+            );
+            select(&app, "album", cx);
+        });
+        // While lookups are off, the dialog says what would be sent, and to whom.
+        press(cx, handle, "find-cover");
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("missing-online").checked(), Some(false));
+        });
+        assert!(asked.lock().unwrap().is_empty());
+        press(cx, handle, "covers-done");
+        turn_on_lookups(cx, &app);
+        press(cx, handle, "find-cover");
+        assert_eq!(
+            said(cx, handle, "find-cover-said"),
+            "A cover was found. Turn covers on, under Covers…, to see it."
+        );
+        assert_eq!(asked.lock().unwrap().len(), 1, "only about this one");
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("find-cover").is_none(), "it has one now");
+            select(&app, "bare", cx);
+        });
+        assert_eq!(
+            said(cx, handle, "find-cover-said"),
+            "",
+            "that was the other"
+        );
+        press(cx, handle, "find-cover");
+        assert_eq!(
+            said(cx, handle, "find-cover-said"),
+            "No cover that is certainly of this item was found."
+        );
+        assert_eq!(
+            stored(&data, COVERS_NOW),
+            ["album https://covers.example/album.png 1, bare - 0, book - 0, film - 0"]
+        );
     }
 }

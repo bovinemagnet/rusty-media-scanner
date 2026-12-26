@@ -34,6 +34,7 @@ use scanner_storage::BarcodeMatch;
 use crate::batch::Batch;
 use crate::collection_table::CollectionRows;
 use crate::item_form::choice;
+use crate::missing_covers::{MissingCovers, TurnLookups};
 
 /// How soon the same code again is the scanner repeating itself, as in MyMediaScanner.
 const REPEAT: Duration = Duration::from_millis(300);
@@ -316,7 +317,9 @@ pub struct Scan {
     asking: Option<Asking>,
     /// Where scans go while it is on, in place of being answered one at a time.
     pub batch: Entity<Batch>,
-    _subscriptions: [Subscription; 4],
+    /// The items without a cover, which are looked for with the same services and the same switch.
+    pub missing: Entity<MissingCovers>,
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<Scanned> for Scan {}
@@ -378,6 +381,12 @@ impl Scan {
         let field = input.focus_handle(cx);
         let batch = cx.new(|cx| Batch::new(table.clone(), field, services.clone(), cx));
         let batch_changes = cx.observe(&batch, |_, _, cx| cx.notify());
+        let missing = cx.new(|cx| MissingCovers::new(table.clone(), services.clone(), cx));
+        let turned = cx.subscribe(&missing, |scan, _, turn: &TurnLookups, cx| {
+            scan.set_online(turn.0, cx);
+            cx.emit(TurnedLookups(turn.0));
+            cx.notify();
+        });
         Self {
             input,
             title,
@@ -394,7 +403,8 @@ impl Scan {
             may_ask: false,
             asking: None,
             batch,
-            _subscriptions: [entered, title_entered, reads, batch_changes],
+            missing,
+            _subscriptions: [entered, title_entered, reads, batch_changes, turned],
         }
     }
 
@@ -426,6 +436,8 @@ impl Scan {
         self.is_online = on;
         self.stop_asking();
         self.batch.update(cx, |batch, _| batch.set_online(on));
+        self.missing
+            .update(cx, |missing, cx| missing.set_online(on, cx));
     }
 
     /// Whether scans go into the batch. What is in it stays there while they don't.
@@ -454,6 +466,9 @@ impl Scan {
         };
         self.services = Arc::new(Services::new(ask, clock));
         let services = self.services.clone();
+        let ours = services.clone();
+        self.missing
+            .update(cx, |missing, _| missing.services = ours);
         self.batch.update(cx, |batch, _| batch.services = services);
     }
 
@@ -945,7 +960,7 @@ impl Render for Scan {
                         )
                         .child(
                             Label::new(
-                                "While this is on, each barcode you scan that isn't in your library, or that you keep in a batch, is sent to one service: an ISBN to Open Library, and any other but an IMDb ID to MusicBrainz. The Cover Art Archive is asked for the cover of the music that is found. A title you search for is sent to MusicBrainz or Open Library.",
+                                "While this is on, each barcode you scan that isn't in your library, or that you keep in a batch, is sent to one service: an ISBN to Open Library, and any other but an IMDb ID to MusicBrainz. The Cover Art Archive is asked for the cover of the music that is found. A title you search for is sent to MusicBrainz or Open Library. Missing covers are looked for there too, but only when you ask for them.",
                             )
                             .text_sm()
                             .text_color(cx.theme().muted_foreground),
