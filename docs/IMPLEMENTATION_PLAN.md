@@ -217,6 +217,8 @@ Proposed slices, and what the owner has to decide first: [record 0006](decisions
 
 **Depends on:** Phase 3. **Requirements:** F07/F08, local portions of F09/F10.
 
+Proposed slices, and what the owner has to decide first: [record 0007](decisions/0007-phase-4-organisation.md).
+
 ### Work packages
 
 - **P4.1 Organisation:** tags, ordered shelves, locations, series and their relationships; multi-selection/bulk editing, saved searches and stable reorder behaviour.
