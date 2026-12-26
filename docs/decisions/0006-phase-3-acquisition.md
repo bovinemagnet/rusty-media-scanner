@@ -240,7 +240,11 @@ Choices made while building it:
 
 MyMediaScanner can also save one row by itself; here only all that is ready is saved together. An item that nobody knows can still only be removed. To fill it in by hand, scan it with the batch switched off.
 
-SHOWNBY
+If the batch can't be stored during a save, the save stops after the item in hand and says how far it came.
+
+Shown by 2 new tests of the domain crate, 6 of the storage crate and 14 in the app's, and by `check_batch` in the real window, whose second run now saves, discards and reads the history. They were written first, except the few that the mutations led to. Among them, a save is stopped, and the window closed, at each item in turn, and a scan comes at each step of a batch's end; then the items and their log entries are counted.
+
+39 mutations of the rules were tried: 31 were caught at once and 5 after a test was added. The other 3 showed code that wasn't needed, which has gone. They also led to two faults: when the batch couldn't be stored during a save, nothing said what had been saved, and the collection didn't show it; and a batch that was all saved came back as unfinished work. Reading the code again showed a third: a scan right after "Discard the batch" could be lost with it. Each now has a test that failed before.
 
 **Not tried:** a batch with real answers, a real USB scanner, VoiceOver, a save that is cut off by a power failure (the tests stop the app's own work at each step, and make each write fail in turn), and a batch saved here and then opened in MyMediaScanner.
 

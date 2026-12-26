@@ -11670,6 +11670,7 @@ mod tests {
                     turn(cx, handle, |window, cx| {
                         assert!(window.try_find("batch-undo").unwrap().disabled().unwrap());
                         assert_eq!(window.find(("batch-remove", 2usize)).disabled(), Some(true));
+                        assert_eq!(window.find("batch-discard").disabled(), Some(true));
                         window.click("batch-stop", cx);
                     });
                     let items =
