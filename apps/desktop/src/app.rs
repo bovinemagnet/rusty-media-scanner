@@ -6642,6 +6642,14 @@ mod tests {
             window.click(filter("tag-watch"), cx);
         });
         assert_eq!(seen(cx), says("2 items", "Filters: tag×2"));
+        // Off, and on again.
+        for left in [
+            says("0 items", "Filters: tag×1"),
+            says("2 items", "Filters: tag×2"),
+        ] {
+            turn(cx, handle, |window, cx| window.click(filter("tag-fav"), cx));
+            assert_eq!(seen(cx), left);
+        }
         turn(cx, handle, |window, cx| window.click("filters-done", cx));
         cx.executor().advance_clock(SECOND);
 
