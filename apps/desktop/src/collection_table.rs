@@ -18,8 +18,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use scanner_domain::catalogue::{
     self, CollectionQuery, Facets, MediaSummary, MediaType, SortField, TextMatch,
 };
-use scanner_domain::lookup::Found;
-use scanner_integrations::musicbrainz;
+use scanner_domain::lookup::{self, Found};
 use scanner_storage::{
     BackupOptions, BarcodeMatch, Cancel, DataDir, Database, ItemDetails, ItemMetadata,
     MediaItemRow, Recovery, SharedClose, StorageError, backup_to_with, barcode_cache, media_items,
@@ -781,17 +780,22 @@ impl CollectionRows {
         })
     }
 
-    /// The answer that was kept for a barcode, if it is one that this app can read. Another
-    /// service's is left for MyMediaScanner's own order of asking, which isn't here yet.
-    pub fn kept_answer(&self, barcode: String, cx: &gpui_kit::App) -> Option<Task<Option<Found>>> {
+    /// The answer that was kept for a barcode, if it is of the service that would be asked. Another
+    /// service's is left as it is.
+    pub fn kept_answer(
+        &self,
+        source: lookup::Source,
+        barcode: String,
+        cx: &gpui_kit::App,
+    ) -> Option<Task<Option<Found>>> {
         let database = self.database.clone()?;
         Some(cx.background_executor().spawn(async move {
             let kept = database.call(move |conn| {
                 let kept = barcode_cache::kept(conn, &barcode, Timestamp::now().as_millisecond())?;
-                let Some(kept) = kept.filter(|kept| kept.source == musicbrainz::SOURCE) else {
+                let Some(kept) = kept.filter(|kept| kept.source == source.name()) else {
                     return Ok(None);
                 };
-                let found = musicbrainz::kept(&kept.json);
+                let found = scanner_integrations::kept(source, &kept.json);
                 if found.is_none() {
                     barcode_cache::forget(conn, &barcode)?;
                 }
@@ -805,14 +809,20 @@ impl CollectionRows {
     }
 
     /// Keeps an answer for the next time. Without it the service is only asked again.
-    pub fn keep_answer(&self, barcode: String, json: String, cx: &gpui_kit::App) {
+    pub fn keep_answer(
+        &self,
+        source: lookup::Source,
+        barcode: String,
+        json: String,
+        cx: &gpui_kit::App,
+    ) {
         let Some(database) = self.database.clone() else {
             return;
         };
         let keeping = cx.background_executor().spawn(async move {
             let kept = database.call(move |conn| {
                 let now = Timestamp::now().as_millisecond();
-                barcode_cache::keep(conn, &barcode, musicbrainz::SOURCE, "music", &json, now)
+                barcode_cache::keep(conn, &barcode, source, &json, now)
             });
             if let Err(e) = kept {
                 tracing::warn!(error = %StorageError::from(e).for_log(), "an answer couldn't be kept");

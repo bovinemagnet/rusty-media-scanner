@@ -8923,25 +8923,148 @@ mod tests {
         assert!(asked.lock().unwrap().is_empty());
     }
 
+    const ISBN: &str = "9780330258647";
+    const ONE_BOOK: &str = r#"{"ISBN:9780330258647":{"title":"Made-up Book","authors":[{"name":"A Writer"},
+        {"name":"Another"}],"publishers":[{"name":"A Press"}],"publish_date":"October 12, 1979",
+        "number_of_pages":180,"subjects":[{"name":"Humour"}],
+        "cover":{"large":"https://covers.example.com/1-L.jpg"},
+        "identifiers":{"isbn_10":["0330258648"],"isbn_13":["9780330258647"]}}}"#;
+
+    /// Music and books, each only from its own service.
+    fn one_of_each(address: &str) -> Result<Reply, Trouble> {
+        if address.starts_with("https://openlibrary.org/api/books?") {
+            reply(200, ONE_BOOK)
+        } else {
+            one_release(address)
+        }
+    }
+
     #[gpui_kit::test]
-    fn only_what_may_be_music_and_is_not_in_the_library_is_looked_up(cx: &mut TestAppContext) {
+    fn each_barcode_is_asked_of_its_own_service_and_only_if_the_library_does_not_have_it(
+        cx: &mut TestAppContext,
+    ) {
         let tmp = imported_library();
         let (handle, app) = scanning(cx, &tmp.path().join("data"));
-        let asked = answer_lookups(cx, &app, one_release);
+        let asked = answer_lookups(cx, &app, one_of_each);
         look_up_online(cx, handle);
-        for code in [
-            "5012345678900",
-            "5000000000017",
-            "9780141036144",
-            "tt0133093",
-            "rubbish",
-        ] {
+        for code in ["5012345678900", "5000000000017", "tt0133093", "rubbish"] {
             scan(cx, handle, code);
             assert_eq!(online(cx, handle), [""; 0], "{code}");
         }
         assert!(asked.lock().unwrap().is_empty());
-        scan(cx, handle, "96385074");
-        assert_eq!(online(cx, handle).len(), 2, "an EAN-8");
+        for (code, service, said) in [
+            ("96385074", "musicbrainz.org", "MusicBrainz has it."),
+            (ISBN, "//openlibrary.org", "Open Library has it."),
+            (
+                "0330258648",
+                "//openlibrary.org",
+                "Open Library doesn't know it.",
+            ),
+        ] {
+            asked.lock().unwrap().clear();
+            scan(cx, handle, code);
+            assert_eq!(online(cx, handle)[0], said, "{code}");
+            let asked = asked.lock().unwrap();
+            let own = |address: &String| {
+                address.contains(service)
+                    || (service == "musicbrainz.org" && address.contains("coverartarchive.org"))
+            };
+            assert!(
+                !asked.is_empty() && asked.iter().all(own),
+                "{code}: {asked:?}"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_book_is_checked_and_saved_and_its_answer_is_kept(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = scanning(cx, &data);
+        let asked = answer_lookups(cx, &app, one_of_each);
+        look_up_online(cx, handle);
+        scan(cx, handle, ISBN);
+        let book = [
+            "Open Library has it.",
+            "Made-up Book · A Writer, Another · 1979 · A Press",
+        ];
+        assert_eq!(online(cx, handle), book);
+        cx.executor().advance_clock(SECOND);
+        scan(cx, handle, ISBN);
+        assert_eq!(online(cx, handle), book);
+        assert_eq!(asked.lock().unwrap().len(), 1, "it was kept");
+        assert_eq!(
+            stored(
+                &data,
+                &format!(
+                    "SELECT source_api, media_type_hint FROM barcode_cache WHERE barcode = '{ISBN}'"
+                )
+            ),
+            ["open_library", "book"]
+        );
+        turn(cx, handle, |window, cx| window.click("scan-use", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                value(window, "form-source"),
+                "Open Library gave these details. Change what isn't right."
+            );
+            assert_eq!(value(window, "form-subtitle"), "A Writer, Another");
+            window.click("form-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(
+            answered(cx, handle),
+            format!("{ISBN} is in your collection.")
+        );
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT title, subtitle, CAST(year AS TEXT), publisher, barcode_type, media_type,
+                 source_apis, genres, cover_url, extra_metadata
+                 FROM media_items ORDER BY rowid DESC LIMIT 1"
+            ),
+            [
+                "Made-up Book",
+                "A Writer, Another",
+                "1979",
+                "A Press",
+                "isbn13",
+                "book",
+                r#"["open_library"]"#,
+                r#"["Humour"]"#,
+                "https://covers.example.com/1-L.jpg",
+                r#"{"authors":["A Writer","Another"],"isbn10":"0330258648","isbn13":"9780330258647","page_count":180}"#
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn what_goes_wrong_names_the_service_that_was_asked(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        look_up_online(cx, handle);
+        for (trouble, said) in [
+            (
+                Trouble::Unreachable,
+                "Open Library couldn't be reached. Check the internet connection, then scan it again.",
+            ),
+            (Trouble::Refused, "Open Library refused to answer."),
+            (
+                Trouble::Busy {
+                    again_in: std::time::Duration::from_secs(10),
+                },
+                "Open Library is busy. Scan it again in 10 seconds.",
+            ),
+            (
+                Trouble::Unreadable,
+                "Open Library sent an answer that can't be read.",
+            ),
+        ] {
+            answer_lookups(cx, &app, move |_| Err(trouble));
+            cx.executor().advance_clock(SECOND);
+            scan(cx, handle, ISBN);
+            assert_eq!(online(cx, handle), [said]);
+        }
     }
 
     #[gpui_kit::test]
@@ -9086,6 +9209,18 @@ mod tests {
                 "discogs",
                 r#"{"id":1,"title":"Not ours to read yet"}"#,
             ),
+            // Each can be read, but not as what the other service sent.
+            (
+                "9780141036137",
+                "open_library",
+                r#"{"title":"Kept Book","authors":null}"#,
+            ),
+            (
+                "9780330258647",
+                "google_books",
+                r#"{"title":"Not ours to read yet"}"#,
+            ),
+            ("4006381333962", "open_library", r#"{"title":"A Book"}"#),
         ] {
             let row = format!(
                 "INSERT INTO barcode_cache VALUES ('{barcode}', 'music', '{json}', '{source}', {now})"
@@ -9098,8 +9233,18 @@ mod tests {
         look_up_online(cx, handle);
         scan(cx, handle, "4006381333931");
         assert_eq!(online(cx, handle), ["MusicBrainz has it.", "Kept"]);
+        scan(cx, handle, "9780141036137");
+        assert_eq!(online(cx, handle), ["Open Library has it.", "Kept Book"]);
         assert_eq!(asked.lock().unwrap().len(), 0);
-        for (ix, code) in ["4006381333948", "4006381333955"].into_iter().enumerate() {
+        for (ix, code) in [
+            "4006381333948",
+            "4006381333955",
+            "9780330258647",
+            "4006381333962",
+        ]
+        .into_iter()
+        .enumerate()
+        {
             scan(cx, handle, code);
             assert!(
                 online(cx, handle)[0].contains("couldn't be reached"),
@@ -9109,8 +9254,11 @@ mod tests {
         }
         // The damaged one is gone, and another service's isn't ours to drop.
         let left = "SELECT group_concat(source_api, ' ') FROM
-            (SELECT * FROM barcode_cache WHERE barcode LIKE '4006381%' ORDER BY barcode)";
-        assert_eq!(stored(&data, left), ["musicbrainz discogs"]);
+            (SELECT * FROM barcode_cache WHERE cached_at = {now} ORDER BY barcode)";
+        assert_eq!(
+            stored(&data, &left.replace("{now}", &now.to_string())),
+            ["musicbrainz discogs open_library open_library google_books"]
+        );
     }
 
     #[gpui_kit::test]

@@ -26,9 +26,9 @@ use gpui_kit::{
 use scanner_domain::{
     barcode,
     catalogue::MediaType,
-    lookup::{self, Found, Trouble},
+    lookup::{self, Found, Source, Trouble},
 };
-use scanner_integrations::musicbrainz::{self, MusicBrainz};
+use scanner_integrations::Services;
 use scanner_storage::BarcodeMatch;
 
 use crate::collection_table::CollectionRows;
@@ -39,7 +39,7 @@ const REPEAT: Duration = Duration::from_millis(300);
 /// How much of what isn't a barcode is shown again.
 const SHOWN: usize = 60;
 
-/// Says which program asks, as MusicBrainz wants. Whether to add an address to reach its owner at is
+/// Says which program asks, as the services want. Whether to add an address to reach its owner at is
 /// the owner's to decide (record 0006, question 2).
 #[cfg(not(test))]
 const USER_AGENT: &str = concat!("RustyMediaScanner/", env!("CARGO_PKG_VERSION"));
@@ -96,6 +96,7 @@ type Looked = Result<lookup::Answer, Trouble>;
 
 /// What the services that know barcodes say of one that the library doesn't have.
 struct Online {
+    source: Source,
     barcode: String,
     /// `None` until the answer comes.
     answer: Option<Looked>,
@@ -118,25 +119,26 @@ impl Online {
     }
 
     fn said(&self) -> String {
+        let service = self.source.label();
         if let Some((_, sent)) = &self.chosen {
             return match sent {
-                None => "Asking MusicBrainz for that release…".into(),
-                Some(Ok(lookup::Answer::One(_))) => "MusicBrainz sent that release.".into(),
+                None => format!("Asking {service} for that release…"),
+                Some(Ok(lookup::Answer::One(_))) => format!("{service} sent that release."),
                 Some(Ok(_)) => {
-                    "MusicBrainz doesn't have that release any more. Choose another.".into()
+                    format!("{service} doesn't have that release any more. Choose another.")
                 }
-                Some(Err(trouble)) => went_wrong(trouble, "choose"),
+                Some(Err(trouble)) => went_wrong(service, trouble, "choose"),
             };
         }
         match &self.answer {
-            None => "Asking MusicBrainz…".into(),
-            Some(Ok(lookup::Answer::Nothing)) => "MusicBrainz doesn't know it.".into(),
-            Some(Ok(lookup::Answer::One(_))) => "MusicBrainz has it.".into(),
+            None => format!("Asking {service}…"),
+            Some(Ok(lookup::Answer::Nothing)) => format!("{service} doesn't know it."),
+            Some(Ok(lookup::Answer::One(_))) => format!("{service} has it."),
             Some(Ok(lookup::Answer::Several(releases))) => format!(
-                "MusicBrainz has {} releases with this barcode. Choose yours.",
+                "{service} has {} releases with this barcode. Choose yours.",
                 releases.len()
             ),
-            Some(Err(trouble)) => went_wrong(trouble, "scan"),
+            Some(Err(trouble)) => went_wrong(service, trouble, "scan"),
         }
     }
 
@@ -179,10 +181,10 @@ fn line<const N: usize>(parts: [Option<String>; N]) -> String {
 }
 
 /// Why there is no answer, and what to do again.
-fn went_wrong(trouble: &Trouble, again: &str) -> String {
+fn went_wrong(service: &str, trouble: &Trouble, again: &str) -> String {
     match trouble {
         Trouble::Unreachable => format!(
-            "MusicBrainz couldn't be reached. Check the internet connection, then {again} it again."
+            "{service} couldn't be reached. Check the internet connection, then {again} it again."
         ),
         Trouble::Busy { again_in } => {
             // Rounded up, so that it isn't too soon.
@@ -193,16 +195,16 @@ fn went_wrong(trouble: &Trouble, again: &str) -> String {
             };
             let s = if count == 1 { "" } else { "s" };
             let again = if again == "scan" { "Scan" } else { "Choose" };
-            format!("MusicBrainz is busy. {again} it again in {count} {unit}{s}.")
+            format!("{service} is busy. {again} it again in {count} {unit}{s}.")
         }
-        Trouble::Refused => "MusicBrainz refused to answer.".into(),
-        Trouble::Unreadable => "MusicBrainz sent an answer that can't be read.".into(),
+        Trouble::Refused => format!("{service} refused to answer."),
+        Trouble::Unreadable => format!("{service} sent an answer that can't be read."),
     }
 }
 
 /// Logs how a lookup went, and never of what.
-fn log_answer(answer: &Looked, was_kept: bool, took: Duration, what: &'static str) {
-    let (source, ms) = (musicbrainz::SOURCE, took.as_millis() as u64);
+fn log_answer(source: Source, answer: &Looked, was_kept: bool, took: Duration, what: &'static str) {
+    let (source, ms) = (source.name(), took.as_millis() as u64);
     match answer {
         Ok(answer) => {
             let answer = match answer {
@@ -253,7 +255,7 @@ pub struct Scan {
     is_online: bool,
     /// Whether what is saved from here goes to the wishlist.
     wishlist: bool,
-    music: Arc<MusicBrainz>,
+    services: Arc<Services>,
     online: Option<Online>,
     /// The code just scanned, while it is looked for: it may be asked about, once. Nothing else is,
     /// such as one that is looked for again because the library was read again.
@@ -313,7 +315,7 @@ impl Scan {
             looking: None,
             is_online: false,
             wishlist: false,
-            music: Arc::new(MusicBrainz::new(ask, Default::default())),
+            services: Arc::new(Services::new(ask, Default::default())),
             online: None,
             may_ask: false,
             asking: None,
@@ -365,7 +367,7 @@ impl Scan {
             now: Arc::new(move || start + *read.lock().unwrap()),
             wait: Arc::new(move |time| *passed.lock().unwrap() += time),
         };
-        self.music = Arc::new(MusicBrainz::new(ask, clock));
+        self.services = Arc::new(Services::new(ask, clock));
     }
 
     fn submit(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -418,23 +420,26 @@ impl Scan {
         }));
     }
 
-    /// Asks MusicBrainz what a barcode that was just scanned is of, unless its answer was kept.
+    /// Asks the service for its kind what a barcode that was just scanned is of, unless its answer was kept.
     fn ask_about(&mut self, barcode: &str, cx: &mut Context<Self>) {
         let may_ask = std::mem::take(&mut self.may_ask);
-        if !may_ask || !self.is_online || !lookup::may_be_music(barcode::detect(barcode)) {
+        let source = Source::for_barcode(barcode::detect(barcode));
+        let Some(source) = source.filter(|_| may_ask && self.is_online) else {
             return;
-        }
+        };
         let table = self.table.read(cx).delegate();
-        let Some(kept) = table.kept_answer(barcode.into(), cx) else {
+        let Some(kept) = table.kept_answer(source, barcode.into(), cx) else {
             return;
         };
         self.online = Some(Online {
+            source,
             barcode: barcode.into(),
             answer: None,
             chosen: None,
         });
         let stop = Arc::new(AtomicBool::new(false));
-        let (music, stopping, barcode) = (self.music.clone(), stop.clone(), barcode.to_owned());
+        let (services, stopping, barcode) =
+            (self.services.clone(), stop.clone(), barcode.to_owned());
         let task = cx.spawn(async move |this, cx| {
             let started = cx.background_executor().now();
             let kept = kept.await;
@@ -445,7 +450,7 @@ impl Scan {
                     let barcode = barcode.clone();
                     let asked = cx
                         .background_executor()
-                        .spawn(async move { music.by_barcode(&barcode, &stopping) });
+                        .spawn(async move { services.by_barcode(source, &barcode, &stopping) });
                     asked.await
                 }
             };
@@ -454,11 +459,11 @@ impl Scan {
                 let answer = answer.map(|(answer, keep)| {
                     if let Some(json) = keep {
                         let table = scan.table.read(cx).delegate();
-                        table.keep_answer(barcode, json, cx);
+                        table.keep_answer(source, barcode, json, cx);
                     }
                     answer
                 });
-                log_answer(&answer, was_kept, took, "a barcode");
+                log_answer(source, &answer, was_kept, took, "a barcode");
                 if let Some(online) = &mut scan.online {
                     online.answer = Some(answer);
                 }
@@ -487,19 +492,19 @@ impl Scan {
         let Some(release) = releases.get(ix).filter(|_| !under_way_or_here) else {
             return;
         };
-        let id = release.source_id.clone();
+        let (source, id) = (online.source, release.source_id.clone());
         online.chosen = Some((ix, None));
         let stop = Arc::new(AtomicBool::new(false));
-        let (music, stopping) = (self.music.clone(), stop.clone());
+        let (services, stopping) = (self.services.clone(), stop.clone());
         let task = cx.spawn(async move |this, cx| {
             let started = cx.background_executor().now();
             let asked = cx
                 .background_executor()
-                .spawn(async move { music.by_id(&id, &stopping) });
+                .spawn(async move { services.release(&id, &stopping) });
             let answer = asked.await;
             let took = cx.background_executor().now().duration_since(started);
             let _ = this.update(cx, |scan, cx| {
-                log_answer(&answer, false, took, "a release");
+                log_answer(source, &answer, false, took, "a release");
                 if let Some(online) = &mut scan.online {
                     online.chosen = Some((ix, Some(answer)));
                 }
@@ -717,7 +722,7 @@ impl Render for Scan {
                         .items_center()
                         .child(
                             Switch::new("look-up-online")
-                                .label("Look up music online")
+                                .label("Look up barcodes online")
                                 .checked(self.is_online)
                                 .on_change(cx.listener(|scan, on: &bool, window, cx| {
                                     scan.turn_lookups(*on, window, cx);
@@ -725,7 +730,7 @@ impl Render for Scan {
                         )
                         .child(
                             Label::new(
-                                "While this is on, MusicBrainz is sent each barcode you scan that isn't in your library, unless it is an ISBN or an IMDb ID, and the Cover Art Archive is asked for the cover of what it finds.",
+                                "While this is on, each barcode you scan that isn't in your library is sent to one service: an ISBN to Open Library, and any other but an IMDb ID to MusicBrainz. The Cover Art Archive is asked for the cover of the music that is found.",
                             )
                             .text_sm()
                             .text_color(cx.theme().muted_foreground),

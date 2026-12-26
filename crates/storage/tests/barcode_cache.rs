@@ -1,3 +1,4 @@
+use scanner_domain::lookup::Source;
 use scanner_storage::barcode_cache::{self, Kept};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -19,8 +20,7 @@ fn an_answer_is_kept_for_seven_days_under_mymediascanners_key() {
     barcode_cache::keep(
         &conn,
         "0-12345-67890-5",
-        "musicbrainz",
-        "music",
+        Source::MusicBrainz,
         "{\"a\":1}",
         now,
     )
@@ -33,8 +33,7 @@ fn an_answer_is_kept_for_seven_days_under_mymediascanners_key() {
     barcode_cache::keep(
         &conn,
         "012345678905",
-        "musicbrainz",
-        "music",
+        Source::MusicBrainz,
         "{\"a\":2}",
         now + 1,
     )

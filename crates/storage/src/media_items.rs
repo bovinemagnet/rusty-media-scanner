@@ -107,7 +107,7 @@ fn insert(
             wishlist,
             found.and_then(|found| found.cover_url.as_ref()),
             list(found.map_or(&[], |found| &found.genres)),
-            list(&found.map(|found| found.source.to_string()).into_iter().collect::<Vec<_>>()),
+            list(&found.map(|found| found.source.name().to_string()).into_iter().collect::<Vec<_>>()),
             series,
         ],
     )?;

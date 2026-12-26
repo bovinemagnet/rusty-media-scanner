@@ -72,7 +72,7 @@ The window opens with 10,000 synthetic items.
 == Viewing an imported library
 
 The window can also show a real library.
-From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand or from a <<lookup,lookup>>, edit an item, rate an item, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
+From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand or from a <<lookup,barcode lookup>>, edit an item, rate an item, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
 
 Start the app with a data folder:
 
@@ -297,7 +297,7 @@ Items in Trash don't count.
 * kbd:[Esc] empties the field.
 * A sidebar category, kbd:[⌘+F] or kbd:[Ctrl+F] leaves the Scan screen.
 
-Nothing is looked up on the internet unless you turn on <<lookup,looking music up>>.
+Nothing is looked up on the internet unless you turn on <<lookup,looking barcodes up>>.
 
 "Save to" chooses where an item added with "Add by hand", "Add anyway" or "Check and save" goes: "Collection" or "Wishlist".
 The choice stays for the next scan until the window closes.
@@ -315,34 +315,42 @@ WARNING: A scan made while another box has the focus is typed into that box.
 In the "Add item by hand" and "Edit item" forms opened from the collection, the scanner's kbd:[Enter] in a one-line box then saves the form.
 
 [#lookup]
-==== Looking music up online
+==== Looking barcodes up online
 
-The Scan screen has a switch, "Look up music online".
+The Scan screen has a switch, "Look up barcodes online".
 It is off until you turn it on, and a library <<remembered,remembers the choice>>.
 Turning it on asks nothing until the next scan.
 
-While it is on, a scanned or typed barcode that is neither in your collection nor on your wishlist is looked up at MusicBrainz.
-An ISBN or IMDb ID is not looked up.
-MusicBrainz receives the barcode, and the Cover Art Archive is asked for the cover of the release found.
+While it is on, each scanned or typed barcode that is neither in your collection nor on your wishlist goes to one service:
+
+* an ISBN, of 10 or 13 characters, to Open Library;
+* an IMDb ID to nobody;
+* anything else to MusicBrainz.
+
+The text under the switch says so.
+An ISBN-10 is asked for as it was scanned, with an x in upper case.
+For music that is found, the Cover Art Archive is asked for the cover.
 The requests carry the app's name and version, and nothing about you.
 
-The screen then says one of these:
+The screen then says one of these, naming the service, for example "Open Library couldn't be reached":
 
-* MusicBrainz has it, with the title, artist, year, format and label.
-* There are several releases with this barcode. Up to five are listed, the likeliest first.
-* MusicBrainz doesn't know the barcode.
-* MusicBrainz couldn't be reached.
-* MusicBrainz is busy, and how long to wait.
-* MusicBrainz refused the request.
-* MusicBrainz sent an answer that can't be read.
+* The service has it. Music shows the title, artist, year, format and label. A book shows the title, authors, year and publisher.
+* MusicBrainz has several releases with this barcode. Up to five are listed, the likeliest first. Open Library has one book for an ISBN, so there is nothing to choose between.
+* The service doesn't know the barcode.
+* The service couldn't be reached.
+* The service is busy, and how long to wait.
+* The service refused to answer.
+* The service sent an answer that can't be read.
 
 You can always still add the item by hand.
 An answer opens nothing and doesn't take the focus, because the next scan may be half typed when it comes.
 
-Books, films, TV and games can't be looked up yet.
+Films, TV and games can't be looked up yet.
+Google Books isn't asked, because it needs a key. It is planned with the other services that need one.
 
 A single, complete answer is kept in the library for seven days, so the same barcode isn't asked about twice.
-Requests to MusicBrainz are at least 1.1 seconds apart.
+Open Library answers that MyMediaScanner kept are read too. A kept Google Books answer isn't used yet.
+Requests to one service are at least 1.1 seconds apart.
 A service that says it is busy is left alone for as long as it says, up to 15 minutes, or for 10 seconds if it doesn't say.
 An answer must be complete within 20 seconds.
 
@@ -356,11 +364,12 @@ If none of them is yours, press "Add by hand".
 
 ===== Check and save
 
-When there is one release, or you have chosen one, press "Check and save".
-The form "Check what was found" opens, filled in with what MusicBrainz gave.
+When there is one book or release, or you have chosen a release, press "Check and save".
+The form "Check what was found" opens, filled in with what the service gave, and names the service.
 Change what isn't right, then press "Save to collection" or "Save to wishlist", as chosen under "Save to".
 kbd:[Enter] in a box does not save.
 What was found is saved with the item, including what the form doesn't show, such as the cover's address, the genres and the series.
+For a book, that includes the page count, both ISBNs and the subjects, which become its genres.
 The cover isn't shown in the form.
 
 ===== The same title and year
@@ -374,14 +383,14 @@ The question takes the focus, and kbd:[Enter] on it, typed or sent by a scanner,
 If you change the title or year, it is asked again.
 It isn't asked after "Add anyway", or for an item added with "Add item" in the header.
 
-NOTE: The lookup, choosing a release included, has been tested on made-up answers only. No real request has been made to MusicBrainz yet.
+NOTE: The lookup, choosing a release included, has been tested on made-up answers only. No real request has been made to MusicBrainz or Open Library yet.
 
 [#covers]
 == Covers
 
 The grid and the detail panel can show covers from the internet.
 Covers are off until you turn them on, and until then none of your items' covers is asked for.
-<<lookup,Looking music up>> is a separate switch, and asks the Cover Art Archive for the cover of a release it finds.
+<<lookup,Looking barcodes up>> is a separate switch, and asks the Cover Art Archive for the cover of a music release it finds.
 
 In an open library, press "Covers…" in the sidebar and turn on "Show covers from the internet".
 The demo, a first run and a library that couldn't be opened offer no covers.
@@ -418,7 +427,7 @@ A library keeps eight things between launches:
 * the theme (`theme_brightness`: `system`, `light` or `dark`);
 * the detail panel's width (`detail_panel_width`, in pixels; unset until you drag the panel);
 * whether <<covers,covers>> are shown (`show_covers`);
-* whether <<lookup,music is looked up online>> (`look_up_online`).
+* whether <<lookup,barcodes are looked up online>> (`look_up_online`).
 
 They are saved in `settings.json` in the library's folder, half a second after the last change, or at once when you quit.
 The other settings in that file keep their values.
@@ -445,7 +454,7 @@ The demo saves nothing, and neither does a library that couldn't be opened.
 Nothing is saved on the welcome screen either, but what you changed there is saved once you start, import or restore a library.
 
 If `settings.json` is from a newer version or can't be read, the library opens with the usual settings.
-A notice above the list says so, for example "The window's settings (settings.json in the library's folder) can't be read, so the usual ones are used, and changes to the window, the view, the text size, the theme, the detail panel's width, covers and looking music up online won't be kept. The file wasn't changed."
+A notice above the list says so, for example "The window's settings (settings.json in the library's folder) can't be read, so the usual ones are used, and changes to the window, the view, the text size, the theme, the detail panel's width, covers and looking barcodes up online won't be kept. The file wasn't changed."
 Nothing is saved in that run.
 
 A <<backup,backup>> doesn't hold the settings, so restoring one leaves them alone.
@@ -505,7 +514,7 @@ The app's own lines about covers never name an address.
 |Quit. It works from dialogs too.
 
 |kbd:[Enter] (in the Scan field)
-|Look for the code in the library, and, if <<lookup,looking music up>> is on and it isn't there, at MusicBrainz.
+|Look for the code in the library, and, if <<lookup,looking barcodes up>> is on and it isn't there, ask the service for its kind.
 
 |kbd:[Esc] (in the Scan field)
 |Empty the field.

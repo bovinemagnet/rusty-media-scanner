@@ -318,12 +318,18 @@ impl Render for ItemForm {
                     .id("form-barcode")
                     .text_sm()
             }))
-            .when(
-                self.scanned.as_ref().is_some_and(|s| s.found.is_some()),
-                |form| {
-                    let said = "MusicBrainz gave these details. Change what isn't right.";
-                    form.child(Label::new(said).id("form-source").text_sm())
-                },
+            .children(
+                self.scanned
+                    .as_ref()
+                    .and_then(|s| s.found.as_ref())
+                    .map(|found| {
+                        let service = found.source.label();
+                        Label::new(format!(
+                            "{service} gave these details. Change what isn't right."
+                        ))
+                        .id("form-source")
+                        .text_sm()
+                    }),
             )
             .child(labelled("Type", button_row().children(types)))
             .child(field("Title", "form-title", &self.title))
