@@ -52,6 +52,16 @@ impl Source {
     }
 }
 
+/// Who gave the details, for the user. A service that this app doesn't ask yet has only its stored name.
+pub fn service_label(sources: &[String]) -> String {
+    let known = [Source::MusicBrainz, Source::OpenLibrary];
+    let label = |name: &String| {
+        let known = known.iter().find(|source| source.name() == name);
+        known.map_or(name.clone(), |source| source.label().into())
+    };
+    sources.iter().map(label).collect::<Vec<_>>().join(", ")
+}
+
 /// Why a service gave no answer. "Nothing found" is an answer, and isn't one of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
@@ -77,10 +87,13 @@ pub enum Answer {
 /// What was found, in the terms of the library's columns.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
-    pub source: Source,
+    /// The services it is from, as MyMediaScanner names them (`source_apis`). A batch that was imported
+    /// can have some that aren't a [`Source`].
+    pub sources: Vec<String>,
     pub media_type: MediaType,
     pub title: Option<String>,
     pub subtitle: Option<String>,
+    pub description: Option<String>,
     pub year: Option<i64>,
     pub publisher: Option<String>,
     pub format: Option<String>,
@@ -88,6 +101,8 @@ pub struct Found {
     pub cover_url: Option<String>,
     pub series_id: Option<String>,
     pub series_name: Option<String>,
+    pub critic_score: Option<f64>,
+    pub critic_source: Option<String>,
     /// The `extra_metadata` column: a JSON object.
     pub extra_metadata: String,
 }

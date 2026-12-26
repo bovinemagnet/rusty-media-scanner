@@ -1198,7 +1198,10 @@ fn looked_up() -> (ItemMetadata, Found) {
         ..Default::default()
     };
     let found = Found {
-        source: scanner_domain::lookup::Source::MusicBrainz,
+        sources: vec![scanner_domain::lookup::Source::MusicBrainz.name().into()],
+        description: None,
+        critic_score: None,
+        critic_source: None,
         media_type: scanner_domain::catalogue::MediaType::Music,
         title: Some("As it was found".into()),
         subtitle: None,
@@ -1212,6 +1215,23 @@ fn looked_up() -> (ItemMetadata, Found) {
         extra_metadata: r#"{"z":1,"a":[null,"ü"],"musicbrainz_release_id":"r-1"}"#.into(),
     };
     (form, found)
+}
+
+#[test]
+fn a_critics_score_is_saved_with_every_service_that_was_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
+    let (form, mut found) = looked_up();
+    found.sources = vec!["discogs".into(), "audiodb".into()];
+    found.critic_score = Some(8.5);
+    found.critic_source = Some("TheAudioDB".into());
+    let id = media_items::add_scanned(&mut conn, &form, "4006381333931", Some(&found), false, 5)
+        .unwrap();
+    let row = columns(&conn, &id);
+    let text = |text: &str| rusqlite::types::Value::Text(text.into());
+    assert_eq!(row["source_apis"], text(r#"["discogs","audiodb"]"#));
+    assert_eq!(row["critic_score"], rusqlite::types::Value::Real(8.5));
+    assert_eq!(row["critic_source"], text("TheAudioDB"));
 }
 
 #[test]

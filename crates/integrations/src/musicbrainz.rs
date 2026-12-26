@@ -412,7 +412,10 @@ impl Release {
         };
         let tags = self.tags.iter().flatten();
         Found {
-            source: Source::MusicBrainz,
+            sources: vec![Source::MusicBrainz.name().into()],
+            description: None,
+            critic_score: None,
+            critic_source: None,
             media_type: MediaType::Music,
             title: self.title.clone(),
             subtitle: self.artist(),
@@ -492,7 +495,10 @@ mod tests {
         assert_eq!(
             found,
             Found {
-                source: Source::MusicBrainz,
+                sources: vec![Source::MusicBrainz.name().into()],
+                description: None,
+                critic_score: None,
+                critic_source: None,
                 media_type: MediaType::Music,
                 title: Some("Vertigo 2005 // Live From Chicago".into()),
                 subtitle: Some("U2".into()),

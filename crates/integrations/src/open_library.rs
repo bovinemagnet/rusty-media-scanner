@@ -162,7 +162,10 @@ impl Work {
         let subjects = self.subject.iter().flatten().take(MOST_SUBJECTS);
         let cover = |id| format!("https://covers.openlibrary.org/b/id/{id}-L.jpg");
         Found {
-            source: Source::OpenLibrary,
+            sources: vec![Source::OpenLibrary.name().into()],
+            description: None,
+            critic_score: None,
+            critic_source: None,
             media_type: MediaType::Book,
             title: self.title.clone(),
             subtitle: joined(authors),
@@ -225,7 +228,10 @@ impl Book {
         };
         let cover = self.cover.as_ref();
         Found {
-            source: Source::OpenLibrary,
+            sources: vec![Source::OpenLibrary.name().into()],
+            description: None,
+            critic_score: None,
+            critic_source: None,
             media_type: MediaType::Book,
             title: self.title.clone(),
             subtitle: joined(&names(&self.authors)),
@@ -301,7 +307,10 @@ mod tests {
         assert_eq!(
             found,
             Found {
-                source: Source::OpenLibrary,
+                sources: vec![Source::OpenLibrary.name().into()],
+                description: None,
+                critic_score: None,
+                critic_source: None,
                 media_type: MediaType::Book,
                 title: Some("The Hitchhiker's Guide to the Galaxy".into()),
                 subtitle: Some("Douglas Adams".into()),
@@ -442,7 +451,10 @@ mod tests {
         assert_eq!(
             *found,
             Found {
-                source: Source::OpenLibrary,
+                sources: vec![Source::OpenLibrary.name().into()],
+                description: None,
+                critic_score: None,
+                critic_source: None,
                 media_type: MediaType::Book,
                 title: Some("Good Omens".into()),
                 subtitle: Some("Terry Pratchett, Neil Gaiman".into()),

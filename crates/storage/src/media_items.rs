@@ -99,16 +99,18 @@ fn insert(
         _ => None,
     };
     tx.execute(
-        "INSERT INTO media_items (id, barcode, barcode_type, media_type, title, subtitle, year, publisher, format, description, extra_metadata, user_review, date_added, date_scanned, updated_at, acquired_at, ownership_status, cover_url, genres, source_apis, series_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, iif(?11 IS NULL, ?14, json_set(?14, '$.resolution', ?11)), ?12, ?13, ?13, ?13, iif(?15, NULL, ?13), iif(?15, 'wishlist', 'owned'), ?16, ?17, ?18, ?19)",
+        "INSERT INTO media_items (id, barcode, barcode_type, media_type, title, subtitle, year, publisher, format, description, extra_metadata, user_review, date_added, date_scanned, updated_at, acquired_at, ownership_status, cover_url, genres, source_apis, series_id, critic_score, critic_source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, iif(?11 IS NULL, ?14, json_set(?14, '$.resolution', ?11)), ?12, ?13, ?13, ?13, iif(?15, NULL, ?13), iif(?15, 'wishlist', 'owned'), ?16, ?17, ?18, ?19, ?20, ?21)",
         params![
             id, item.barcode, item.barcode_type, item.media_type, item.title, item.subtitle, item.year, item.publisher, item.format, item.description, item.resolution, item.review, now_ms,
             found.map_or("{}", |found| &found.extra_metadata),
             wishlist,
             found.and_then(|found| found.cover_url.as_ref()),
             list(found.map_or(&[], |found| &found.genres)),
-            list(&found.map(|found| found.source.name().to_string()).into_iter().collect::<Vec<_>>()),
+            list(found.map_or(&[], |found| &found.sources)),
             series,
+            found.and_then(|found| found.critic_score),
+            found.and_then(|found| found.critic_source.as_ref()),
         ],
     )?;
     record_change(&tx, Entity::MediaItem, &id, Operation::Insert, now_ms)?;

@@ -13,7 +13,8 @@ rusqlite = { version = "=0.43.0", features = ["bundled", "backup", "hooks"] }
 # Read models (`MediaSummary`) and the media-type read rule; dependencies point inward to the domain.
 scanner-domain.workspace = true
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `raw_value` keeps `extra_metadata` as it came inside a batch's JSON.
+serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
 thiserror = "2"
 # UUID v7 for new IDs, as MyMediaScanner generates them.

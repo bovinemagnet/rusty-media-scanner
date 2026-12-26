@@ -2,6 +2,7 @@
 //! repositories, import and backup. Only this crate depends on `rusqlite`.
 
 pub mod barcode_cache;
+pub mod batches;
 pub mod cancel;
 pub mod data_dir;
 pub mod import;
