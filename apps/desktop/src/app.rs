@@ -6,7 +6,7 @@ use crate::{
     import::{self, Import, Kind, Step},
     item_form::{self, ItemForm},
     remembered::{Brightness, Remembered},
-    scan::{AddScanned, Scan},
+    scan::{AddScanned, Scan, TurnedLookups},
 };
 #[cfg(feature = "measure")]
 #[path = "measure.rs"]
@@ -250,6 +250,14 @@ impl CatalogueApp {
         });
         let grid = cx.new(|cx| CollectionGrid::new(table.clone(), covers.clone(), cx));
         let scan = cx.new(|cx| Scan::new(table.clone(), window, cx));
+        scan.update(cx, |scan, _| {
+            scan.set_online(remembered.settings.look_up_online)
+        });
+        let lookups_turned = cx.subscribe(&scan, |app, _, turned: &TurnedLookups, cx| {
+            app.remembered.update(cx, |remembered, cx| {
+                remembered.keep_lookups(turned.0, cx);
+            });
+        });
         let scan_events =
             cx.subscribe_in(&scan, window, |app, _, event: &AddScanned, window, cx| {
                 app.clear_write_failure(cx);
@@ -371,6 +379,7 @@ impl CatalogueApp {
             detail_width,
             _subscriptions: vec![
                 scan_events,
+                lookups_turned,
                 appearance,
                 search_events,
                 from_events,
@@ -2760,6 +2769,8 @@ mod tests {
         AppContext, Entity, ScrollDelta, TestAppContext, WindowHandle, base, point, px, size,
         test::TestWindowExt,
     };
+    use scanner_domain::lookup::Trouble;
+    use scanner_integrations::service::Reply;
 
     fn mount(cx: &mut TestAppContext) -> WindowHandle<base::Root> {
         mount_view(cx).0
@@ -8683,6 +8694,316 @@ mod tests {
                 assert_eq!(found.unwrap_or_default(), item);
                 assert!(window.try_find(("scan-match", 1usize)).is_none());
             });
+        }
+    }
+
+    /// Answers lookups in place of the network, and lists what was asked. Nothing waits.
+    fn answer_lookups(
+        cx: &mut TestAppContext,
+        app: &Entity<CatalogueApp>,
+        reply: impl Fn(&str) -> Result<Reply, Trouble> + Send + Sync + 'static,
+    ) -> Asked {
+        let asked = Asked::default();
+        let list = asked.clone();
+        cx.update(|cx| {
+            let scan = app.read(cx).scan.clone();
+            scan.update(cx, |scan, _| {
+                scan.answer_with(std::sync::Arc::new(move |address| {
+                    list.lock().unwrap().push(address.into());
+                    reply(address)
+                }))
+            });
+        });
+        asked
+    }
+
+    fn reply(status: u16, body: &str) -> Result<Reply, Trouble> {
+        Ok(Reply {
+            status,
+            retry_after: None,
+            body: body.into(),
+        })
+    }
+
+    const ONE_RELEASE: &str = r#"{"releases":[{"id":"r-1","title":"Made-up Album","status":"Official",
+        "date":"2001-08-27","country":"GB","artist-credit":[{"name":"A Band"}],
+        "label-info":[{"catalog-number":"FIX 101","label":{"name":"A Label"}}],
+        "media":[{"format":"CD","track-count":9}]}]}"#;
+
+    fn one_release(address: &str) -> Result<Reply, Trouble> {
+        if address.contains("/release/?") {
+            reply(200, ONE_RELEASE)
+        } else if address.contains("musicbrainz.org/ws/2/release/r-1") {
+            let release = ONE_RELEASE.trim_start_matches(r#"{"releases":["#);
+            reply(200, release.strip_suffix("]}").unwrap())
+        } else {
+            reply(404, "")
+        }
+    }
+
+    fn look_up_online(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) {
+        turn(cx, handle, |window, cx| window.click("look-up-online", cx));
+    }
+
+    fn online(cx: &mut TestAppContext, handle: WindowHandle<base::Root>) -> Vec<String> {
+        answered(cx, handle);
+        let mut said = Vec::new();
+        turn(cx, handle, |window, _| {
+            said.extend(label(window, "scan-online"));
+            said.extend((0usize..).map_while(|ix| {
+                let release = window.try_find(("scan-release", ix))?;
+                release.label().map(String::from)
+            }));
+        });
+        said
+    }
+
+    #[gpui_kit::test]
+    fn nobody_is_asked_about_a_barcode_until_lookups_are_turned_on(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = scanning(cx, &data);
+        let asked = answer_lookups(cx, &app, one_release);
+        scan(cx, handle, "4006381333931");
+        assert_eq!(online(cx, handle), [""; 0]);
+        look_up_online(cx, handle);
+        assert_eq!(online(cx, handle), [""; 0], "turning it on is not a scan");
+        assert!(asked.lock().unwrap().is_empty());
+        cx.executor().advance_clock(SECOND);
+
+        scan(cx, handle, "4006381333931");
+        assert_eq!(
+            online(cx, handle),
+            [
+                "MusicBrainz has it.",
+                "Made-up Album · A Band · 2001 · CD · A Label"
+            ]
+        );
+        assert_eq!(asked.lock().unwrap().len(), 3);
+        assert!(asked.lock().unwrap()[0].contains("barcode%3A4006381333931"));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(saved_settings(&data).unwrap()["look_up_online"], true);
+
+        // It is remembered, and so is the answer.
+        let mut again = cx.clone();
+        let (handle, app) = scanning(&mut again, &data);
+        let asked = answer_lookups(&mut again, &app, |_| Err(Trouble::Unreachable));
+        scan(&mut again, handle, "4006381333931");
+        assert_eq!(online(&mut again, handle).len(), 2);
+        assert!(asked.lock().unwrap().is_empty(), "it was kept");
+        look_up_online(&mut again, handle);
+        assert_eq!(online(&mut again, handle), [""; 0]);
+        scan(&mut again, handle, "4006381333948");
+        assert_eq!(online(&mut again, handle), [""; 0]);
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn only_what_may_be_music_and_is_not_in_the_library_is_looked_up(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        for code in [
+            "5012345678900",
+            "5000000000017",
+            "9780141036144",
+            "tt0133093",
+            "rubbish",
+        ] {
+            scan(cx, handle, code);
+            assert_eq!(online(cx, handle), [""; 0], "{code}");
+        }
+        assert!(asked.lock().unwrap().is_empty());
+        scan(cx, handle, "96385074");
+        assert_eq!(online(cx, handle).len(), 2, "an EAN-8");
+    }
+
+    #[gpui_kit::test]
+    fn each_kind_of_answer_is_told_apart(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        look_up_online(cx, handle);
+        let two = r#"{"releases":[
+            {"id":"b","title":"B","status":"Official","score":90},
+            {"id":"a","title":"A","status":"Official","score":100,"country":"US"}]}"#;
+        let busy = || {
+            Ok(Reply {
+                retry_after: Some("61".into()),
+                ..reply(503, "").unwrap()
+            })
+        };
+        for (answer, said) in [
+            (
+                reply(200, r#"{"releases":[]}"#),
+                vec!["MusicBrainz doesn't know it."],
+            ),
+            (
+                reply(200, two),
+                vec![
+                    "MusicBrainz has 2 releases with this barcode.",
+                    "A · US",
+                    "B",
+                ],
+            ),
+            (
+                Err(Trouble::Unreachable),
+                vec![
+                    "MusicBrainz couldn't be reached. Check the internet connection, then scan it again.",
+                ],
+            ),
+            (
+                reply(200, "<html>"),
+                vec!["MusicBrainz sent an answer that can't be read."],
+            ),
+            (reply(403, ""), vec!["MusicBrainz refused to answer."]),
+            (
+                busy(),
+                vec!["MusicBrainz is busy. Scan it again in 2 minutes."],
+            ),
+            (
+                reply(503, ""),
+                vec!["MusicBrainz is busy. Scan it again in 10 seconds."],
+            ),
+        ] {
+            answer_lookups(cx, &app, move |_| answer.clone());
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(300));
+            scan(cx, handle, "4006381333931");
+            assert_eq!(online(cx, handle), said);
+            turn(cx, handle, |window, _| {
+                assert!(
+                    window.try_find("scan-add").is_some(),
+                    "by hand it still can be added"
+                );
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_that_comes_too_late_is_dropped(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        let asked = answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.input("4006381333931", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        // All of it has been answered, and nothing done with that yet.
+        while asked.lock().unwrap().len() < 3 {
+            assert!(cx.executor().tick(), "it was never asked");
+        }
+        assert!(cx.read(|cx| app.read(cx).scan.read(cx).is_asking()));
+        scan(cx, handle, "5012345678900");
+        assert_eq!(answered(cx, handle), "5012345678900 is in your collection.");
+        assert_eq!(online(cx, handle), [""; 0]);
+    }
+
+    #[gpui_kit::test]
+    fn a_lookup_nobody_waits_for_any_more_asks_nobody(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        look_up_online(cx, handle);
+        // Leaving the screen, turning lookups off, and another scan, before it is asked.
+        for (id, code) in [
+            ("filter-all", ""),
+            ("look-up-online", ""),
+            ("", "5012345678900"),
+        ] {
+            let asked = answer_lookups(cx, &app, one_release);
+            cx.executor().advance_clock(SECOND);
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.input("4006381333931", cx);
+                window.press("enter", cx);
+            })
+            .unwrap();
+            while !cx.read(|cx| app.read(cx).scan.read(cx).is_asking()) {
+                assert!(cx.executor().tick(), "{id}{code}: it was never asked");
+            }
+            if code.is_empty() {
+                turn(cx, handle, |window, cx| window.click(id, cx));
+            } else {
+                scan(cx, handle, code);
+            }
+            assert_eq!(*asked.lock().unwrap(), [""; 0], "{id}{code}");
+            if id == "filter-all" {
+                turn(cx, handle, |window, cx| window.click("open-scan", cx));
+            } else if id == "look-up-online" {
+                look_up_online(cx, handle);
+            }
+            assert_eq!(online(cx, handle), [""; 0], "{id}{code}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_kept_by_mymediascanner_is_used_and_a_damaged_one_is_not(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let conn = scanner_storage::open(&data.join("library.sqlite")).unwrap();
+        for (barcode, source, json) in [
+            (
+                "4006381333931",
+                "musicbrainz",
+                r#"{"id":"k","title":"Kept","score":null}"#,
+            ),
+            ("4006381333948", "musicbrainz", "damaged"),
+            (
+                "4006381333955",
+                "discogs",
+                r#"{"id":1,"title":"Not ours to read yet"}"#,
+            ),
+        ] {
+            let row = format!(
+                "INSERT INTO barcode_cache VALUES ('{barcode}', 'music', '{json}', '{source}', {now})"
+            );
+            conn.execute_batch(&row).unwrap();
+        }
+        drop(conn);
+        let (handle, app) = scanning(cx, &data);
+        let asked = answer_lookups(cx, &app, |_| Err(Trouble::Unreachable));
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        assert_eq!(online(cx, handle), ["MusicBrainz has it.", "Kept"]);
+        assert_eq!(asked.lock().unwrap().len(), 0);
+        for (ix, code) in ["4006381333948", "4006381333955"].into_iter().enumerate() {
+            scan(cx, handle, code);
+            assert!(
+                online(cx, handle)[0].contains("couldn't be reached"),
+                "{code}"
+            );
+            assert_eq!(asked.lock().unwrap().len(), ix + 1);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_log_says_how_a_lookup_went_and_not_of_what(cx: &mut TestAppContext) {
+        let (log, _guard) = crate::logging::tests::capture();
+        let tmp = imported_library();
+        let (handle, app) = scanning(cx, &tmp.path().join("data"));
+        answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        scan(cx, handle, "4006381333931");
+        answer_lookups(cx, &app, |_| reply(200, "<html>"));
+        scan(cx, handle, "4006381333948");
+        let log = log.text();
+        for part in [
+            "a barcode was looked up",
+            "answer=\"one\"",
+            "Unreadable",
+            "musicbrainz",
+        ] {
+            assert!(log.contains(part), "{part}: {log}");
+        }
+        for private in ["40063813339", "Made-up", "A Band", "https"] {
+            assert!(!log.contains(private), "{private}: {log}");
         }
     }
 
