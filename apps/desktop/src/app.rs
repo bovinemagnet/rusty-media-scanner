@@ -12300,7 +12300,7 @@ mod tests {
         open_missing(cx, handle);
         assert_eq!(
             said(cx, handle, "missing-covers"),
-            "4 items have no cover. 1 of them can't be looked for yet: only music and books can."
+            "4 items in your collection and wishlist have no cover. 1 of them can't be looked for yet: only music and books can."
         );
         assert!(asked.lock().unwrap().is_empty(), "to count asks nobody");
         turn(cx, handle, |window, cx| {
@@ -12329,7 +12329,7 @@ mod tests {
         );
         assert_eq!(
             said(cx, handle, "missing-covers"),
-            "2 items have no cover. 1 of them can't be looked for yet: only music and books can."
+            "2 items in your collection and wishlist have no cover. 1 of them can't be looked for yet: only music and books can."
         );
         let asked = asked.lock().unwrap().join(" ");
         assert!(
@@ -12391,12 +12391,21 @@ mod tests {
         cx.run_until_parked();
         let settings = std::fs::read_to_string(data.join("settings.json")).unwrap();
         assert!(settings.contains(r#""look_up_online": true"#), "{settings}");
+        // The next launch starts with it on.
+        let (handle, _app) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        open_missing(cx, handle);
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("missing-online").checked(), Some(true));
+            assert!(window.try_find("missing-look").is_some());
+        });
     }
 
     #[gpui_kit::test]
     fn trouble_stops_the_search_and_the_rest_are_asked_about_first_next_time(
         cx: &mut TestAppContext,
     ) {
+        let (log, _guard) = crate::logging::tests::capture();
         let tmp = imported_library();
         let data = without_covers(&tmp);
         let (handle, app) = mount_source(cx, Source::Library(data.clone()));
@@ -12438,6 +12447,16 @@ mod tests {
             ["album https://covers.example/album.png 1, bare - 0, book - 0, film - 0"]
         );
         let now = cx.update(|cx| app.read(cx).table.read(cx).delegate().loads());
+        let log = log.own_lines().join("\n");
+        for said in [
+            "no cover could be asked for",
+            "the answer about a cover couldn't be read",
+        ] {
+            assert!(log.contains(said), "{log}");
+        }
+        for private in ["Private", "Bare", "9780141036137", "covers.example", "r-2"] {
+            assert!(!log.contains(private), "{private} is in the log: {log}");
+        }
         assert_eq!(now, loads, "there is nothing new to show");
     }
 

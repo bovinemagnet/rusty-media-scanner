@@ -273,7 +273,7 @@ An item whose stored address leads to nothing has a cover as far as this is conc
 
 Slices 1 to 4 and 7 to 10 were built without them; slice 2 took the cautious side of the first two, and slice 8 the proposal of the fourth.
 
-1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. And one switch for all the services, or one for each? Slice 4 has one. Before slice 2.
+1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. And one switch for all the services, or one for each? Slice 4 has one, and slice 10 shows it in the Covers dialog too, where turning it on also turns on the lookups for a scan. It is still called "Look up barcodes online", though a title or a MusicBrainz ID may be sent, as the text under it says. Before slice 2.
 2. **The repository's address in requests** (decision 6)? The repository is public, but its address contains the owner's account name. The alternative is the app's name alone, which MusicBrainz may slow down or refuse. Before slice 2.
 3. **The login keychain now** (decision 3), or no source that needs a key until Phase 9? Before slice 5.
 4. **Several matches in a batch.** MyMediaScanner takes the first. Proposed: queue it for review, as P3.4 asks, because the first can be the wrong edition. It means more to go through afterwards. Slice 8 does that until it is decided.

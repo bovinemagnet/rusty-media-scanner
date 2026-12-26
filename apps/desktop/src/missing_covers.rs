@@ -336,9 +336,16 @@ impl Render for MissingCovers {
         let (counted, can_look) = match &self.counted {
             None => ("Counting the items without a cover…".into(), 0),
             Some(Err(message)) => (message.clone(), 0),
-            Some(Ok((0, 0))) => ("Every item has a cover.".into(), 0),
+            Some(Ok((0, 0))) => (
+                "Every item in your collection and wishlist has a cover.".into(),
+                0,
+            ),
             Some(Ok((items, others))) => {
-                let mut said = count(items + others, "item has no cover.", "items have no cover.");
+                let mut said = count(
+                    items + others,
+                    "item in your collection and wishlist has no cover.",
+                    "items in your collection and wishlist have no cover.",
+                );
                 if *others > 0 {
                     let which = match items {
                         0 => "None of them can".into(),

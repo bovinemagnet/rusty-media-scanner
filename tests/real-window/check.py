@@ -571,7 +571,7 @@ MISSING_STEPS = [
     ("wait 1000", None),
     ("click id:open-covers", None),
     ("wait 700", None),
-    ("find id:missing-covers", {"role": "status", "label": "7 items have no cover. 5 of them can't be looked for yet: only music and books can."}),
+    ("find id:missing-covers", {"role": "status", "label": "7 items in your collection and wishlist have no cover. 5 of them can't be looked for yet: only music and books can."}),
     ("find id:missing-online", {"role": "switch", "checked": False}),
     ("screenshot {shots}/missing-covers.png", None),
     ("click id:missing-online", None),
