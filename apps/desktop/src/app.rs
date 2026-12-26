@@ -12901,4 +12901,100 @@ mod tests {
         assert!(batch(cx, handle)[0].contains("library"));
         assert_eq!(hosts(&asked), [MUSIC, SHOPS], "only about the other");
     }
+    #[gpui_kit::test]
+    fn the_undo_keys_are_the_batchs_unless_something_is_typed(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, app) = batching(cx, &tmp.path().join("data"));
+        let press = |cx: &mut TestAppContext, keys: &str| {
+            turn(cx, handle, |window, cx| window.press(keys, cx));
+        };
+        let field = |cx: &mut TestAppContext| {
+            let mut typed = String::new();
+            turn(cx, handle, |window, _| typed = value(window, "scan-field"));
+            typed
+        };
+        for code in ["4006381333931", "4006381333948"] {
+            scan(cx, handle, code);
+        }
+        // Nothing comes back into the field, where the next scan would be added to it.
+        press(cx, "secondary-z");
+        assert_eq!(batch(cx, handle), ["4006381333931 · Not looked up"]);
+        press(cx, "secondary-shift-z");
+        assert_eq!(batch(cx, handle).len(), 2);
+        // What is being typed has its own.
+        turn(cx, handle, |window, cx| window.input("40", cx));
+        press(cx, "secondary-z");
+        assert_eq!(field(cx), "");
+        assert_eq!(batch(cx, handle).len(), 2);
+        // The menu bar's Undo is the same.
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.dispatch_action(Box::new(gpui_kit::component::input::Undo), cx);
+        })
+        .unwrap();
+        assert_eq!(batch(cx, handle).len(), 1);
+        // Outside a batch there is nothing to take back, and no old barcode comes into the field.
+        turn(cx, handle, |window, cx| window.click("batch-mode", cx));
+        press(cx, "secondary-z");
+        press(cx, "secondary-shift-z");
+        assert_eq!(field(cx), "");
+        let held = cx.update(|cx| app.read(cx).scan.read(cx).batch.read(cx).len());
+        assert_eq!(held, 1);
+    }
+
+    #[gpui_kit::test]
+    fn one_item_of_a_batch_is_saved_by_itself(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        ready_batch(&data, &["1111", "2222"]);
+        let (handle, _) = scanning(cx, &data);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| {
+            assert!(
+                window.try_find(("batch-save-one", 2usize)).is_none(),
+                "nothing is known of it"
+            );
+            tab_to(window, ("batch-save-one", 1usize), cx);
+            window.press("enter", cx);
+        });
+        assert_eq!(
+            said_of_saving(cx, handle),
+            "1 item was saved to your collection."
+        );
+        assert_eq!(stored(&data, FROM_BATCH), ["2222 owned 1"]);
+        let batch = batch(cx, handle);
+        assert!(batch[0].ends_with("Ready to save"), "{batch:?}");
+        assert!(batch[1].ends_with("Saved"), "{batch:?}");
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                window.find("batch-save").label(),
+                Some("Save 1 item to your collection")
+            );
+            assert!(window.try_find(("batch-save-one", 1usize)).is_none());
+            assert!(window.try_find(("batch-save-one", 0usize)).is_some());
+        });
+    }
+    #[gpui_kit::test]
+    fn the_undo_keys_wait_until_saving_has_ended(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        ready_batch(&data, &["1111", "2222"]);
+        let (handle, _) = scanning(cx, &data);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| tab_to(window, "batch-save", cx));
+        for keys in ["enter", "secondary-z"] {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.press(keys, cx);
+            })
+            .unwrap();
+        }
+        cx.run_until_parked();
+        assert_eq!(
+            said_of_saving(cx, handle),
+            "2 items were saved to your collection."
+        );
+        assert_eq!(batch(cx, handle).len(), 3, "the scan is still there");
+        turn(cx, handle, |window, cx| window.press("secondary-z", cx));
+        assert_eq!(batch(cx, handle), [""; 0], "all that is left was saved");
+    }
 }

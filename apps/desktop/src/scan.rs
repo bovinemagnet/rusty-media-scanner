@@ -11,7 +11,7 @@ use gpui_kit::component::{
     ActiveTheme, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants},
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{self, Input, InputEvent, InputState},
     label::Label,
     scroll::ScrollableElement as _,
     switch::Switch,
@@ -693,6 +693,25 @@ impl Scan {
         cx.notify();
     }
 
+    /// Undo and Redo, by their keys or from the menu bar. Of what is being typed they are the field's own.
+    /// An empty field would bring an old barcode back, for the next scan to be added to.
+    fn step(
+        &mut self,
+        step: impl FnOnce(&mut Batch, &mut Window, &mut Context<Batch>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.input.read(cx).value().is_empty() {
+            return;
+        }
+        cx.stop_propagation();
+        self.batch.update(cx, |batch, cx| {
+            if batch.is_on {
+                step(batch, window, cx);
+            }
+        });
+    }
+
     fn search_in(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
         self.title_source = source;
         window.focus(&self.focus_handle(cx), cx);
@@ -970,11 +989,20 @@ impl Render for Scan {
                         .text_sm(),
                 )
                 .child(
-                    h_flex().w_full().max_w(rems(25.)).child(
-                        Input::new(&self.input)
-                            .id("scan-field")
-                            .aria_label("Barcode, ISBN or IMDb ID"),
-                    ),
+                    h_flex()
+                        .w_full()
+                        .max_w(rems(25.))
+                        .capture_action(cx.listener(|scan, _: &input::Undo, window, cx| {
+                            scan.step(Batch::undo, window, cx);
+                        }))
+                        .capture_action(cx.listener(|scan, _: &input::Redo, window, cx| {
+                            scan.step(Batch::redo, window, cx);
+                        }))
+                        .child(
+                            Input::new(&self.input)
+                                .id("scan-field")
+                                .aria_label("Barcode, ISBN or IMDb ID"),
+                        ),
                 )
                 .children(answer)
                 .children(online)
