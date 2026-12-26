@@ -111,6 +111,8 @@ pub struct Candidate {
     pub packaging: Option<String>,
     /// How sure the service is, up to 100.
     pub score: Option<i64>,
+    /// All that the service has of it, if it sent that already.
+    pub found: Option<Box<Found>>,
 }
 
 impl Candidate {

@@ -38,7 +38,20 @@ impl Services {
         }
     }
 
-    /// One of several that MusicBrainz offered. Open Library has one book for an ISBN.
+    /// What a service knows with a title like this one.
+    pub fn by_title(
+        &self,
+        source: Source,
+        title: &str,
+        stop: &AtomicBool,
+    ) -> Result<Answer, Trouble> {
+        match source {
+            Source::MusicBrainz => self.music.by_title(title, stop),
+            Source::OpenLibrary => self.books.by_title(title, stop),
+        }
+    }
+
+    /// One of several that MusicBrainz offered. Open Library sends all of each at once.
     pub fn release(&self, id: &str, stop: &AtomicBool) -> Result<Answer, Trouble> {
         self.music.by_id(id, stop)
     }
