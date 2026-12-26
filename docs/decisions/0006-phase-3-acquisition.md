@@ -162,11 +162,29 @@ Shown by 6 new storage tests, one of the integrations crate and 12 in the app's,
 
 **Left out:** the cover isn't shown in the form. It is shown in the collection, if covers are on.
 
+### Slice 4: books (2026-12-26)
+
+An ISBN is now looked up at Open Library, with the same switch, turn, rest, cache, check and save as music. Choices made while building it:
+
+1. **One switch for all the services,** now called "Look up barcodes online". The text under it says which service is sent what. The text of slice 2 said that no ISBN is sent, but that switch was never in `main` or in a release, so nobody has agreed to it. **Once there is a release, a service added later must not rely on a switch that was turned on before it:** it asks again (question 1).
+2. **Each barcode goes to one service, by its kind:** an ISBN to Open Library, an IMDb ID to nobody, and any other to MusicBrainz. MyMediaScanner asks more services in turn if the first has nothing; they come with the later slices.
+3. **MyMediaScanner's reading, field for field,** checked against its mapper and generated code: the authors in the subtitle, the first four digits of the date as the year, the subjects as genres, the large cover or else the medium one, and `extra_metadata` with its keys in its order and its nulls. It wasn't run to compare.
+4. **A kept answer is MyMediaScanner's own row** (`OpenLibraryBookDto.toJson()`). It is used only for a barcode that Open Library would be asked about. A kept Google Books answer isn't used or dropped, until Open Library's takes its place.
+5. **An ISBN-10's x is sent in upper case.** MyMediaScanner sends it as it was scanned.
+6. **A failure is shown as one.** MyMediaScanner takes any failure of Open Library to mean that it has no such book.
+7. **One request in 1.1 seconds.** Open Library allows one a second to a program that gives no contact, and three to one that does (question 2). MyMediaScanner doesn't wait.
+
+Shown by 5 tests of the integrations crate, one of the domain crate, three new ones in the app's and one made longer, and by `check_scan` in the real window with a kept book. They failed first because nothing asked about an ISBN, or because the code wasn't there. 18 mutations of the rules were each caught.
+
+**Not tried:** any real request, and VoiceOver.
+
+**To check at the first real request:** what Open Library answers for an ISBN it doesn't know (an empty object is expected), whether it finds an ISBN-10 under the name it was asked by, whether the page count is always a whole number, and that its covers and their redirects are HTTPS. Its documentation calls this Books API "a legacy endpoint" that may go; the search API is what it recommends.
+
 ## For the owner to decide
 
-Slices 1 to 3 were built without them; slice 2 took the cautious side of the first two.
+Slices 1 to 4 were built without them; slice 2 took the cautious side of the first two.
 
-1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. Before slice 2.
+1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. And one switch for all the services, or one for each? Slice 4 has one. Before slice 2.
 2. **The repository's address in requests** (decision 6)? The repository is public, but its address contains the owner's account name. The alternative is the app's name alone, which MusicBrainz may slow down or refuse. Before slice 2.
 3. **The login keychain now** (decision 3), or no source that needs a key until Phase 9? Before slice 5.
 4. **Several matches in a batch.** MyMediaScanner takes the first. Proposed: queue it for review, as P3.4 asks, because the first can be the wrong edition. It means more to go through afterwards. Before slice 8.

@@ -146,43 +146,27 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
 
     use scanner_domain::catalogue::MediaType;
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::service::Reply;
+    use crate::service::tests::{clock, reply};
 
     const ISBN: &str = "9780330258647";
     static RUNNING: AtomicBool = AtomicBool::new(false);
 
+    type Asked = Arc<Mutex<Vec<String>>>;
+
     /// Open Library giving this answer, what it is asked, and how long it was waited for.
-    fn library(
-        status: u16,
-        body: &str,
-    ) -> (OpenLibrary, Arc<Mutex<Vec<String>>>, Arc<Mutex<Duration>>) {
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let waited = Arc::new(Mutex::new(Duration::ZERO));
-        let (list, passed, read, start) = (
-            asked.clone(),
-            waited.clone(),
-            waited.clone(),
-            Instant::now(),
-        );
-        let body = body.to_string();
+    fn library(status: u16, body: &str) -> (OpenLibrary, Asked, Arc<Mutex<Duration>>) {
+        let asked = Asked::default();
+        let (list, answer) = (asked.clone(), reply(status, body));
         let ask: Ask = Arc::new(move |address| {
             list.lock().unwrap().push(address.into());
-            Ok(Reply {
-                status,
-                retry_after: None,
-                body: body.clone(),
-            })
+            Ok(answer.clone())
         });
-        let clock = Clock {
-            now: Arc::new(move || start + *read.lock().unwrap()),
-            wait: Arc::new(move |time| *passed.lock().unwrap() += time),
-        };
+        let (clock, waited) = clock();
         (OpenLibrary::new(ask, clock), asked, waited)
     }
 
