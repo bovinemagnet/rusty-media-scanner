@@ -20,6 +20,8 @@ use scanner_domain::item_form::{
 };
 use scanner_storage::{BarcodeMatch, ItemMetadata};
 
+use std::time::Instant;
+
 use crate::app::DIALOG_BUTTONS;
 use crate::scan::Scanned;
 
@@ -58,6 +60,7 @@ pub struct Duplicate {
     /// The title and year that were looked for.
     pub of: (String, Option<i64>),
     pub items: Vec<BarcodeMatch>,
+    pub asked_at: Instant,
     /// Takes the focus with the question, so that no Enter that was on its way answers it.
     pub focus: FocusHandle,
 }

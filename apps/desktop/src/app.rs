@@ -201,6 +201,9 @@ pub struct CatalogueApp {
     _subscriptions: Vec<Subscription>,
 }
 
+/// How soon after the question a press on Save is still the double-click that brought it up.
+const SAME_PRESS: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Asks whether to save an item whose title and year the library already has.
 fn duplicate_question(duplicate: &Duplicate) -> impl IntoElement + use<> {
     let said =
@@ -2224,6 +2227,13 @@ impl CatalogueApp {
         };
         let Some(id) = id else {
             let of = (after.title.clone(), after.year);
+            let now = cx.background_executor().now();
+            let is_same_press = form.read(cx).duplicate.as_ref().is_some_and(|asked| {
+                asked.of == of && now.duration_since(asked.asked_at) < SAME_PRESS
+            });
+            if is_same_press {
+                return;
+            }
             let asked = form.update(cx, |form, _| form.duplicate.take());
             let is_answered = asked.is_some_and(|asked| asked.of == of);
             let ask = scanned.as_ref().is_some_and(|scan| !scan.anyway) && !is_answered;
@@ -2274,6 +2284,7 @@ impl CatalogueApp {
                     Ok(items) => Ok(Duplicate {
                         of,
                         items,
+                        asked_at: cx.background_executor().now(),
                         focus: cx.focus_handle(),
                     }),
                     Err(message) => Err(message),
@@ -9534,8 +9545,9 @@ mod tests {
                 window.try_find("form-duplicate").is_some(),
                 "asked about 2002 too"
             );
-            window.click("form-save", cx);
         });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
         cx.executor().advance_clock(SECOND);
         assert_eq!(answered(cx, handle), "4006381333948 is in your collection.");
         // "Add anyway" has answered it already.
@@ -9550,6 +9562,34 @@ mod tests {
             assert!(window.try_find("form-title").is_none(), "it was saved");
             assert!(window.try_find(("scan-match", 1usize)).is_some());
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_double_click_on_save_does_not_answer_the_question_it_brings_up(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let items = "SELECT CAST(count(*) AS TEXT) FROM media_items";
+        let before = stored(&data, items);
+        let (handle, _) = scanning(cx, &data);
+        scan(cx, handle, "4006381333931");
+        turn(cx, handle, |window, cx| window.click("scan-add", cx));
+        turn(cx, handle, |window, cx| {
+            window.input("Fixture Film 千と千尋 Café", cx);
+            replace(window, "form-year", "2001", cx);
+            window.click("form-save", cx);
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("form-duplicate").is_some());
+        });
+        assert_eq!(stored(&data, items), before);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        turn(cx, handle, |window, cx| window.click("form-save", cx));
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(answered(cx, handle), "4006381333931 is in your collection.");
     }
 
     #[gpui_kit::test]
@@ -9676,6 +9716,7 @@ mod tests {
                 asked.bounds()
             );
         });
+        cx.executor().advance_clock(SECOND);
         press(cx, "form-save".into());
         cx.executor().advance_clock(SECOND);
         assert_eq!(answered(cx, handle), "4006381333931 is in your collection.");
