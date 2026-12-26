@@ -3,13 +3,15 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use scanner_domain::barcode;
 use scanner_domain::batch::{Item, Status};
 use scanner_domain::catalogue::MediaType;
 use scanner_domain::lookup::{Answer, Candidate, Found, Source};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+
+use crate::media_items::{self, NewMediaItem};
 
 /// `_metadataResultToMap`: its keys in its order, and after them the series, which it has no keys for.
 /// It passes over keys that it doesn't know.
@@ -271,29 +273,32 @@ fn session(conn: &Connection) -> rusqlite::Result<Option<String>> {
     .optional()
 }
 
-/// Its items, each with the number that orders it.
+const ITEM: &str = "SELECT id, barcode, barcode_type, scanned_at, status, metadata_json,
+    scan_result_json, sort_order FROM batch_queue_items";
+
+/// An item, and the number that orders it.
+fn read(row: &Row) -> rusqlite::Result<(Item, i64)> {
+    let mut item = Item {
+        id: row.get(0)?,
+        barcode: row.get(1)?,
+        barcode_type: row.get(2)?,
+        scanned_at: row.get(3)?,
+        status: Status::from_stored(&row.get::<_, String>(4)?),
+        metadata: row.get(5)?,
+        result: row.get(6)?,
+    };
+    // MyMediaScanner leaves such an item confirmed, and never saves it.
+    if item.status == Status::Confirmed && found(&item).is_none() {
+        item.status = Status::NotFound;
+    }
+    Ok((item, row.get(7)?))
+}
+
 fn rows(conn: &Connection, session: &str) -> rusqlite::Result<Vec<(Item, i64)>> {
-    conn.prepare(
-        "SELECT id, barcode, barcode_type, scanned_at, status, metadata_json, scan_result_json,
-             sort_order
-         FROM batch_queue_items WHERE session_id = ?1 ORDER BY sort_order, scanned_at, id",
-    )?
-    .query_map([session], |row| {
-        let mut item = Item {
-            id: row.get(0)?,
-            barcode: row.get(1)?,
-            barcode_type: row.get(2)?,
-            scanned_at: row.get(3)?,
-            status: Status::from_stored(&row.get::<_, String>(4)?),
-            metadata: row.get(5)?,
-            result: row.get(6)?,
-        };
-        // MyMediaScanner leaves such an item confirmed, and never saves it.
-        if item.status == Status::Confirmed && found(&item).is_none() {
-            item.status = Status::NotFound;
-        }
-        Ok((item, row.get(7)?))
-    })?
+    conn.prepare(&format!(
+        "{ITEM} WHERE session_id = ?1 ORDER BY sort_order, scanned_at, id"
+    ))?
+    .query_map([session], read)?
     .collect()
 }
 
@@ -308,7 +313,7 @@ pub fn waiting(conn: &Connection) -> rusqlite::Result<Vec<Item>> {
 
 /// Makes the stored batch hold these items in this order, all or nothing. A batch begins with its first
 /// item. A row is written only where the item differs from what is read of it, so that nothing is lost of
-/// a row this app doesn't understand.
+/// a row this app doesn't understand. What was saved stays so, whatever these items say: they may be older.
 pub fn store(conn: &mut Connection, items: &[Item], now_ms: i64) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     let session = match session(&tx)? {
@@ -345,7 +350,7 @@ pub fn store(conn: &mut Connection, items: &[Item], now_ms: i64) -> rusqlite::Re
             )?;
             continue;
         };
-        if before != *item {
+        if before != *item && before.status != Status::Saved {
             tx.execute(
                 "UPDATE batch_queue_items SET status = ?2, metadata_json = ?3, scan_result_json = ?4
                  WHERE id = ?1",
@@ -359,12 +364,134 @@ pub fn store(conn: &mut Connection, items: &[Item], now_ms: i64) -> rusqlite::Re
             )?;
         }
     }
-    for id in stored.keys() {
-        tx.execute("DELETE FROM batch_queue_items WHERE id = ?1", [id])?;
+    for (item, _) in stored.values() {
+        tx.execute(
+            "DELETE FROM batch_queue_items WHERE id = ?1 AND status != 'saved'",
+            [&item.id],
+        )?;
     }
     tx.execute(
-        "UPDATE batch_sessions SET item_count = ?2 WHERE id = ?1",
-        params![session, items.len() as i64],
+        "UPDATE batch_sessions SET item_count =
+             (SELECT count(*) FROM batch_queue_items WHERE session_id = ?1)
+         WHERE id = ?1",
+        [session],
     )?;
     tx.commit()
+}
+
+/// What became of an item that was to be saved.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Saving {
+    /// With the ID of the new item of the library.
+    Saved(String),
+    /// It had been saved already, so it wasn't again.
+    WasSaved,
+    /// The library has its barcode, or its title and year, by now. It is a duplicate of the batch now.
+    There,
+    /// It isn't in the batch, or not ready.
+    NotReady,
+}
+
+/// Saves an item of the batch to the library, as MyMediaScanner's `SaveMediaItemUseCase`, and marks it as
+/// saved, both or neither: so nothing that happens in between can save it twice. Only what is stored
+/// counts. `anyway` is for a duplicate that the user has kept.
+pub fn save(
+    conn: &mut Connection,
+    id: &str,
+    anyway: bool,
+    wishlist: bool,
+    now_ms: i64,
+) -> rusqlite::Result<Saving> {
+    let tx = conn.transaction()?;
+    let item = tx
+        .query_row(&format!("{ITEM} WHERE id = ?1"), [id], read)
+        .optional()?;
+    let Some((item, _)) = item else {
+        return Ok(Saving::NotReady);
+    };
+    let found = match (item.status, found(&item)) {
+        (Status::Saved, _) => return Ok(Saving::WasSaved),
+        (Status::Confirmed, Some(found)) => found,
+        _ => return Ok(Saving::NotReady),
+    };
+    let mark = |status: Status| {
+        tx.execute(
+            "UPDATE batch_queue_items SET status = ?2 WHERE id = ?1",
+            params![id, status.name()],
+        )
+    };
+    let has_title = || match &found.title {
+        Some(title) => {
+            media_items::with_title(&tx, title, found.year).map(|there| !there.is_empty())
+        }
+        None => Ok(false),
+    };
+    if !anyway && (!media_items::with_barcode(&tx, &item.barcode)?.is_empty() || has_title()?) {
+        mark(Status::Duplicate)?;
+        tx.commit()?;
+        return Ok(Saving::There);
+    }
+    let new = NewMediaItem {
+        barcode: item.barcode,
+        barcode_type: item.barcode_type,
+        media_type: found.media_type.name().into(),
+        title: found.title.clone().unwrap_or("Unknown".into()),
+        subtitle: found.subtitle.clone(),
+        year: found.year,
+        description: found.description.clone(),
+        publisher: found.publisher.clone(),
+        format: found.format.clone(),
+        ..Default::default()
+    };
+    let new = media_items::insert_in(&tx, &new, Some(&found), wishlist, now_ms)?;
+    mark(Status::Saved)?;
+    tx.commit()?;
+    Ok(Saving::Saved(new))
+}
+
+/// Ends the batch, so that the next scan begins another. It stays in the history: as completed if all of
+/// it was saved, or else as discarded.
+pub fn finish(conn: &mut Connection, now_ms: i64) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    if let Some(session) = session(&tx)? {
+        let items = rows(&tx, &session)?;
+        let is_done = items.iter().all(|(item, _)| item.status == Status::Saved);
+        let status = if is_done { "completed" } else { "discarded" };
+        tx.execute(
+            "UPDATE batch_sessions SET status = ?2, completed_at = ?3 WHERE id = ?1",
+            params![session, status, now_ms],
+        )?;
+    }
+    tx.commit()
+}
+
+/// A batch that has ended.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Past {
+    pub created_at: i64,
+    /// `completed` or `discarded`, as stored.
+    pub status: String,
+    pub items: Vec<Item>,
+}
+
+/// The batches that have ended, the newest first.
+pub fn history(conn: &Connection, most: usize) -> rusqlite::Result<Vec<Past>> {
+    let sessions = conn
+        .prepare(
+            "SELECT id, created_at, status FROM batch_sessions WHERE status != 'active'
+             ORDER BY created_at DESC, id DESC LIMIT ?1",
+        )?
+        .query_map([most as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let past = sessions.into_iter().map(|(id, created_at, status)| {
+        let items = rows(conn, &id)?.into_iter().map(|(item, _)| item);
+        Ok(Past {
+            created_at,
+            status,
+            items: items.collect(),
+        })
+    });
+    past.collect()
 }
