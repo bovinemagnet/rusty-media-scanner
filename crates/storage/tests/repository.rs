@@ -1309,7 +1309,7 @@ fn a_series_is_found_again_brought_back_and_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = scanner_storage::open(&dir.path().join("library.sqlite")).unwrap();
     let (form, mut found) = looked_up();
-    let mut add = |conn: &mut Connection, found: &Found, now| {
+    let add = |conn: &mut Connection, found: &Found, now| {
         media_items::add_scanned(conn, &form, "4006381333931", Some(found), false, now).unwrap()
     };
     let first = add(&mut conn, &found, 5);

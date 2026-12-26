@@ -40,7 +40,7 @@ What Phase 3 starts from:
 - A batch survives a restart. Its undo and redo don't.
 - Missing covers are looked for by barcode, then by title. Only a single, certain match is used, never one of several.
 
-**Sources that need no key:** MusicBrainz, the Cover Art Archive, Open Library and Google Books (a key is optional). **Sources that need one:** TMDB, Discogs and UPCitemdb. Film, TV and game barcodes therefore find nothing until there are keys.
+**Sources that MyMediaScanner asks without a key:** MusicBrainz, the Cover Art Archive, Open Library and Google Books (a key is optional there, but see [Slices](#slices)). **Sources that need one:** TMDB, Discogs and UPCitemdb. Film, TV and game barcodes therefore find nothing until there are keys.
 
 **Found by reading the source, not by running it, and not to be copied:**
 
@@ -78,14 +78,16 @@ One pull request each, tests first. Each leaves the app usable.
 | 1. Scan, offline (P3.1) | A Scan screen with one field for typing or a USB scanner; the 300 ms rule; a search for the barcode in the collection; "Add by hand" opens the form with the barcode filled in | Leading zeroes kept, double Enter, a scan while a dialog or another field has the focus, an 11-digit duplicate |
 | 2. Music lookup (P3.2) | The switch to turn lookups on; the transport with its timeouts, spacing and rests; MusicBrainz and the Cover Art Archive; the cache | Saved answers: none, one, several, malformed, 429 and 503 with Retry-After, timeout, offline |
 | 3. Check and save (P3.3) | The confirmation form, the choice between candidates, the duplicate question, and the choice of collection or wishlist. The window has no wishlist screen until P4.2, so it says where the item went | A late answer after another scan; edits kept; keyboard only |
-| 4. Books (P3.2) | Google Books without a key, then Open Library | The fallback, and the 15-minute rest |
-| 5. Keys (P3.2) | The keychain adapter and a settings screen for keys | No key in a log, a backup or `settings.json`; a refused or locked keychain |
+| 4. Books (P3.2) | Open Library | Its answers, and what it is told of the app |
+| 5. Keys (P3.2) | The keychain adapter and a settings screen for keys; Google Books, asked before Open Library as in MyMediaScanner | No key in a log, a backup or `settings.json`; a refused or locked keychain; the fallback, and the 15-minute rest |
 | 6. Film, TV and the rest (P3.2) | UPCitemdb, TMDB and Discogs, in the order above | The whole order as a table of tests; a refused key |
 | 7. Search by title (P3.3) | A title search when a barcode finds nothing | One, several and none for each type |
 | 8. Batch queue (P3.4) | The queue and its statuses, kept across restarts; duplicates inside the batch; undo and redo | Quit and restart with work left; a queue imported from MyMediaScanner |
 | 9. Batch save (P3.4) | Save all, with progress and Cancel; what succeeded and what didn't; history | Stopped at each point, and restarted: nothing saved twice |
 | 10. Missing covers (P3.5) | For one item, and for all, with progress and Cancel | A cover the user chose or removed is left alone |
 | 11. Evidence | The real-window checks, a small live test run by hand, the exit gate's table and the list of what is missing | The exit gate |
+
+**Books changed on 2026-12-26,** after reading Google's current documentation. It says that a request for public data "must be accompanied by an identifier", a key or a token, while MyMediaScanner asks without one. Its [branding rules](https://developers.google.com/books/branding) want "powered by Google" beside the results and a link for each. So Google Books moves to the slice for keys, and slice 4 is Open Library alone. Open Library's Books API, which MyMediaScanner uses, is documented as "a legacy endpoint" that may go; its limit is one request a second, or three with a contact in the User-Agent (question 2 again).
 
 TVDB, IGDB, TheAudioDB and fanart.tv are Phase 5; the camera is Phase 7; saving to TMDB is Phase 6. Until Phase 5, a game barcode gives only what UPCitemdb knows.
 
@@ -139,9 +141,30 @@ Shown by 21 tests of the new crate, 3 of the ranking, one of the cache and 11 in
 
 **To check at the first real request,** because the documentation doesn't settle it: that the name alone is accepted, whether a UPC-A sent as an EAN-13 (with a zero in front) is found, whether the score is a number or text (both are read), and that every redirect of the archive is HTTPS.
 
+### Slice 3: check and save (2026-12-26)
+
+Choices made while building it:
+
+1. **An answer never opens anything or takes the focus.** The next scan may be half typed when it comes. It is shown on the Scan screen, with "Check and save", which opens the form with its own copy of what was found. So a late answer, a library read again or lookups turned off can't change what you typed there.
+2. **Choosing one of several releases is a new request,** with the same turn, rest and stop as the first. If it fails, the list stays and it can be chosen again. **The choice isn't kept** for the next scan. MyMediaScanner keeps it for 7 days, so a wrong pick is all that a second scan shows. "None of these" is the "Add by hand" that is always there.
+3. **What tells releases apart is never cut off:** year, format, country, label and catalogue number have their own lines. Only the title can be shortened.
+4. **Collection or wishlist is chosen on the Scan screen,** as in MyMediaScanner, and stays for the next scan until the window closes. The save button names it, and the screen then says "is on your wishlist". A wishlist item has no date of acquiring. As the collection doesn't show it, the search and filters there stay as they were.
+5. **The duplicate question is in the form, not over it.** The barcode has been looked for before the form opens, so only the title and year are left to ask about. "Add anyway" has already answered that. Neither Enter nor a scan answers the question, because Enter saves nothing on this screen, and if the title or year changes it is asked again.
+6. **The same title** means the same but for upper and lower case, in any alphabet, with the same year or none in both. MyMediaScanner compares with SQLite's `lower()`, which only knows A to Z, so it never finds a title with a capital Á. The wishlist is included, and Trash isn't.
+7. **Everything found is saved,** also what the form doesn't show: the cover's address, the genres, the service, `extra_metadata` as it came, and the series. The form's fields are saved as you left them.
+8. **The item, its series and their log entries are one transaction,** and the item has its series from the start. MyMediaScanner saves the item, then the series, then the item again. Its sync sends entries by time only, and no table it sends them to requires the series to be there first.
+9. **A deleted series comes back with its own ID.** In MyMediaScanner the save fails there, after the item is already saved, because the service's ID for the series is still taken. This was found by reading its code, not by running it. A series that hasn't changed isn't written again.
+10. **An item added by hand without a scan isn't checked for duplicates,** as in MyMediaScanner.
+
+Shown by 6 new storage tests, one of the integrations crate and 11 in the app's, and by `check_scan` in the real window for one release, the wishlist and the question. All but one were seen failing for the right reason before the code was written. The other, that a failed save leaves no series behind, was checked by mutation. The rules were tried by mutation too: 19 were each caught, two of them only after a test was made stronger. Another survived because the code it broke wasn't needed, and that code is gone.
+
+**Not tried:** any real request, VoiceOver on the choices and the question, and choosing between releases in the real window, which would need a service to answer. Its look was checked in a throwaway build.
+
+**Left out:** the cover isn't shown in the form. It is shown in the collection, if covers are on.
+
 ## For the owner to decide
 
-Slices 1 and 2 were built without them; slice 2 took the cautious side of the first two.
+Slices 1 to 3 were built without them; slice 2 took the cautious side of the first two.
 
 1. **Lookups off until turned on** (decision 1), as for covers? MyMediaScanner always looks up. Before slice 2.
 2. **The repository's address in requests** (decision 6)? The repository is public, but its address contains the owner's account name. The alternative is the app's name alone, which MusicBrainz may slow down or refuse. Before slice 2.

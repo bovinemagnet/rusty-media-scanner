@@ -57,7 +57,7 @@ pub enum Change {
     },
     /// Adds an item, with what was scanned for it if anything was.
     Add {
-        item: ItemMetadata,
+        item: Box<ItemMetadata>,
         scanned: Option<Scanned>,
     },
     /// Sets or removes the rating.

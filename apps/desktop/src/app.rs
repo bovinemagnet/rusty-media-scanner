@@ -2170,9 +2170,7 @@ impl CatalogueApp {
                                         .primary()
                                         .label(save_label)
                                         .on_click(move |_, window, cx| {
-                                            save.update(cx, |app, cx| {
-                                                app.save_form(true, window, cx)
-                                            });
+                                            save.update(cx, |app, cx| app.save_form(window, cx));
                                         }),
                                 ),
                         ),
@@ -2182,7 +2180,7 @@ impl CatalogueApp {
                 // Enter.
                 .on_ok(move |_, window, cx| {
                     if !scanning && !composing.update(cx, |form, cx| form.is_composing(cx)) {
-                        confirm.update(cx, |app, cx| app.save_form(false, window, cx));
+                        confirm.update(cx, |app, cx| app.save_form(window, cx));
                     }
                     false
                 })
@@ -2193,9 +2191,9 @@ impl CatalogueApp {
     }
 
     /// Saves the form, and closes it only once that has worked, so a failure loses nothing you typed.
-    /// What is saved from a scan is asked about first if its title is there already. Only `by_button`
-    /// answers that: an Enter may be a scanner's, or the second of two.
-    fn save_form(&mut self, by_button: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// What is saved from a scan is asked about first if its title is there already, and saving the
+    /// same again is the answer. Enter can't give it, because it saves nothing on the Scan screen.
+    fn save_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.form.clone() else {
             return;
         };
@@ -2227,10 +2225,10 @@ impl CatalogueApp {
         let Some(id) = id else {
             let of = (after.title.clone(), after.year);
             let asked = form.update(cx, |form, _| form.duplicate.take());
-            let is_answered = by_button && asked.is_some_and(|asked| asked.of == of);
+            let is_answered = asked.is_some_and(|asked| asked.of == of);
             let ask = scanned.as_ref().is_some_and(|scan| !scan.anyway) && !is_answered;
             let change = Change::Add {
-                item: after,
+                item: after.into(),
                 scanned,
             };
             return if ask {
@@ -9598,7 +9596,8 @@ mod tests {
         look_up_online(cx, handle);
         turn(cx, handle, |window, cx| {
             assert_eq!(window.find(("save-to", 0usize)).checked(), Some(true));
-            window.click(("save-to", 1usize), cx);
+            tab_to(window, ("save-to", 1usize), cx);
+            window.press("enter", cx);
         });
         answered(cx, handle);
         scan(cx, handle, "4006381333931");
@@ -9655,6 +9654,7 @@ mod tests {
             });
         };
         press(cx, ("scan-release", 1usize).into());
+        answered(cx, handle);
         press(cx, "scan-use".into());
         // The same title and year, to be asked about.
         for (id, text) in [

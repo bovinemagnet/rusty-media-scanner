@@ -72,7 +72,7 @@ The window opens with 10,000 synthetic items.
 == Viewing an imported library
 
 The window can also show a real library.
-From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand, edit an item, rate an item, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
+From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand or from a <<lookup,lookup>>, edit an item, rate an item, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
 
 Start the app with a data folder:
 
@@ -224,7 +224,7 @@ A notice above the list says which, and has a "Dismiss" button:
 * "... has now been finished. The library it replaced is kept in the previous folder."
 * "... has been undone. Your library is as it was."
 
-In this mode the window shows the items you own, as MyMediaScanner's collection does. Wishlist items and deleted items are not shown. These are absent: the demo label, the stress-test button, and the demo artwork. The "Add item" button is there, but it opens the library's own form (see below).
+In this mode the window shows the items you own, as MyMediaScanner's collection does. Wishlist items and deleted items are not shown. There is no wishlist screen yet; it comes later. These are absent: the demo label, the stress-test button, and the demo artwork. The "Add item" button is there, but it opens the library's own form (see below).
 The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…" and "Backup…" buttons. The demo has no delete, Trash, covers, import or backup.
 
 * The "Scan" button at the top of the sidebar opens the <<scan,Scan screen>>.
@@ -243,10 +243,10 @@ The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…"
 ** kbd:[Enter] in a one-line box saves, and kbd:[Enter] on a button presses it. In the description, kbd:[Enter] starts a new line and kbd:[Tab] leaves the box.
 ** kbd:[Esc] or "Cancel" closes the form without saving. Clicking outside the form does not close it.
 ** Only the fields you changed are written, and the change is logged for sync. Saving with no change writes nothing.
-** An added item clears the search and the filters, and is selected. An edited item stays selected, unless it no longer matches the search or the filters.
+** An item added to the collection clears the search and the filters, and is selected. An edited item stays selected, unless it no longer matches the search or the filters.
 ** An item added by hand gets a made-up barcode that starts with `MANUAL-`, as in MyMediaScanner. An item added after a <<scan,scan>> keeps the scanned barcode.
 ** The form also has a "Your review" box after Description. MyMediaScanner shows a review but has no way to write one, so this is a deliberate difference.
-** Not there yet: filling the form in from an <<lookup,online lookup>>.
+** The form can't look an item up itself yet. A <<lookup,lookup>> from the Scan screen fills it in.
 * *Detail panel:* under the title, creator and type, the panel shows what MyMediaScanner's does. Empty values are left out.
 ** *Rating:* five star buttons, "Rate 1 star" to "Rate 5 stars". Star n is filled from a rating of n, and clicking it saves n. The rating is shown beside the stars with one decimal, so a half from an import shows. A "Clear" button appears when there is a rating. MyMediaScanner has no "Clear", so this is a deliberate difference.
 ** *Critic score:* shown as, for example, "87.0/100 fixture". A score above 10 is out of 100, and any other is out of 10.
@@ -299,11 +299,16 @@ Items in Trash don't count.
 
 Nothing is looked up on the internet unless you turn on <<lookup,looking music up>>.
 
+"Save to" chooses where an item added with "Add by hand", "Add anyway" or "Check and save" goes: "Collection" or "Wishlist".
+The choice stays for the next scan until the window closes.
+There is no wishlist screen yet, but the Scan screen says when a barcode is on your wishlist.
+
 Press "Add by hand", or "Add anyway" if an item matched, to open the form with the barcode.
 An 11-digit UPC gets a leading zero.
 No form opened on the Scan screen saves on kbd:[Enter] in a box, because a scan would otherwise save it.
 This includes the form that "Add item" in the header opens there.
-Press "Save to collection". The Scan screen then says that the code is in your collection, and the field is ready again.
+Press "Save to collection" or "Save to wishlist". The Scan screen then says that the code is in your collection or on your wishlist, and the field is ready again.
+A wishlist item has no date of acquiring, and saving one leaves the collection's search and filters as they were.
 A button reached with kbd:[Tab] has the focus, and kbd:[Enter] presses it, including one sent by a scanner.
 
 WARNING: A scan made while another box has the focus is typed into that box.
@@ -332,9 +337,8 @@ The screen then says one of these:
 * MusicBrainz sent an answer that can't be read.
 
 You can always still add the item by hand.
+An answer opens nothing and doesn't take the focus, because the next scan may be half typed when it comes.
 
-What is found is only shown for now.
-Filling in and saving the item from it, and choosing between several releases, come next.
 Books, films, TV and games can't be looked up yet.
 
 A single, complete answer is kept in the library for seven days, so the same barcode isn't asked about twice.
@@ -342,7 +346,35 @@ Requests to MusicBrainz are at least 1.1 seconds apart.
 A service that says it is busy is left alone for as long as it says, up to 15 minutes, or for 10 seconds if it doesn't say.
 An answer must be complete within 20 seconds.
 
-NOTE: The lookup has been tested on made-up answers only. No real request has been made to MusicBrainz yet.
+===== Choosing a release
+
+When there are several releases, each shows its title and artist, and then what there is of its year, format, country, label and catalogue number.
+Press yours, and the app asks MusicBrainz for that release.
+If that fails, the list stays, and you can choose again.
+The choice isn't remembered: the next scan of the barcode offers the list again.
+If none of them is yours, press "Add by hand".
+
+===== Check and save
+
+When there is one release, or you have chosen one, press "Check and save".
+The form "Check what was found" opens, filled in with what MusicBrainz gave.
+Change what isn't right, then press "Save to collection" or "Save to wishlist", as chosen under "Save to".
+kbd:[Enter] in a box does not save.
+What was found is saved with the item, including what the form doesn't show, such as the cover's address, the genres and the series.
+The cover isn't shown in the form.
+
+===== The same title and year
+
+Before saving an item from a scan, the app looks for one with the same title and year, on your wishlist too.
+Upper and lower case don't matter, and items in Trash don't count.
+If there is one, the form asks: "Your library already has this title from the same year. Is this another edition or copy?"
+It lists up to three matches.
+Press "Save anyway" to save, or "Cancel" not to.
+The question takes the focus, and kbd:[Enter] on it, typed or sent by a scanner, does not answer it.
+If you change the title or year, it is asked again.
+It isn't asked after "Add anyway", or for an item added with "Add item" in the header.
+
+NOTE: The lookup, choosing a release included, has been tested on made-up answers only. No real request has been made to MusicBrainz yet.
 
 [#covers]
 == Covers
