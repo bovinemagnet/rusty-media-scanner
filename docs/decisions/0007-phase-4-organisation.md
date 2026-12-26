@@ -1,0 +1,102 @@
+# 0007: Phase 4 organisation, lending and interchange
+
+Status: **proposed**. Date: 2026-12-27. Author: Paul Snow.
+
+## Context
+
+Phase 4 (P4.1–P4.6 in the [implementation plan](../IMPLEMENTATION_PLAN.md)) lets a user organise a collection, record what was paid and how far they have got, lend things out, tidy up, and bring lists in and out. It covers F07 and F08, and the local parts of F09 and F10.
+
+This record is a plan; nothing in it is built. It was written from MyMediaScanner's source at the audited commit (`456c25d`), read only. What was changed there since is named where it matters.
+
+What Phase 4 starts from:
+- The library already has the tables for tags, shelves, locations, series, borrowers and loans, and an import brings their rows across. The window shows none of them.
+- `sync_log` already knows how MyMediaScanner writes a change to each of them (record 0004), byte for byte. Nothing but tests has written one yet, except for a series that comes with an item.
+- Lookups are off until turned on, and there is no service for films or TV but UPCitemdb (record 0006).
+
+## What MyMediaScanner does
+
+**Organising:**
+
+| Part | Rules |
+| --- | --- |
+| Tags | A name and a colour. The detail panel shows every tag as a chip to switch on or off, and "New Tag" creates one and assigns it. No two tags may have the same name, and a deleted tag keeps its name taken. A removed assignment stays as a marked row, and comes back when it is assigned again |
+| Shelves | A name and a description. Create, rename and delete; the items stay. The order on a shelf is changed by dragging, and is written as 0, 1, 2… for the whole shelf |
+| Locations | A tree (room, shelf, box, slot). Add under another, rename and delete. An item has one, shown as its path |
+| Series | They come only from a service's answer. A list with how many are owned of how many, and the owned items in order |
+
+**Tracking:** condition, price paid, shop and the day it was acquired; its value today; progress in pages, chapters, episodes or minutes, from "Start" to "Mark complete", which also marks it as consumed, and "Reset". "Mark owned" moves an item from the wishlist and sets the day it was acquired to now.
+
+**Lending:** choose or add a borrower, with an optional due date (14 days are suggested). Return, set or extend the due date, and see past loans. A borrower's page has the contact details, the loans, and how many are overdue.
+
+**Tidying:** "Find duplicates" groups owned items with the same barcode, then those of the same year whose titles are at least 85 % alike. One is kept and the rest go to Trash. Trash can restore an item, or delete it forever after a question.
+
+**In and out:** the collection as CSV or JSON. Lists from Goodreads, Discogs and Letterboxd (CSV) and Trakt (JSON): each row is looked up, shown, and saved if something was found.
+
+**Dashboard:** the number of items, the average rating, what is being read or watched, the latest items, and a random pick by type, genre, length and "unrated only". Named searches are kept in the preferences, not in the database, so a backup doesn't bring them.
+
+## What not to copy
+
+Found while reading. Each is a rule here instead:
+
+1. **An item is put on a shelf at position 0**, whatever is there already. Several then share a position, and their order is left to chance. Here it goes to the end.
+2. **Deleting a location hides everything under it.** The places below keep a parent that is no longer shown, so they can't be reached. Here they move up to the deleted one's parent, and the question says so. Items keep showing the deleted location's name there; here they lose it, and the question says how many.
+3. **An item can be lent twice at once** in principle: only the button is hidden, and the item's page can't read two loans. Here the write itself refuses.
+4. **A borrower who still has something can be deleted**, without a question, and the loan then says "Unknown". Here that is refused until it is returned.
+5. **"Overdue" means two things:** past the due date in most places, and lent for more than 30 days in the statistics, even without a due date. Here it is always the due date.
+6. **"Delete forever" removes the item's row only.** Its tags, its places on shelves and its loans stay behind, pointing to nothing. See question 4.
+7. **A list's rows are lost if nothing was found for them,** and also if several things were found. The preview counts them, but they can't be saved. The exit gate forbids that. See question 2.
+8. **Rows without an ISBN or an IMDb ID aren't compared with the library,** so the same file imported twice adds them twice. They are stored with a made-up barcode, `import:<source>:<row>`, that would be enough to tell.
+9. **No notification is ever shown.** The app asks for permission, but nothing calls the function that shows one. See question 6.
+10. **Nothing in the window takes an item off a shelf or deletes a tag,** though the code for both is there. Here both have a button. Making a tag with a deleted one's name then has to bring that one back, because the database refuses a second.
+
+## Proposed decisions
+
+1. **Reading comes first.** The first slice shows what an imported library already has, changing nothing. Each part's writing follows as its own slice.
+2. **Every change goes through `logged_change`**, in one transaction with its log entry, in MyMediaScanner's form. A change that touches several rows is one transaction.
+3. **The names in the table and grid stay in memory** (record 0005 item 19). Filters by tag, shelf, location and "lent" need more of each item there, so N02 to N05 are measured again when the first filter is added, with a library that has them.
+4. **MyMediaScanner's own tests and sample files are the oracles:** its tests of the tables' rules and its four sample lists. The export is compared with one that MyMediaScanner wrote, because Dart writes a rating of four as `4.0` and Rust as `4`.
+5. **Nothing here needs the network.** A list can be brought in with lookups off.
+6. **A saved search is stored in `settings.json`,** as MyMediaScanner keeps it outside its database. Its form is MyMediaScanner's, so that a later phase could read one.
+
+## Slices
+
+One pull request each, with `main` as its base, tests first.
+
+| Slice | What | What its tests must show |
+| --- | --- | --- |
+| 1. See it (P4.1–P4.3) | The detail panel shows an item's tags, shelves, location, series, purchase, value, progress and loans, read only | The populated snapshot's rows, without the deleted ones; a location, tag or borrower that is gone; nothing written |
+| 2. Tags | Create, assign, remove, rename, delete; a filter by tag | Assigning again after removing; a name that is taken, also by a deleted tag; the log |
+| 3. Shelves | The list, create, rename, delete; add, remove, and reorder by keys and by dragging | Order kept across a restart; positions without gaps; the log (question 1) |
+| 4. Locations | The tree, create, rename, move, delete; an item's location | No circle; what is below a deleted one; a deep tree |
+| 5. Series | The list with owned of how many, and a series' items in order | The wishlist isn't counted; no total known |
+| 6. Tracking (P4.2) | Condition, price, shop, dates, value and progress; the wishlist and "Mark owned" | A price that isn't a number changes nothing; progress past the total; dates across time zones |
+| 7. Lending (P4.3) | Borrowers, lend, due date, return, history, overdue, a filter for what is lent | A second loan refused; a loan that becomes overdue while the window is open; restart |
+| 8. Tidying (P4.4) | Find duplicates; delete forever | Tags, shelves and loans of what is trashed or deleted; the full-text index after a real delete; 100,000 items |
+| 9. Export (P4.5) | CSV and JSON | Byte for byte as MyMediaScanner's; quotes, line breaks, formulas |
+| 10. Lists in (P4.5) | The four lists, with a preview, duplicates, errors by row, and Cancel | No row lost without a word; the same file twice; stopped half-way; quoted, damaged and Windows files |
+| 11. Dashboard (P4.6) | Counts, what is in progress, the latest, a random pick; saved searches | An empty library; a saved search whose tag or genre is gone |
+| 12. Several at once (P4.1) | Select several items and change them together | One transaction or a clear count of what was done; selection kept while sorting |
+| 13. Evidence | The exit gate's table and the list of what is missing | |
+
+Slice 8 is where the full-text index first sees a real `DELETE`: until now items were only marked.
+
+## For the owner to decide
+
+**Decided on 2026-12-27,** each as proposed:
+
+- **1:** later corrections to MyMediaScanner are taken over when their part is built, and named here. The audited commit stays the base.
+- **2:** any row of a list can be saved with what the file says. Books and music are also looked up if lookups are on, never at UPCitemdb.
+- **5:** several items at once: add or remove a tag, put on a shelf, set a location, and move to Trash.
+- **6:** overdue loans are shown in the window. The system's notifications come with the packaged app in Phase 9.
+
+**Still open:** 3 (before slice 10), 4 (before slice 8) and 7 (before slice 9). The questions as they were asked:
+
+1. **Which MyMediaScanner to follow** (question 5 of record 0006, which wasn't answered). It is now concrete. This port copies one of its faults on purpose: when an item is taken off a shelf, the log says that it was at position 0. MyMediaScanner has corrected that since (`a725195`, its issue #174). Slice 3 is the first to write it. Its search for duplicates was also made faster, with the same result (`3e839fd`). Proposed: keep the audited commit as the base, but take over later corrections to each part when its slice starts, and name them here. Before slice 3.
+2. **Lists without a service.** Letterboxd and Trakt list films and series, which were looked up at TMDB, and that is in Phase 5. Proposed: a row can always be saved with what the file says, its title, author, year and ISBN. If lookups are on, books and music are also asked of Open Library and MusicBrainz, never of UPCitemdb, whose 100 requests a day one list would use up. Before slice 10.
+3. **What a list means.** MyMediaScanner puts every row in the collection, also books marked "to read" and films that were only watched. It doesn't use the Goodreads rating and review, or the Discogs condition. Proposed: the preview asks whether to save to the collection or the wishlist, as a batch does, and ratings, reviews and conditions are kept. Before slice 10.
+4. **Delete forever.** Proposed: the item goes with its tags, its places on shelves and its past loans, and the question says so. It is refused while the item is lent. Nothing is ever deleted by itself after some time, though the plan mentions it; MyMediaScanner doesn't either. Before slice 8.
+5. **Changing several items at once.** The plan asks for it, but MyMediaScanner can't do it for the collection. Proposed: a small set, which is add or remove a tag, put on a shelf, set a location, and move to Trash. Before slice 12.
+6. **Notifications for overdue loans.** Proposed: a badge and a count in the window now, and the system's notifications with the packaged app in Phase 9. macOS is expected to tie the permission to a packaged app, which has to be checked there. Before slice 7.
+7. **Reading back an exported file.** The plan says "native collection import/export", but MyMediaScanner only exports. Its CSV and JSON leave out tags, shelves, loans and more. Proposed: export only; a backup is what brings a library back whole. Before slice 9.
+
+Slices 1 and 2 need none of these.
