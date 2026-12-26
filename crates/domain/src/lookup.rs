@@ -8,6 +8,50 @@ use crate::catalogue::MediaType;
 /// The most that are offered to choose from.
 pub const MOST_CANDIDATES: usize = 5;
 
+/// A service that knows what a barcode is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    MusicBrainz,
+    OpenLibrary,
+}
+
+impl Source {
+    /// The one to ask about a barcode of this kind, if any does. MyMediaScanner asks Google Books about
+    /// an ISBN first, and other services after these; they need a key.
+    pub fn for_barcode(kind: BarcodeType) -> Option<Self> {
+        match kind {
+            BarcodeType::Ean13 | BarcodeType::UpcA | BarcodeType::Unknown => {
+                Some(Self::MusicBrainz)
+            }
+            BarcodeType::Isbn13 | BarcodeType::Isbn10 => Some(Self::OpenLibrary),
+            BarcodeType::ImdbId => None,
+        }
+    }
+
+    /// As MyMediaScanner stores it, in `source_apis` and `barcode_cache`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MusicBrainz => "musicbrainz",
+            Self::OpenLibrary => "open_library",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MusicBrainz => "MusicBrainz",
+            Self::OpenLibrary => "Open Library",
+        }
+    }
+
+    /// What it knows about.
+    pub fn media_type(self) -> MediaType {
+        match self {
+            Self::MusicBrainz => MediaType::Music,
+            Self::OpenLibrary => MediaType::Book,
+        }
+    }
+}
+
 /// Why a service gave no answer. "Nothing found" is an answer, and isn't one of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
@@ -33,8 +77,7 @@ pub enum Answer {
 /// What was found, in the terms of the library's columns.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
-    /// The service, as MyMediaScanner names it in `source_apis`.
-    pub source: &'static str,
+    pub source: Source,
     pub media_type: MediaType,
     pub title: Option<String>,
     pub subtitle: Option<String>,
@@ -68,6 +111,8 @@ pub struct Candidate {
     pub packaging: Option<String>,
     /// How sure the service is, up to 100.
     pub score: Option<i64>,
+    /// All that the service has of it, if it sent that already.
+    pub found: Option<Box<Found>>,
 }
 
 impl Candidate {
@@ -117,14 +162,6 @@ pub fn first_is_clear(ranked: &[Candidate]) -> bool {
             (best.is_official() && !second.is_official())
                 || (score(best) >= 95 && score(best) - score(second) >= 20)
         }
-    }
-}
-
-/// Whether a music service is asked about this kind of code: never about a book or an IMDb title.
-pub fn may_be_music(kind: BarcodeType) -> bool {
-    match kind {
-        BarcodeType::Ean13 | BarcodeType::UpcA | BarcodeType::Unknown => true,
-        BarcodeType::Isbn13 | BarcodeType::Isbn10 | BarcodeType::ImdbId => false,
     }
 }
 
@@ -228,16 +265,16 @@ mod tests {
     }
 
     #[test]
-    fn a_book_or_an_imdb_id_is_not_asked_of_a_music_service() {
-        for (kind, music) in [
-            (BarcodeType::Ean13, true),
-            (BarcodeType::UpcA, true),
-            (BarcodeType::Unknown, true),
-            (BarcodeType::Isbn10, false),
-            (BarcodeType::Isbn13, false),
-            (BarcodeType::ImdbId, false),
+    fn a_barcode_is_asked_of_the_service_that_knows_its_kind() {
+        for (kind, source) in [
+            (BarcodeType::Ean13, Some(Source::MusicBrainz)),
+            (BarcodeType::UpcA, Some(Source::MusicBrainz)),
+            (BarcodeType::Unknown, Some(Source::MusicBrainz)),
+            (BarcodeType::Isbn10, Some(Source::OpenLibrary)),
+            (BarcodeType::Isbn13, Some(Source::OpenLibrary)),
+            (BarcodeType::ImdbId, None),
         ] {
-            assert_eq!(may_be_music(kind), music, "{kind:?}");
+            assert_eq!(Source::for_barcode(kind), source, "{kind:?}");
         }
     }
 }

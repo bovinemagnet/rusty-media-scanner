@@ -18,12 +18,13 @@ use jiff::{Timestamp, tz::TimeZone};
 use scanner_domain::catalogue::{
     self, CollectionQuery, Facets, MediaSummary, MediaType, SortField, TextMatch,
 };
-use scanner_domain::lookup::Found;
-use scanner_integrations::musicbrainz;
+use scanner_domain::lookup::{self, Found};
 use scanner_storage::{
     BackupOptions, BarcodeMatch, Cancel, DataDir, Database, ItemDetails, ItemMetadata,
     MediaItemRow, Recovery, SharedClose, StorageError, backup_to_with, barcode_cache, media_items,
 };
+
+use crate::scan::Scanned;
 
 /// Where the rows come from. Demo data and a library are never mixed (decision record 0005).
 #[derive(Clone, Debug)]
@@ -53,10 +54,10 @@ pub enum Change {
         before: Box<ItemMetadata>,
         after: Box<ItemMetadata>,
     },
-    /// Adds an item, with the barcode that was scanned for it if there was one.
+    /// Adds an item, with what was scanned for it if anything was.
     Add {
-        item: ItemMetadata,
-        barcode: Option<String>,
+        item: Box<ItemMetadata>,
+        scanned: Option<Scanned>,
     },
     /// Sets or removes the rating.
     Rate { id: String, rating: Option<f64> },
@@ -71,6 +72,14 @@ impl Change {
             | Change::Edit { id, .. }
             | Change::Rate { id, .. } => id,
             Change::Add { .. } => "new",
+        }
+    }
+
+    /// Whether it puts an item in the collection. The wishlist isn't shown there.
+    pub fn adds_to_collection(&self) -> bool {
+        match self {
+            Change::Add { scanned, .. } => !scanned.as_ref().is_some_and(|scan| scan.wishlist),
+            _ => false,
         }
     }
 }
@@ -600,6 +609,7 @@ impl CollectionRows {
             Change::Rate { .. } => "rated",
         };
         let added = matches!(change, Change::Add { .. });
+        let listed = change.adds_to_collection();
         let edited = matches!(change, Change::Edit { .. });
         let rated = matches!(change, Change::Rate { .. });
         let work = cx.background_executor().spawn(async move {
@@ -612,9 +622,19 @@ impl CollectionRows {
                     Change::Edit { id, before, after } => {
                         Ok((media_items::edit(conn, &id, &before, &after, now)?, id))
                     }
-                    Change::Add { item, barcode } => {
-                        let id = match barcode {
-                            Some(barcode) => media_items::add_scanned(conn, &item, &barcode, now)?,
+                    Change::Add { item, scanned } => {
+                        let id = match scanned {
+                            Some(Scanned {
+                                barcode,
+                                found,
+                                wishlist,
+                                ..
+                            }) => {
+                                let found = found.as_deref();
+                                media_items::add_scanned(
+                                    conn, &item, &barcode, found, wishlist, now,
+                                )?
+                            }
                             None => media_items::add_by_hand(conn, &item, now)?,
                         };
                         Ok((true, id))
@@ -640,10 +660,10 @@ impl CollectionRows {
                 let done = match saved {
                     Ok((found, id)) => {
                         data.keep_place = true;
-                        if added {
+                        if listed {
                             data.show_everything();
                         }
-                        if added || edited {
+                        if listed || edited {
                             data.pending_select = Some(id);
                         }
                         if (edited || rated) && !found {
@@ -739,17 +759,43 @@ impl CollectionRows {
         }))
     }
 
-    /// The answer that was kept for a barcode, if it is one that this app can read. Another
-    /// service's is left for MyMediaScanner's own order of asking, which isn't here yet.
-    pub fn kept_answer(&self, barcode: String, cx: &gpui_kit::App) -> Option<Task<Option<Found>>> {
+    /// The live items with this title and year, or why they couldn't be read.
+    pub fn with_title(
+        &self,
+        title: String,
+        year: Option<i64>,
+        cx: &gpui_kit::App,
+    ) -> Task<Result<Vec<BarcodeMatch>, String>> {
+        let Some(database) = self.database.clone() else {
+            return Task::ready(Ok(Vec::new()));
+        };
+        cx.background_executor().spawn(async move {
+            database
+                .call(move |conn| media_items::with_title(conn, &title, year))
+                .map_err(|e| {
+                    let e = StorageError::from(e);
+                    tracing::error!(error = %e.for_log(), "a title couldn't be looked for");
+                    format!("The title couldn't be looked for: {e}")
+                })
+        })
+    }
+
+    /// The answer that was kept for a barcode, if it is of the service that would be asked. Another
+    /// service's is left as it is.
+    pub fn kept_answer(
+        &self,
+        source: lookup::Source,
+        barcode: String,
+        cx: &gpui_kit::App,
+    ) -> Option<Task<Option<Found>>> {
         let database = self.database.clone()?;
         Some(cx.background_executor().spawn(async move {
             let kept = database.call(move |conn| {
                 let kept = barcode_cache::kept(conn, &barcode, Timestamp::now().as_millisecond())?;
-                let Some(kept) = kept.filter(|kept| kept.source == musicbrainz::SOURCE) else {
+                let Some(kept) = kept.filter(|kept| kept.source == source.name()) else {
                     return Ok(None);
                 };
-                let found = musicbrainz::kept(&kept.json);
+                let found = scanner_integrations::kept(source, &kept.json);
                 if found.is_none() {
                     barcode_cache::forget(conn, &barcode)?;
                 }
@@ -763,14 +809,20 @@ impl CollectionRows {
     }
 
     /// Keeps an answer for the next time. Without it the service is only asked again.
-    pub fn keep_answer(&self, barcode: String, json: String, cx: &gpui_kit::App) {
+    pub fn keep_answer(
+        &self,
+        source: lookup::Source,
+        barcode: String,
+        json: String,
+        cx: &gpui_kit::App,
+    ) {
         let Some(database) = self.database.clone() else {
             return;
         };
         let keeping = cx.background_executor().spawn(async move {
             let kept = database.call(move |conn| {
                 let now = Timestamp::now().as_millisecond();
-                barcode_cache::keep(conn, &barcode, musicbrainz::SOURCE, "music", &json, now)
+                barcode_cache::keep(conn, &barcode, source, &json, now)
             });
             if let Err(e) = kept {
                 tracing::warn!(error = %StorageError::from(e).for_log(), "an answer couldn't be kept");

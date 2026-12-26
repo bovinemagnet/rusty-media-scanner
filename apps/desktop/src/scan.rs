@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{
-    ActiveTheme,
+    ActiveTheme, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -26,19 +26,22 @@ use gpui_kit::{
 use scanner_domain::{
     barcode,
     catalogue::MediaType,
-    lookup::{self, Trouble},
+    lookup::{self, Found, Source, Trouble},
 };
-use scanner_integrations::musicbrainz::{self, MusicBrainz};
+use scanner_integrations::Services;
 use scanner_storage::BarcodeMatch;
 
 use crate::collection_table::CollectionRows;
+use crate::item_form::choice;
 
 /// How soon the same code again is the scanner repeating itself, as in MyMediaScanner.
 const REPEAT: Duration = Duration::from_millis(300);
+/// The fewest digits that are a scan even in the title's field. "1984" and "90210" are titles.
+const FEWEST_DIGITS: usize = 6;
 /// How much of what isn't a barcode is shown again.
 const SHOWN: usize = 60;
 
-/// Says which program asks, as MusicBrainz wants. Whether to add an address to reach its owner at is
+/// Says which program asks, as the services want. Whether to add an address to reach its owner at is
 /// the owner's to decide (record 0006, question 2).
 #[cfg(not(test))]
 const USER_AGENT: &str = concat!("RustyMediaScanner/", env!("CARGO_PKG_VERSION"));
@@ -46,8 +49,17 @@ const USER_AGENT: &str = concat!("RustyMediaScanner/", env!("CARGO_PKG_VERSION")
 /// The user turned looking barcodes up on or off.
 pub struct TurnedLookups(pub bool);
 
-/// The user wants to add an item with this barcode by hand.
-pub struct AddScanned(pub String);
+/// The user wants to add an item with this barcode.
+#[derive(Clone, Debug)]
+pub struct Scanned {
+    pub barcode: String,
+    /// What a service knows of it, to be checked. Without it, the item is filled in by hand.
+    pub found: Option<Box<Found>>,
+    /// To the wishlist, not the collection.
+    pub wishlist: bool,
+    /// The user has seen that the library has this barcode, and wants another.
+    pub anyway: bool,
+}
 
 enum Answer {
     NotABarcode(String),
@@ -82,69 +94,155 @@ impl Answer {
     }
 }
 
+type Looked = Result<lookup::Answer, Trouble>;
+
 /// What the services that know barcodes say of one that the library doesn't have.
-/// `None` until the answer comes.
-struct Online(Option<Result<lookup::Answer, Trouble>>);
+struct Online {
+    source: Source,
+    barcode: String,
+    /// Whether it was asked for a title, because nobody knew the barcode.
+    by_title: bool,
+    /// `None` until the answer comes.
+    answer: Option<Looked>,
+    /// Which of several releases was chosen, and what the service sent for it, once that has come.
+    chosen: Option<(usize, Option<Looked>)>,
+}
 
 impl Online {
-    fn said(&self) -> String {
-        match &self.0 {
-            None => "Asking MusicBrainz…".into(),
-            Some(Ok(lookup::Answer::Nothing)) => "MusicBrainz doesn't know it.".into(),
-            Some(Ok(lookup::Answer::One(_))) => "MusicBrainz has it.".into(),
-            Some(Ok(lookup::Answer::Several(releases))) => format!(
-                "MusicBrainz has {} releases with this barcode.",
-                releases.len()
-            ),
-            Some(Err(Trouble::Unreachable)) => "MusicBrainz couldn't be reached. Check the internet connection, then scan it again.".into(),
-            Some(Err(Trouble::Busy { again_in })) => {
-                // Rounded up, so that it isn't too soon.
-                let seconds = again_in.as_millis().div_ceil(1000);
-                let (count, unit) = match seconds {
-                    ..=60 => (seconds, "second"),
-                    _ => (seconds.div_ceil(60), "minute"),
-                };
-                let s = if count == 1 { "" } else { "s" };
-                format!("MusicBrainz is busy. Scan it again in {count} {unit}{s}.")
-            }
-            Some(Err(Trouble::Refused)) => "MusicBrainz refused to answer.".into(),
-            Some(Err(Trouble::Unreadable)) => {
-                "MusicBrainz sent an answer that can't be read.".into()
-            }
+    /// What can be checked and saved.
+    fn found(&self) -> Option<&Found> {
+        match &self.chosen.as_ref().map_or(&self.answer, |(_, sent)| sent) {
+            Some(Ok(lookup::Answer::One(found))) => Some(found),
+            _ => None,
         }
     }
 
-    /// A line for each release, with what tells it from the others.
-    fn releases(&self) -> Vec<String> {
-        let line = |parts: Vec<Option<String>>| {
-            let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
-            parts.collect::<Vec<_>>().join(" · ")
+    /// Whether there is a title to search for: nobody knows the barcode.
+    fn takes_title(&self) -> bool {
+        self.by_title || matches!(self.answer, Some(Ok(lookup::Answer::Nothing)))
+    }
+
+    fn failed(&self) -> bool {
+        let last = self.chosen.as_ref().map_or(&self.answer, |(_, sent)| sent);
+        matches!(last, Some(Err(_)))
+    }
+
+    fn said(&self) -> String {
+        let service = self.source.label();
+        let one = match self.source {
+            Source::MusicBrainz => "release",
+            Source::OpenLibrary => "book",
         };
+        if let Some((_, sent)) = &self.chosen {
+            return match sent {
+                None => format!("Asking {service} for that {one}…"),
+                Some(Ok(lookup::Answer::One(_))) => format!("{service} sent that {one}."),
+                Some(Ok(_)) => {
+                    format!("{service} doesn't have that {one} any more. Choose another.")
+                }
+                Some(Err(trouble)) => went_wrong(service, trouble, "choose"),
+            };
+        }
+        match &self.answer {
+            None => format!("Asking {service}…"),
+            Some(Ok(lookup::Answer::Nothing)) if self.by_title => {
+                format!("{service} has nothing with that title.")
+            }
+            Some(Ok(lookup::Answer::One(_))) if self.by_title => {
+                format!("{service} offers one {one}. Check that it is yours.")
+            }
+            Some(Ok(lookup::Answer::Several(found))) if self.by_title => format!(
+                "{service} offers {} {one}s. Choose yours, or change the title.",
+                found.len()
+            ),
+            Some(Err(trouble)) if self.by_title => went_wrong(service, trouble, "search for"),
+            Some(Ok(lookup::Answer::Nothing)) => format!("{service} doesn't know it."),
+            Some(Ok(lookup::Answer::One(_))) => format!("{service} has it."),
+            Some(Ok(lookup::Answer::Several(releases))) => format!(
+                "{service} has {} releases with this barcode. Choose yours.",
+                releases.len()
+            ),
+            Some(Err(trouble)) => went_wrong(service, trouble, "scan"),
+        }
+    }
+
+    /// Each release: whose it is and what it is called, and then what tells it from the others.
+    fn releases(&self) -> Vec<(String, String)> {
         let year = |year: Option<i64>| year.map(|year| year.to_string());
-        match &self.0 {
-            Some(Ok(lookup::Answer::One(found))) => vec![line(vec![
-                found.title.clone(),
-                found.subtitle.clone(),
-                year(found.year),
-                found.format.clone(),
-                found.publisher.clone(),
-            ])],
+        match &self.answer {
+            Some(Ok(lookup::Answer::One(found))) => vec![(
+                line([found.title.clone(), found.subtitle.clone()]),
+                line([
+                    year(found.year),
+                    found.format.clone(),
+                    found.publisher.clone(),
+                ]),
+            )],
             Some(Ok(lookup::Answer::Several(releases))) => releases
                 .iter()
                 .map(|release| {
-                    line(vec![
-                        Some(release.title.clone()),
-                        release.subtitle.clone(),
-                        year(release.year),
-                        release.format.clone(),
-                        release.country.clone(),
-                        release.label.clone(),
-                        release.catalogue_number.clone(),
-                    ])
+                    (
+                        line([Some(release.title.clone()), release.subtitle.clone()]),
+                        line([
+                            year(release.year),
+                            release.format.clone(),
+                            release.country.clone(),
+                            release.label.clone(),
+                            release.catalogue_number.clone(),
+                        ]),
+                    )
                 })
                 .collect(),
             _ => Vec::new(),
         }
+    }
+}
+
+/// What there is of the parts, in one line.
+fn line<const N: usize>(parts: [Option<String>; N]) -> String {
+    let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
+    parts.collect::<Vec<_>>().join(" · ")
+}
+
+/// Why there is no answer, and what to do again.
+fn went_wrong(service: &str, trouble: &Trouble, again: &str) -> String {
+    match trouble {
+        Trouble::Unreachable => format!(
+            "{service} couldn't be reached. Check the internet connection, then {again} it again."
+        ),
+        Trouble::Busy { again_in } => {
+            // Rounded up, so that it isn't too soon.
+            let seconds = again_in.as_millis().div_ceil(1000);
+            let (count, unit) = match seconds {
+                ..=60 => (seconds, "second"),
+                _ => (seconds.div_ceil(60), "minute"),
+            };
+            let s = if count == 1 { "" } else { "s" };
+            let again = match again {
+                "scan" => "Scan",
+                "choose" => "Choose",
+                _ => "Search for",
+            };
+            format!("{service} is busy. {again} it again in {count} {unit}{s}.")
+        }
+        Trouble::Refused => format!("{service} refused to answer."),
+        Trouble::Unreadable => format!("{service} sent an answer that can't be read."),
+    }
+}
+
+/// Logs how a lookup went, and never of what.
+fn log_answer(source: Source, answer: &Looked, was_kept: bool, took: Duration, what: &'static str) {
+    let (source, ms) = (source.name(), took.as_millis() as u64);
+    match answer {
+        Ok(answer) => {
+            let answer = match answer {
+                lookup::Answer::Nothing => "nothing",
+                lookup::Answer::One(_) => "one",
+                lookup::Answer::Several(_) => "several",
+            };
+            tracing::info!(source, answer, was_kept, ms, "{what} was looked up");
+        }
+        Err(trouble) => tracing::warn!(source, ?trouble, ms, "{what} couldn't be looked up"),
     }
 }
 
@@ -161,7 +259,7 @@ impl Drop for Asking {
     }
 }
 
-fn describe(item: &BarcodeMatch) -> String {
+pub fn describe(item: &BarcodeMatch) -> String {
     let mut parts = vec![
         item.title.clone(),
         MediaType::from_stored(&item.media_type).label().into(),
@@ -173,6 +271,9 @@ fn describe(item: &BarcodeMatch) -> String {
 
 pub struct Scan {
     pub input: Entity<InputState>,
+    /// A title to search for, and who is asked for it.
+    title: Entity<InputState>,
+    title_source: Source,
     table: Entity<TableState<CollectionRows>>,
     answer: Option<Answer>,
     /// The last code sent, and when.
@@ -183,16 +284,18 @@ pub struct Scan {
     looking: Option<Task<()>>,
     /// Whether the user has turned looking barcodes up on.
     is_online: bool,
-    music: Arc<MusicBrainz>,
+    /// Whether what is saved from here goes to the wishlist.
+    wishlist: bool,
+    services: Arc<Services>,
     online: Option<Online>,
     /// The code just scanned, while it is looked for: it may be asked about, once. Nothing else is,
     /// such as one that is looked for again because the library was read again.
     may_ask: bool,
     asking: Option<Asking>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
-impl EventEmitter<AddScanned> for Scan {}
+impl EventEmitter<Scanned> for Scan {}
 impl EventEmitter<TurnedLookups> for Scan {}
 
 impl Focusable for Scan {
@@ -216,8 +319,21 @@ impl Scan {
             // While an input method is composing, Enter belongs to it.
             if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing() {
                 let text = input.read(cx).value().to_string();
-                input.update(cx, |input, cx| input.set_value("", window, cx));
-                scan.submit(&text, cx);
+                scan.scanned(&text, window, cx);
+            }
+        });
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
+        let title_entered = cx.subscribe_in(&title, window, |scan, title, event, window, cx| {
+            if !matches!(event, InputEvent::PressEnter { .. }) || title.read(cx).is_composing() {
+                return;
+            }
+            // A scanner types wherever the focus is.
+            let text = title.read(cx).value().to_string();
+            if barcode::read(&text).is_some_and(|code| code.len() >= FEWEST_DIGITS) {
+                window.focus(&scan.focus_handle(cx), cx);
+                scan.scanned(&text, window, cx);
+            } else {
+                scan.search_title(window, cx);
             }
         });
         // The library was read again: something was saved, or it is another library.
@@ -236,17 +352,20 @@ impl Scan {
             Arc::new(|_| panic!("a test asked the network"));
         Self {
             input,
+            title,
+            title_source: Source::MusicBrainz,
             table,
             answer: None,
             last: None,
             looked_for: None,
             looking: None,
             is_online: false,
-            music: Arc::new(MusicBrainz::new(ask, Default::default())),
+            wishlist: false,
+            services: Arc::new(Services::new(ask, Default::default())),
             online: None,
             may_ask: false,
             asking: None,
-            _subscriptions: [entered, reads],
+            _subscriptions: [entered, title_entered, reads],
         }
     }
 
@@ -294,7 +413,15 @@ impl Scan {
             now: Arc::new(move || start + *read.lock().unwrap()),
             wait: Arc::new(move |time| *passed.lock().unwrap() += time),
         };
-        self.music = Arc::new(MusicBrainz::new(ask, clock));
+        self.services = Arc::new(Services::new(ask, clock));
+    }
+
+    /// Takes what was scanned or typed, and empties both fields for the next.
+    fn scanned(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        for field in [&self.input, &self.title] {
+            field.update(cx, |field, cx| field.set_value("", window, cx));
+        }
+        self.submit(text, cx);
     }
 
     fn submit(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -347,19 +474,28 @@ impl Scan {
         }));
     }
 
-    /// Asks MusicBrainz what a barcode that was just scanned is of, unless its answer was kept.
+    /// Asks the service for its kind what a barcode that was just scanned is of, unless its answer was kept.
     fn ask_about(&mut self, barcode: &str, cx: &mut Context<Self>) {
         let may_ask = std::mem::take(&mut self.may_ask);
-        if !may_ask || !self.is_online || !lookup::may_be_music(barcode::detect(barcode)) {
-            return;
-        }
-        let table = self.table.read(cx).delegate();
-        let Some(kept) = table.kept_answer(barcode.into(), cx) else {
+        let source = Source::for_barcode(barcode::detect(barcode));
+        let Some(source) = source.filter(|_| may_ask && self.is_online) else {
             return;
         };
-        self.online = Some(Online(None));
+        let table = self.table.read(cx).delegate();
+        let Some(kept) = table.kept_answer(source, barcode.into(), cx) else {
+            return;
+        };
+        self.title_source = source;
+        self.online = Some(Online {
+            source,
+            barcode: barcode.into(),
+            by_title: false,
+            answer: None,
+            chosen: None,
+        });
         let stop = Arc::new(AtomicBool::new(false));
-        let (music, stopping, barcode) = (self.music.clone(), stop.clone(), barcode.to_owned());
+        let (services, stopping, barcode) =
+            (self.services.clone(), stop.clone(), barcode.to_owned());
         let task = cx.spawn(async move |this, cx| {
             let started = cx.background_executor().now();
             let kept = kept.await;
@@ -370,44 +506,137 @@ impl Scan {
                     let barcode = barcode.clone();
                     let asked = cx
                         .background_executor()
-                        .spawn(async move { music.by_barcode(&barcode, &stopping) });
+                        .spawn(async move { services.by_barcode(source, &barcode, &stopping) });
                     asked.await
                 }
             };
             let took = cx.background_executor().now().duration_since(started);
             let _ = this.update(cx, |scan, cx| {
-                let (source, ms) = (musicbrainz::SOURCE, took.as_millis() as u64);
-                let answer = match answer {
-                    Ok((answer, keep)) => {
-                        let kind = match answer {
-                            lookup::Answer::Nothing => "nothing",
-                            lookup::Answer::One(_) => "one",
-                            lookup::Answer::Several(_) => "several",
-                        };
-                        tracing::info!(
-                            source,
-                            answer = kind,
-                            was_kept,
-                            ms,
-                            "a barcode was looked up"
-                        );
-                        if let Some(json) = keep {
-                            let table = scan.table.read(cx).delegate();
-                            table.keep_answer(barcode.clone(), json, cx);
-                        }
-                        Ok(answer)
+                let answer = answer.map(|(answer, keep)| {
+                    if let Some(json) = keep {
+                        let table = scan.table.read(cx).delegate();
+                        table.keep_answer(source, barcode, json, cx);
                     }
-                    Err(trouble) => {
-                        tracing::warn!(source, ?trouble, ms, "a barcode couldn't be looked up");
-                        Err(trouble)
-                    }
-                };
-                scan.online = Some(Online(Some(answer)));
+                    answer
+                });
+                log_answer(source, &answer, was_kept, took, "a barcode");
+                if let Some(online) = &mut scan.online {
+                    online.answer = Some(answer);
+                }
                 scan.asking = None;
                 cx.notify();
             });
         });
         self.asking = Some(Asking { stop, _task: task });
+    }
+
+    /// Asks for the title, for the barcode that nobody knows. The answer isn't kept for the next time,
+    /// because a title is only a guess at what the barcode is of.
+    fn search_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.title.read(cx).value().trim().to_string();
+        let barcode = self.online.as_ref().filter(|online| online.takes_title());
+        let Some(barcode) = barcode.map(|online| online.barcode.clone()) else {
+            return;
+        };
+        // The next scan must not be typed into the title.
+        window.focus(&self.focus_handle(cx), cx);
+        if title.is_empty() {
+            return;
+        }
+        let source = self.title_source;
+        self.online = Some(Online {
+            source,
+            barcode,
+            by_title: true,
+            answer: None,
+            chosen: None,
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let (services, stopping) = (self.services.clone(), stop.clone());
+        let task = cx.spawn(async move |this, cx| {
+            let started = cx.background_executor().now();
+            let asked = cx
+                .background_executor()
+                .spawn(async move { services.by_title(source, &title, &stopping) });
+            let answer = asked.await;
+            let took = cx.background_executor().now().duration_since(started);
+            let _ = this.update(cx, |scan, cx| {
+                log_answer(source, &answer, false, took, "a title");
+                if let Some(online) = &mut scan.online {
+                    online.answer = Some(answer);
+                }
+                scan.asking = None;
+                cx.notify();
+            });
+        });
+        self.asking = Some(Asking { stop, _task: task });
+        cx.notify();
+    }
+
+    fn search_in(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        self.title_source = source;
+        window.focus(&self.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Asks for all of one of the releases on offer. The answer isn't kept for the next time, because it
+    /// may be the wrong one. It opens nothing when it comes: the next scan may be half typed by then.
+    fn choose(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // The next scan must not choose it again.
+        window.focus(&self.focus_handle(cx), cx);
+        let Some(online) = &mut self.online else {
+            return;
+        };
+        let Some(Ok(lookup::Answer::Several(releases))) = &online.answer else {
+            return;
+        };
+        let under_way_or_here = matches!(
+            &online.chosen,
+            Some((chosen, None | Some(Ok(lookup::Answer::One(_))))) if *chosen == ix
+        );
+        let Some(release) = releases.get(ix).filter(|_| !under_way_or_here) else {
+            return;
+        };
+        if let Some(found) = release.found.clone() {
+            online.chosen = Some((ix, Some(Ok(lookup::Answer::One(found)))));
+            cx.notify();
+            return;
+        }
+        let (source, id) = (online.source, release.source_id.clone());
+        online.chosen = Some((ix, None));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (services, stopping) = (self.services.clone(), stop.clone());
+        let task = cx.spawn(async move |this, cx| {
+            let started = cx.background_executor().now();
+            let asked = cx
+                .background_executor()
+                .spawn(async move { services.release(&id, &stopping) });
+            let answer = asked.await;
+            let took = cx.background_executor().now().duration_since(started);
+            let _ = this.update(cx, |scan, cx| {
+                log_answer(source, &answer, false, took, "a release");
+                if let Some(online) = &mut scan.online {
+                    online.chosen = Some((ix, Some(answer)));
+                }
+                scan.asking = None;
+                cx.notify();
+            });
+        });
+        self.asking = Some(Asking { stop, _task: task });
+        cx.notify();
+    }
+
+    /// Opens the form for an item. The form gives the focus back to what had it, and that must be the
+    /// field: a scan that finds a button focused would press it.
+    fn add(&self, scanned: Scanned, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle(cx), cx);
+        cx.emit(scanned);
+    }
+
+    fn save_to(&mut self, wishlist: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.wishlist = wishlist;
+        window.focus(&self.focus_handle(cx), cx);
+        cx.notify();
     }
 
     fn turn_lookups(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -420,7 +649,15 @@ impl Scan {
 
     fn online(&self, online: &Online, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let said = online.said();
-        let wrong = matches!(online.0, Some(Err(_)));
+        let wrong = online.failed();
+        let several = matches!(online.answer, Some(Ok(lookup::Answer::Several(_))));
+        let chosen = online.chosen.as_ref().map(|(ix, _)| *ix);
+        let use_it = online.found().map(|found| Scanned {
+            barcode: online.barcode.clone(),
+            found: Some(Box::new(found.clone())),
+            wishlist: self.wishlist,
+            anyway: false,
+        });
         let releases = online.releases().into_iter().enumerate();
         v_flex()
             .w_full()
@@ -435,7 +672,42 @@ impl Scan {
                     .max_w_full()
                     .child(Label::new(said).when(wrong, |said| said.text_color(cx.theme().danger))),
             )
-            .children(releases.map(|(ix, release)| {
+            .children(releases.map(|(ix, (title, details))| {
+                let release = line([Some(title.clone()), Some(details.clone())]);
+                if several {
+                    // The title may be cut off, but not the details: they are what there is to choose by.
+                    let lines = v_flex()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .id(("scan-release-title", ix))
+                                .test_support()
+                                .truncate()
+                                .child(title),
+                        )
+                        .when(!details.is_empty(), |lines| {
+                            lines.child(
+                                div()
+                                    .id(("scan-release-details", ix))
+                                    .test_support()
+                                    .whitespace_normal()
+                                    .child(details),
+                            )
+                        });
+                    let chosen = chosen == Some(ix);
+                    return Button::new(("scan-release", ix))
+                        .accessibility_label(release)
+                        .selected(chosen)
+                        .toggled(chosen)
+                        .h_auto()
+                        .py_1()
+                        .child(lines)
+                        .max_w_full()
+                        .on_click(cx.listener(move |scan, _, window, cx| {
+                            scan.choose(ix, window, cx);
+                        }))
+                        .into_any_element();
+                }
                 div()
                     .id(("scan-release", ix))
                     .test_support()
@@ -443,7 +715,57 @@ impl Scan {
                     .max_w_full()
                     .text_sm()
                     .child(Label::new(release))
+                    .into_any_element()
             }))
+            .children(use_it.map(|scanned| {
+                Button::new("scan-use")
+                    .primary()
+                    .label("Check and save")
+                    .on_click(cx.listener(move |scan, _, window, cx| {
+                        scan.add(scanned.clone(), window, cx);
+                    }))
+            }))
+            .when(online.takes_title(), |shown| {
+                shown.child(self.title_search(cx))
+            })
+    }
+
+    fn title_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let kinds = [Source::MusicBrainz, Source::OpenLibrary];
+        v_flex()
+            .w_full()
+            .max_w(rems(25.))
+            .pt_3()
+            .gap_1()
+            .items_center()
+            .child(Label::new("Search by title").text_sm())
+            .child(
+                h_flex().w_full().child(
+                    Input::new(&self.title)
+                        .id("scan-title")
+                        .aria_label("Title to search for"),
+                ),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .children(kinds.into_iter().enumerate().map(|(ix, source)| {
+                        let label = source.media_type().label();
+                        choice(("title-kind", ix), label, self.title_source == source).on_click(
+                            cx.listener(move |scan, _, window, cx| {
+                                scan.search_in(source, window, cx);
+                            }),
+                        )
+                    }))
+                    .child(
+                        Button::new("scan-title-search")
+                            .label("Search")
+                            .small()
+                            .on_click(cx.listener(|scan, _, window, cx| {
+                                scan.search_title(window, cx);
+                            })),
+                    ),
+            )
     }
 
     fn answer(&self, answer: &Answer, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -470,6 +792,13 @@ impl Scan {
         } else {
             "Add anyway"
         };
+        let has_details = self.online.as_ref().is_some_and(|o| o.found().is_some());
+        let scanned = Scanned {
+            barcode: barcode.clone(),
+            found: None,
+            wishlist: self.wishlist,
+            anyway: !found.is_empty(),
+        };
         card.children(found.iter().enumerate().map(|(ix, item)| {
             let item = describe(item);
             div()
@@ -490,12 +819,9 @@ impl Scan {
         .child(
             Button::new("scan-add")
                 .label(add)
-                .when(found.is_empty(), |button| button.primary())
+                .when(found.is_empty() && !has_details, |button| button.primary())
                 .on_click(cx.listener(move |scan, _, window, cx| {
-                    // The form gives the focus back to what had it, and that must be the field: a
-                    // scan that finds this button focused would press it.
-                    window.focus(&scan.focus_handle(cx), cx);
-                    cx.emit(AddScanned(barcode.clone()));
+                    scan.add(scanned.clone(), window, cx);
                 })),
         )
     }
@@ -526,6 +852,19 @@ impl Render for Scan {
                 .children(answer)
                 .children(online)
                 .child(
+                    h_flex()
+                        .gap_1()
+                        .child(Label::new("Save to").text_sm())
+                        .children([(0usize, "Collection"), (1, "Wishlist")].map(|(ix, label)| {
+                            let wishlist = ix == 1;
+                            choice(("save-to", ix), label, self.wishlist == wishlist).on_click(
+                                cx.listener(move |scan, _, window, cx| {
+                                    scan.save_to(wishlist, window, cx);
+                                }),
+                            )
+                        })),
+                )
+                .child(
                     v_flex()
                         .w_full()
                         .max_w(rems(25.))
@@ -534,7 +873,7 @@ impl Render for Scan {
                         .items_center()
                         .child(
                             Switch::new("look-up-online")
-                                .label("Look up music online")
+                                .label("Look up barcodes online")
                                 .checked(self.is_online)
                                 .on_change(cx.listener(|scan, on: &bool, window, cx| {
                                     scan.turn_lookups(*on, window, cx);
@@ -542,7 +881,7 @@ impl Render for Scan {
                         )
                         .child(
                             Label::new(
-                                "While this is on, MusicBrainz is sent each barcode you scan that isn't in your library, unless it is an ISBN or an IMDb ID, and the Cover Art Archive is asked for the cover of what it finds.",
+                                "While this is on, each barcode you scan that isn't in your library is sent to one service: an ISBN to Open Library, and any other but an IMDb ID to MusicBrainz. The Cover Art Archive is asked for the cover of the music that is found. A title you search for is sent to MusicBrainz or Open Library.",
                             )
                             .text_sm()
                             .text_color(cx.theme().muted_foreground),

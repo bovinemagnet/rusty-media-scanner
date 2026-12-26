@@ -3,6 +3,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 use scanner_domain::barcode::cache_key;
+use scanner_domain::lookup::Source;
 
 /// Seven days, as in MyMediaScanner.
 const KEPT_FOR_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -35,15 +36,20 @@ pub fn kept(conn: &Connection, barcode: &str, now_ms: i64) -> rusqlite::Result<O
 pub fn keep(
     conn: &Connection,
     barcode: &str,
-    source: &str,
-    media_type: &str,
+    source: Source,
     json: &str,
     now_ms: i64,
 ) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO barcode_cache (barcode, media_type_hint, response_json, source_api, cached_at)
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![cache_key(barcode), media_type, json, source, now_ms],
+        params![
+            cache_key(barcode),
+            source.media_type().name(),
+            json,
+            source.name(),
+            now_ms
+        ],
     )?;
     Ok(())
 }
