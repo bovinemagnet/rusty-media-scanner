@@ -1,7 +1,7 @@
 //! The Shelves screen, in the collection's place: every shelf, and the items of the open one in order.
 //! Shelves are made, renamed and deleted here, and items are moved. See record 0007.
 
-use std::collections::VecDeque;
+use std::{cmp::Ordering, collections::VecDeque};
 
 use gpui_kit::base::{
     TestSupportExt,
@@ -39,6 +39,29 @@ actions!(shelves, [MoveUp, MoveDown]);
 
 /// The item with this ID is to be shown in the collection.
 pub struct ShowItem(pub String);
+
+/// An item on its way to another place on its shelf. It is drawn beside the pointer.
+#[derive(Clone)]
+struct Dragged {
+    item: String,
+    from: usize,
+    said: SharedString,
+}
+
+impl Render for Dragged {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .text_sm()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(self.said.clone())
+    }
+}
 
 /// The dialog that makes a shelf or renames one.
 struct Form {
@@ -591,8 +614,14 @@ impl ShelvesScreen {
         let items = this.items();
         let item = &items[ix];
         let is_chosen = this.chosen.as_ref() == Some(&item.id);
-        let (theme, said) = (cx.theme(), describe(&item.item));
-        let view = view.clone();
+        let (theme, said) = (cx.theme(), SharedString::from(describe(&item.item)));
+        let (view, dropped) = (view.clone(), view.clone());
+        let dragged = Dragged {
+            item: item.id.clone(),
+            from: ix,
+            said: said.clone(),
+        };
+        let line = theme.primary;
         h_flex()
             .id(("shelf-item", ix))
             .role(Role::ListBoxOption)
@@ -618,6 +647,22 @@ impl ShelvesScreen {
             )
             .child(div().flex_1().min_w_0().truncate().text_sm().child(said))
             .on_click(move |_, _, cx| view.update(cx, |this, cx| this.choose(ix, cx)))
+            .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+            // The line is where it will go: it takes this place, and the others move along.
+            .drag_over::<Dragged>(move |row, dragged, _, _| match dragged.from.cmp(&ix) {
+                Ordering::Less => row.border_b_2().border_color(line),
+                Ordering::Equal => row,
+                Ordering::Greater => row.border_t_2().border_color(line),
+            })
+            .on_drop(move |dragged: &Dragged, _, cx| {
+                dropped.update(cx, |this, cx| {
+                    // By its ID: the list may have been read again meanwhile.
+                    let from = this.items().iter().position(|item| item.id == dragged.item);
+                    if let Some(from) = from {
+                        this.move_item(from, ix, cx);
+                    }
+                })
+            })
     }
 }
 

@@ -6649,6 +6649,43 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_item_dragged_onto_another_takes_its_place(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = shelves_screen(cx, &data);
+        let drag = |cx: &mut TestAppContext, from: usize, to: usize| {
+            turn(cx, handle, |window, cx| {
+                window.drag_to(("shelf-item", from), ("shelf-item", to), cx)
+            });
+            let mut shown = String::new();
+            turn(cx, handle, |window, _| shown = on_screen(window));
+            shown
+        };
+        // Down, up, and to either end. The one that was dragged is chosen.
+        assert_eq!(drag(cx, 0, 2), "tv game [book] film");
+        assert_eq!(hall_stored(&data), "0tv-1 1game-1 2book-1 3film-1");
+        assert_eq!(drag(cx, 3, 1), "tv [film] game book");
+        assert_eq!(drag(cx, 0, 3), "film game book [tv]");
+        assert_eq!(drag(cx, 3, 0), "[tv] film game book");
+        assert_eq!(hall_stored(&data), "0tv-1 1film-1 2game-1 3book-1");
+        // Dropped where it was, or beside the list, it stays.
+        let logged = "SELECT CAST(count(*) AS TEXT) FROM sync_log";
+        let before = stored(&data, logged);
+        drag(cx, 1, 1);
+        turn(cx, handle, |window, cx| {
+            window.drag_to(("shelf-item", 1usize), "main-title", cx)
+        });
+        turn(cx, handle, |window, _| {
+            assert!(
+                on_screen(window)
+                    .replace(['[', ']'], "")
+                    .eq("tv film game book")
+            );
+        });
+        assert_eq!(stored(&data, logged), before);
+    }
+
+    #[gpui_kit::test]
     fn a_move_that_cannot_be_saved_is_undone_and_says_so(cx: &mut TestAppContext) {
         let tmp = imported_library();
         let data = tmp.path().join("data");
