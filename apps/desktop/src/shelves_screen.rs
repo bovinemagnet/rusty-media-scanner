@@ -300,6 +300,12 @@ impl ShelvesScreen {
         })
     }
 
+    /// The IDs of the items that are shown, in order.
+    #[cfg(all(test, feature = "ui-tests"))]
+    pub fn order(&self) -> Vec<&str> {
+        self.items().iter().map(|item| item.id.as_str()).collect()
+    }
+
     /// The name field of the dialog.
     #[cfg(all(test, feature = "ui-tests"))]
     pub fn name_field(&self) -> Option<Entity<InputState>> {
@@ -324,7 +330,8 @@ impl ShelvesScreen {
         });
         let view = cx.entity();
         window.open_dialog(cx, move |dialog, _, cx| {
-            let (save, enter, escape) = (view.clone(), view.clone(), view.clone());
+            let (save, enter) = (view.clone(), view.clone());
+            let (cancel, escape) = (view.clone(), view.clone());
             let title = if is_new { "New shelf" } else { "Rename shelf" };
             let dialog = dialog
                 // A click beside it would lose what you typed.
@@ -361,11 +368,13 @@ impl ShelvesScreen {
                         .key_context(DIALOG_BUTTONS)
                         .gap_2()
                         .justify_end()
-                        .child(
-                            Button::new("shelf-cancel")
-                                .label("Cancel")
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
+                        .child(Button::new("shelf-cancel").label("Cancel").on_click(
+                            move |_, window, cx| {
+                                if !cancel.read(cx).is_form_saving() {
+                                    window.close_dialog(cx);
+                                }
+                            },
+                        ))
                         .child(
                             Button::new("shelf-save")
                                 .primary()
@@ -389,12 +398,14 @@ impl ShelvesScreen {
                     });
                     false
                 })
-                .on_cancel(move |_, _, cx| {
-                    let form = &escape.read(cx).form;
-                    !form.as_ref().is_some_and(|form| form.saving)
-                })
+                // While it is saving the dialog stays, so there is somewhere to say if that fails.
+                .on_cancel(move |_, _, cx| !escape.read(cx).is_form_saving())
         });
         window.focus(&name.focus_handle(cx), cx);
+    }
+
+    fn is_form_saving(&self) -> bool {
+        self.form.as_ref().is_some_and(|form| form.saving)
     }
 
     fn save_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -745,7 +756,7 @@ impl Render for ShelvesScreen {
             })
             .when(count == 0 && is_read, |list| {
                 list.child(
-                    Label::new("No items on this shelf yet. Put one here with Shelves, beside an item's details.")
+                    Label::new("No items on this shelf yet. To put one here, choose it in your collection and press Shelves in its details.")
                         .id("shelf-empty")
                         .p_3()
                         .text_sm(),

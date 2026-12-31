@@ -137,9 +137,26 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 
 **Shown by** four storage tests, six window tests and the real window. Of 25 deliberate faults, 23 were caught at first; the other two showed one gap in the tests, which is closed.
 
-**Still to come,** in its own pull request: the Shelves screen, with a shelf's items in order, moving them by keys and by dragging, and creating, renaming and deleting. MyMediaScanner marks every item of a shelf as removed when one is moved, and brings back those it lists. Items in the trash must not be lost that way here.
-
 **Not tried:** VoiceOver in the dialog.
+
+### Slice 3: the Shelves screen (2027-01-01)
+
+"Shelves" in the sidebar shows every shelf, and the items of the open one in order, in the collection's place. A shelf can be made (with a description), renamed and deleted there. An item is moved with Alt+Up and Alt+Down, with two buttons, or by dragging it onto another, whose place it takes. It can also be taken off, or shown in the collection.
+
+- `scanner_storage::shelves` has the rules (`contents`, `move_to`, `make`, `rename`, `delete`), and `shelves_screen.rs` in the app is the screen.
+- **There is one order,** by position and then by item ID, both for what is shown and for a move. An imported shelf may have several items at one position; moving one of them leaves the others as they were.
+- **A move says "before this item" or "to the end"**, never a number, because the list that is shown leaves out what is in the trash. The whole shelf is then numbered 0, 1, 2….
+- **What is in the trash isn't shown on its shelf,** but stays on it and comes back to its place. MyMediaScanner shows it there as if it weren't deleted, because it reads a shelf's items without looking at that. Its rewriting of a shelf, which first marks every item as removed and then brings back those it was given, would lose an item that its list left out; here a move can't take anything off.
+- **Only the items that get another position are written and logged.** MyMediaScanner writes and logs the whole shelf each time. With keys, that would be the whole shelf at every press. The cost: if two devices change one shelf's order at the same time, what each of them logged is merged item by item, and several items may end at one position. That is repaired by the next move. Phase 6 should know of it.
+- **A move is shown at once, and the moves are saved one after another,** because each depends on the one before. If one can't be saved, those after it are dropped, the stored order is shown again, and a message says why. Taking off waits in the same queue.
+- **Items on the wishlist are shown** and marked, as in MyMediaScanner. They can't be shown in the collection, which leaves the wishlist out.
+- **Renaming changes only the name,** as there. A description can't be changed later in either app.
+
+**Shown by** six storage tests, twelve window tests and the real window, with a restart in between. Of 39 deliberate faults, FAULTS
+
+**Not there:** a drag doesn't scroll the list, so a long way needs the keys. MyMediaScanner's does.
+
+**Not tried:** VoiceOver on the screen; a shelf with thousands of items.
 
 ## For the owner to decide
 

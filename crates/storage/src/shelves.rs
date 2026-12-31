@@ -145,8 +145,7 @@ pub fn delete(conn: &mut Connection, shelf: &str, now_ms: i64) -> rusqlite::Resu
 /// Only what gets another number is written and logged. Returns false (and writes nothing) if that
 /// changes no order that is shown, or if the shelf, the item or the other isn't there.
 ///
-/// An item in the trash keeps its place among the others, and comes back to it. MyMediaScanner takes
-/// it off the shelf here, because the order it writes is the one it shows.
+/// An item in the trash isn't shown, but keeps its place among the others and comes back to it.
 pub fn move_to(
     conn: &mut Connection,
     shelf: &str,

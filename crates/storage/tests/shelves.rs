@@ -318,6 +318,26 @@ fn a_move_closes_gaps_and_changes_the_order_of_no_others() {
 }
 
 #[test]
+fn a_move_leaves_what_was_taken_off_as_it_is() {
+    let (_tmp, mut conn) = library();
+    // `med-book-1` was taken off from between these two.
+    let taken_off = "SELECT position || ' ' || updated_at || ' ' || deleted FROM shelf_items
+                     WHERE media_item_id = 'med-book-1'";
+    let read =
+        |conn: &Connection| -> String { conn.query_row(taken_off, [], |r| r.get(0)).unwrap() };
+    let before = read(&conn);
+    assert!(shelves::move_to(&mut conn, "shelf-main", "med-film-1", None, NOW).unwrap());
+    assert_eq!(
+        log(&conn),
+        [
+            place("shelf-main", "med-game-1", "update", 0),
+            place("shelf-main", "med-film-1", "update", 1),
+        ]
+    );
+    assert_eq!(read(&conn), before);
+}
+
+#[test]
 fn what_is_in_the_trash_stays_on_its_shelf_through_a_move() {
     let (_tmp, mut conn) = library();
     let four = ["med-book-1", "med-film-1", "med-game-1", "med-music-1"];
@@ -329,7 +349,6 @@ fn what_is_in_the_trash_stays_on_its_shelf_through_a_move() {
         order(&conn, "s"),
         ["med-music-1", "med-book-1", "med-game-1"]
     );
-    // MyMediaScanner takes it off, because its list leaves it out.
     trash(&conn, "med-film-1", false);
     let restored = ["med-music-1", "med-book-1", "med-film-1", "med-game-1"];
     assert_eq!(order(&conn, "s"), restored);

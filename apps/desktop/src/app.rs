@@ -6570,6 +6570,8 @@ mod tests {
                 label(3).unwrap(),
                 "Fixture Film 千と千尋 Café · Film · 2001"
             );
+            // This one is on both shelves, but was chosen on one.
+            window.click(("shelf-item", 3usize), cx);
             window.click("shelf-shelf-main", cx);
         });
         turn(cx, handle, |window, cx| {
@@ -6609,10 +6611,10 @@ mod tests {
         let tmp = imported_library();
         let data = tmp.path().join("data");
         let (handle, app) = shelves_screen(cx, &data);
-        let loads = |cx: &mut TestAppContext| {
-            cx.update(|cx| app.read(cx).table.read(cx).delegate().loads())
+        let version = |cx: &mut TestAppContext| {
+            cx.update(|cx| app.read(cx).table.read(cx).delegate().details_version())
         };
-        let before = loads(cx);
+        let before = version(cx);
         turn(cx, handle, |window, cx| {
             // Nothing is chosen yet, so nothing moves.
             window.press("alt-down", cx);
@@ -6651,7 +6653,11 @@ mod tests {
             assert_eq!(on_screen(window), "tv book [film] game");
         });
         assert_eq!(hall_stored(&data), "0tv-1 1book-1 2film-1 3game-1");
-        assert_eq!(loads(cx), before, "the library isn't read again");
+        assert_eq!(
+            version(cx),
+            before,
+            "neither the library nor the details are read again"
+        );
         // The order is there after a restart.
         let (handle, _) = mount_source(cx, Source::Library(data));
         cx.run_until_parked();
@@ -6660,6 +6666,40 @@ mod tests {
         turn(cx, handle, |window, _| {
             assert_eq!(on_screen(window), "tv book film game");
         });
+    }
+
+    /// Whatever order the threads work in, what was moved never jumps back while it is being saved.
+    #[gpui_kit::test(iterations = 6)]
+    fn a_late_read_never_undoes_a_move(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = shelves_screen(cx, &data);
+        let shelves = app.read_with(cx, |app, _| app.shelves.clone());
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        turn(cx, handle, |window, cx| {
+            window.press("down", cx);
+            // A read is under way when it is moved, and another change to the library comes between.
+            window.click("shelf-hall", cx);
+            window.press("alt-down", cx);
+            window.press("alt-down", cx);
+            window.press("alt-down", cx);
+            let orders = seen.clone();
+            cx.observe(&shelves, move |shelves, cx| {
+                orders.borrow_mut().push(shelves.read(cx).order().join(" "));
+            })
+            .detach();
+            let rating = Change::Rate {
+                id: "med-film-3".into(),
+                rating: Some(4.),
+            };
+            app.update(cx, |app, cx| app.change(rating, cx));
+        });
+        let moved = "med-tv-1 med-game-1 med-film-1 med-book-1";
+        assert!(!seen.borrow().is_empty());
+        for order in seen.borrow().iter() {
+            assert_eq!(order, moved);
+        }
+        assert_eq!(hall_stored(&data), "0tv-1 1game-1 2film-1 3book-1");
     }
 
     #[gpui_kit::test]
@@ -6721,6 +6761,26 @@ mod tests {
             assert!(said.starts_with("The shelf couldn't be saved: "), "{said}");
         });
         in_library(&data, "DROP TRIGGER fail_log");
+        // Those after one that failed were made from an order that isn't there.
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_film BEFORE INSERT ON sync_log
+             WHEN NEW.entity_id = 'hall|med-film-1'
+             BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+        );
+        turn(cx, handle, |window, cx| {
+            window.press("end", cx);
+            window.press("alt-up", cx);
+            window.press("home", cx);
+            window.press("alt-down", cx);
+            assert_eq!(on_screen(window), "tv [book] film game");
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(on_screen(window), "[book] tv game film");
+            assert!(window.try_find("shelves-failed").is_some());
+        });
+        assert_eq!(hall_stored(&data), "0book-1 1tv-1 2game-1 3film-1");
+        in_library(&data, "DROP TRIGGER fail_film");
         // One that another part of the app has taken away meanwhile.
         in_library(
             &data,
@@ -6775,7 +6835,8 @@ mod tests {
             assert!(window.try_find("shelf-name").is_none(), "closed");
             assert_eq!(value(window, "shelf-title"), "Attic", "the new one is open");
             assert_eq!(value(window, "shelf-about"), "Under the roof");
-            assert!(window.try_find("shelf-empty").is_some());
+            let said = "No items on this shelf yet. To put one here, choose it in your collection and press Shelves in its details.";
+            assert_eq!(value(window, "shelf-empty"), said);
             assert_eq!(window.find("shelf-items").focused(), Some(true));
             window.click("rename-shelf", cx);
         });
@@ -6855,7 +6916,11 @@ mod tests {
         turn(cx, handle, |window, cx| {
             window.input("Attic", cx);
             window.press("enter", cx);
+            // It stays until that is saved, so that there is somewhere to say if it fails.
+            window.press("escape", cx);
+            window.click("shelf-cancel", cx);
         });
+        cx.executor().advance_clock(SECOND);
         // What was typed is still there, to try again.
         turn(cx, handle, |window, cx| {
             let said = label(window, "shelf-error").unwrap();
@@ -6975,7 +7040,10 @@ mod tests {
              INSERT INTO media_items (id, barcode, barcode_type, media_type, title, date_added, date_scanned, updated_at)
              SELECT 'n' || i, i, 'ean13', 'book', printf('A book with a rather long title, number %02d', i), 1, 1, 1 FROM n;
              INSERT INTO shelf_items (shelf_id, media_item_id, position, updated_at)
-             SELECT 'long', id, CAST(barcode AS INTEGER), 1 FROM media_items WHERE id LIKE 'n%'",
+             SELECT 'long', id, CAST(barcode AS INTEGER), 1 FROM media_items WHERE id LIKE 'n%';
+             INSERT INTO shelves (id, name, updated_at) VALUES ('other', 'Other', 1);
+             INSERT INTO shelf_items (shelf_id, media_item_id, position, updated_at)
+             SELECT 'other', media_item_id, position, 1 FROM shelf_items WHERE shelf_id = 'long'",
         );
         let (handle, _) = mount_source(cx, Source::Library(data.clone()));
         cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
@@ -7024,6 +7092,28 @@ mod tests {
                 let button = window.find(button).bounds();
                 assert!(button.right() <= px(800.) && button.bottom() <= list.top());
             }
+        });
+        // One that is moved out of view is followed.
+        turn(cx, handle, |window, cx| {
+            window.press("home", cx);
+            for _ in 0..12 {
+                window.press("alt-down", cx);
+            }
+        });
+        turn(cx, handle, |window, cx| {
+            let list = window.find("shelf-items").bounds();
+            let moved = window.find(("shelf-item", 12usize));
+            assert_eq!(moved.selected(), Some(true));
+            assert!(moved.visible() && moved.bounds().bottom() <= list.bottom());
+            tab_to(window, "shelf-other", cx);
+        });
+        turn(cx, handle, |window, cx| window.press("space", cx));
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("shelf-other").checked(), Some(true));
+            assert!(
+                window.find(("shelf-item", 0usize)).visible(),
+                "from the top"
+            );
         });
     }
 
