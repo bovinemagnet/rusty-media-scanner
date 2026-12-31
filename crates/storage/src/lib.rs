@@ -6,6 +6,7 @@ pub mod batches;
 pub mod cancel;
 pub mod data_dir;
 pub mod import;
+pub mod locations;
 pub mod media_items;
 pub mod organised;
 pub mod paths;

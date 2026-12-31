@@ -406,6 +406,82 @@ SHELF_AGAIN_STEPS = [
     ("quit", None),
 ]
 
+LOCATION_STEPS = [
+    ("wait 1500", None),
+    ("resize 1024 700", None),
+    ("wait 400", None),
+    ("click id:open-locations", None),
+    ("wait 600", None),
+    ("find id:main-title", {"value": "Locations"}),
+    ("find id:place-0", {"label": "Fixture Living Room 🛋, 0 items", "visible": True}),
+    ("find id:place-1", {"label": "Fixture Shelf A, in Fixture Living Room 🛋, 1 item"}),
+    ("click id:make-place", None),
+    ("wait 600", None),
+    ("find id:place-name", {"focused": True}),
+    ("type Attic", None),
+    ("key enter", None),
+    ("wait 1000", None),
+    ("find id:place-0", {"label": "Attic, 0 items", "selected": True}),
+    ("click id:place-inside", None),
+    ("wait 600", None),
+    ("type Trunk", None),
+    ("key enter", None),
+    ("wait 1000", None),
+    ("find id:place-1", {"label": "Trunk, in Attic, 0 items", "selected": True}),
+    ("find id:places", {"focused": True}),
+    ("click id:place-3", None),
+    ("wait 300", None),
+    ("screenshot {shots}/locations.png", None),
+    ("click id:place-move", None),
+    ("wait 600", None),
+    ("find id:place-choices", {"focused": True}),
+    ("find id:choice-3", {"label": "Fixture Living Room 🛋, 0 items", "selected": True}),
+    ("screenshot {shots}/location-move.png", None),
+    ("key up", None),
+    ("key enter", None),
+    ("wait 1000", None),
+    ("find id:place-2", {"label": "Fixture Shelf A, in Trunk, 1 item", "selected": True}),
+    ("click id:place-1", None),
+    ("wait 300", None),
+    ("click id:place-delete", None),
+    ("wait 600", None),
+    ("find id:place-text", {"value": "“Trunk” will be deleted. The location in it will move to “Attic”."}),
+    ("screenshot {shots}/location-delete.png", None),
+    ("click id:place-save", None),
+    ("wait 1000", None),
+    ("find id:place-1", {"label": "Fixture Shelf A, in Attic, 1 item", "selected": True}),
+    ("click id:toggle-theme", None),
+    ("wait 300", None),
+    ("click label:Light", None),
+    ("wait 300", None),
+    ("screenshot {shots}/locations-light.png", None),
+    ("quit", None),
+]
+LOCATION_AGAIN_STEPS = [
+    ("wait 1500", None),
+    ("click id:open-locations", None),
+    ("wait 600", None),
+    ("find id:place-1", {"label": "Fixture Shelf A, in Attic, 1 item"}),
+    ("click id:filter-all", None),
+    ("wait 600", None),
+    ("click id:search", None),
+    ("type Novel", None),
+    ("wait 600", None),
+    ("key down", None),
+    ("wait 600", None),
+    ("find id:detail-title", {"value": "Fixture Novel — Ñandú"}),
+    ("click id:edit-location", None),
+    ("wait 600", None),
+    ("find id:choice-0", {"label": "No location", "selected": True}),
+    ("key end", None),
+    ("key up", None),
+    ("screenshot {shots}/location-item.png", None),
+    ("key enter", None),
+    ("wait 1000", None),
+    ("find id:detail-Location", {"value": "Attic › Fixture Shelf A"}),
+    ("quit", None),
+]
+
 BATCH_AGAIN_STEPS = [
     ("wait 1500", None),
     ("click id:open-scan", None),
@@ -973,6 +1049,30 @@ def check_quitting_while_moving(data):
     return len(steps) + 4, failures
 
 
+def check_locations():
+    """Makes, moves and deletes locations, and puts an item in one after a restart."""
+    with tempfile.TemporaryDirectory() as folder:
+        data = scan_library(folder)
+        first, failures = drive(LOCATION_STEPS, "--data-dir", str(data))
+        second, more = drive(LOCATION_AGAIN_STEPS, "--data-dir", str(data))
+        db = sqlite3.connect(data / "library.sqlite")
+        stored = db.execute("SELECT l.name, p.name FROM locations l LEFT JOIN locations p ON p.id = l.parent_id "
+                            "WHERE l.deleted = 0 ORDER BY l.name").fetchall()
+        trunk = db.execute("SELECT deleted, (SELECT group_concat(operation) FROM sync_log WHERE entity_id = locations.id) "
+                           "FROM locations WHERE name = 'Trunk'").fetchall()
+        items = db.execute("SELECT id FROM media_items WHERE location_id = 'loc-shelf' ORDER BY id").fetchall()
+        db.close()
+        if stored != [("Attic", None), ("Fixture Living Room 🛋", None), ("Fixture Shelf A", "Attic")]:
+            failures.append(f"the locations are stored as {stored}")
+        if trunk != [(1, "insert,delete")]:
+            failures.append(f"the deleted location is stored as {trunk}")
+        if items != [("med-book-1",), ("med-film-1",)]:
+            failures.append(f"on the shelf are {items}")
+        text = (data / "logs" / "rusty-media-scanner.log").read_text()
+        failures += [f"the log holds {name!r}" for name in ("Attic", "Trunk", "Fixture") if name in text]
+        return first + second, failures + more
+
+
 def check_first_run():
     """A plain launch with HOME in a temporary folder: the default library is made only when asked."""
     with tempfile.TemporaryDirectory() as home:
@@ -1250,7 +1350,7 @@ def main():
     # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
     # computer would make them unreliable.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_scan, check_batch, check_shelves, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_missing_covers, check_quitting]))
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_scan, check_batch, check_shelves, check_locations, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_missing_covers, check_quitting]))
     failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))

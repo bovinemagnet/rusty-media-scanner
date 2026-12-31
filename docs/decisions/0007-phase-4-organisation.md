@@ -160,6 +160,28 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 
 **Not tried:** VoiceOver on the screen; a shelf with thousands of items in the window; a shelf changed here and then opened in MyMediaScanner.
 
+### Slice 4: locations (2027-01-01)
+
+"Locations" in the sidebar shows the tree of places in the collection's place, with the number of items in each. A place can be made, at the top or in another, renamed, moved and deleted. "Location" in the detail panel puts an item in one, or in none.
+
+- `scanner_storage::locations` has the rules (`list`, `make`, `rename`, `move_to`, `delete`, `put`), `CollectionRows::change_location` calls them, and `locations.rs` in the app is the screen and its dialogs. One list, `Places`, draws the tree there, the choice of where to move a place, and the choice for an item.
+- **A place can be moved,** which MyMediaScanner's window can't do. Itself and what is in it aren't offered, and the write refuses them too, so no circle can be made.
+- **What is in a deleted place moves up** to the one above it, and its items have no location. The question says how many of each. It is one transaction, and each row is logged. Items in the trash lose the location too: restored later, they would point to a place that isn't there. The question doesn't count them.
+- **A tree damaged elsewhere is shown whole.** MyMediaScanner leaves live places under deleted ones, and a merge could make two places contain each other. The first hang under the nearest live place above them. A circle is shown opened at the member with the first ID. Reading changes nothing; that is written only when a move would otherwise leave the circle closed.
+- **An item's path leaves out deleted places above its own.** Its own is still named if it is deleted, as in MyMediaScanner, but the dialog then has nothing chosen, and saves nothing until something is.
+- **Places side by side are ordered** by `sort_order`, then by name. Neither app can change `sort_order`; it is 0 for all that either makes.
+- **Two places may have the same name,** as with shelves.
+- **A dialog stays until its change is saved,** and shows there why it wasn't. Nothing is shown before it is saved, so no queue is needed as for shelves.
+- **The sidebar's buttons are closer together,** because a third screen pushed "Game" out of view at 1024 × 700.
+
+**Shown by** ten storage tests, ten window tests, one of the question's words and the real window, with a restart in between. Of 39 deliberate faults, 38 were caught at first. The other left the buttons enabled with no place chosen; the test now checks that too. A review found two more, both corrected: renaming a place that was gone said nothing, and a dialog was an empty box while it faded out. The tests can't see a dialog that is closing, so the second was only compared in screenshots of the real window.
+
+**Speed,** without a window, with 2,001 places and 100,000 items: reading the tree takes about 29 ms, putting an item in a place 1 ms, moving a place 26 ms, and deleting one with 9,999 items 0.9 s, all in the background.
+
+**Not there:** a list of the items in a place (MyMediaScanner has none either, and no slice has a filter by location yet), and changing the order of places side by side. Quitting doesn't wait for a change that is being saved, as for the other forms.
+
+**Not tried:** VoiceOver on the screen and in the dialogs; thousands of places in the window; a tree changed here and then opened in MyMediaScanner.
+
 ## For the owner to decide
 
 **Decided on 2026-12-27,** each as proposed:

@@ -93,9 +93,9 @@ Primary key: `id`. Logged to `sync_log` as `location`.
 | Column | Type | Null | Default | Meaning and encoding |
 | --- | --- | --- | --- | --- |
 | `id` | TEXT | no |  |  |
-| `parent_id` | TEXT | yes |  |  |
-| `name` | TEXT | no |  |  |
-| `sort_order` | INTEGER | no | `0` |  |
+| `parent_id` | TEXT | yes |  | The location that this one is in, or null at the top level. It may be deleted: MyMediaScanner leaves what is in a deleted location as it was. This app moves it up |
+| `name` | TEXT | no |  | Not unique |
+| `sort_order` | INTEGER | no | `0` | Order among the locations beside it, then by name. Neither app has a control for it |
 | `updated_at` | INTEGER | no |  | Unix time in **milliseconds** |
 | `deleted` | INTEGER | no | `0` | Boolean 0/1 |
 

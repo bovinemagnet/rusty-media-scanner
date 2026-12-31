@@ -13,6 +13,7 @@ mod demo;
 mod icons;
 mod import;
 mod item_form;
+mod locations;
 mod logging;
 mod missing_covers;
 mod organised;

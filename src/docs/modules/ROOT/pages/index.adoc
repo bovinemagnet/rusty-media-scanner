@@ -28,10 +28,11 @@ Phase 4 (organisation, lending, and import and export) has begun.
 Its first part shows tags, shelves, locations, series, purchase, progress and loans in the detail panel, without changing them.
 Tags can now be changed too, and items can be put on shelves and taken off.
 A Shelves screen makes, renames and deletes shelves, and changes the order of the items on them.
+A Locations screen keeps a tree of locations, and an item can be put in one of them.
 Phase 0, the GPUI feasibility prototype, was signed off by the owner on 2026-12-19.
 
 Phase 1 built the `scanner-storage` crate: SQLite storage, importing MyMediaScanner backups, an import preview, backup and restore, and a command-line harness, `rms-storage`.
-The desktop window can show an imported library and, for now, change it in these ways: you can add an item by hand or from a barcode lookup, edit an item, rate an item, change its tags and shelves, make, rename and delete shelves and order them, delete an item and restore it from Trash.
+The desktop window can show an imported library and, for now, change it in these ways: you can add an item by hand or from a barcode lookup, edit an item, rate an item, change its tags and shelves, make, rename and delete shelves and order them, keep a tree of locations and put an item in one, delete an item and restore it from Trash.
 It can also import a MyMediaScanner backup, and back up and restore its own library.
 
 [IMPORTANT]
@@ -41,7 +42,7 @@ Started with `--data-dir`, it shows the library in that folder, for example one 
 A plain launch opens the default library folder, and a first run shows a welcome screen.
 It never opens or changes MyMediaScanner's own data.
 The window can say whether a typed or scanned barcode is in the library (see xref:running-the-preview.adoc#scan[Scanning a barcode]).
-The window can add an item by hand or from a barcode lookup, edit an item, rate an item, write a review in the form, change an item's tags and shelves, make, rename, delete and order shelves, delete an item (a soft delete, so it can be restored from Trash) and restore it, add a missing cover, import a MyMediaScanner backup, and back up and restore the library. Nothing else can be changed from the window yet.
+The window can add an item by hand or from a barcode lookup, edit an item, rate an item, write a review in the form, change an item's tags and shelves, make, rename, delete and order shelves, make, rename, move and delete locations and put an item in one, delete an item (a soft delete, so it can be restored from Trash) and restore it, add a missing cover, import a MyMediaScanner backup, and back up and restore the library. Nothing else can be changed from the window yet.
 The window can show covers from the internet, which is xref:running-the-preview.adoc#covers[off until you turn it on]. It can xref:running-the-preview.adoc#missing-covers[look for missing covers] of music and books.
 The Scan screen can look barcodes up online, music at MusicBrainz and books at Open Library, and what neither knows at UPCitemdb, which is xref:running-the-preview.adoc#lookup[off until you turn it on]. If a barcode isn't known, you can xref:running-the-preview.adoc#title-search[search by title].
 You can xref:running-the-preview.adoc#batch[scan several into a batch], go through them and save them to the collection or the wishlist. You can check what is found and save it to the collection or the wishlist.

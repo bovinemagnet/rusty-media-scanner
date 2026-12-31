@@ -112,18 +112,24 @@ pub(crate) fn read(conn: &Connection, id: &str) -> rusqlite::Result<Organised> {
     Ok(organised)
 }
 
-/// The names from the outermost location to this one, deleted ones too, as MyMediaScanner shows
-/// them. It would follow a circle for ever; here a circle ends where it closes.
+/// The names from the outermost location to this one. A deleted one above it is left out, as in the
+/// tree (`locations::list`), but its own is named even if deleted, because the item still says so.
+/// MyMediaScanner would follow a circle for ever; here a circle ends where it closes.
 fn path(conn: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
-    let mut location = conn.prepare("SELECT name, parent_id FROM locations WHERE id = ?1")?;
+    let mut location =
+        conn.prepare("SELECT name, parent_id, deleted <> 0 FROM locations WHERE id = ?1")?;
     let (mut names, mut seen) = (Vec::new(), Vec::new());
     let mut next = Some(id.to_string());
     while let Some(id) = next.take().filter(|id| !seen.contains(id)) {
         let found = location
-            .query_row([&id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))
+            .query_row([&id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, bool>(2)?))
+            })
             .optional()?;
-        if let Some((name, parent)) = found {
-            names.insert(0, name);
+        if let Some((name, parent, deleted)) = found {
+            if !deleted || seen.is_empty() {
+                names.insert(0, name);
+            }
             next = parent;
         }
         seen.push(id);

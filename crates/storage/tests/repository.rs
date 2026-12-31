@@ -1217,11 +1217,13 @@ fn details_leave_out_what_is_deleted_and_say_what_is_missing() {
     );
     let film = organised();
     assert_eq!(film.loans[1].borrower.as_deref(), Some("Fixture Borrower"));
-    assert_eq!(film.location.unwrap().len(), 2);
+    assert_eq!(film.location.unwrap(), ["Fixture Shelf A"], "its own only");
     assert_eq!(film.series, None);
 
     // A circle ends, and a location that isn't there is an empty path.
-    run("UPDATE locations SET parent_id = 'loc-shelf' WHERE id = 'loc-root'");
+    run(
+        "UPDATE locations SET deleted = 0, parent_id = iif(id = 'loc-root', 'loc-shelf', 'loc-root')",
+    );
     assert_eq!(organised().location.unwrap().len(), 2);
     run("UPDATE media_items SET location_id = 'no-such-place' WHERE id = 'med-film-1'");
     assert_eq!(organised().location, Some(Vec::new()));
