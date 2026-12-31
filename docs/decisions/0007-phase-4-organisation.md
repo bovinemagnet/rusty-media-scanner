@@ -152,11 +152,13 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 - **Items on the wishlist are shown** and marked, as in MyMediaScanner. They can't be shown in the collection, which leaves the wishlist out.
 - **Renaming changes only the name,** as there. A description can't be changed later in either app.
 
-**Shown by** six storage tests, twelve window tests and the real window, with a restart in between. Of 39 deliberate faults, FAULTS
+**Shown by** seven storage tests, twelve window tests and the real window, with a restart in between. Of 40 deliberate faults, 30 were caught at first. The others led to more tests, which catch them all, and to one correction: Cancel closed the dialog of a new shelf while it was being saved, and a failure then had nowhere to be shown.
+
+**Speed,** without a window, on a shelf of 10,000 items: reading it takes about 5 ms, moving an item by one place 7 ms, and from one end to the other 87 ms, all in the background.
 
 **Not there:** a drag doesn't scroll the list, so a long way needs the keys. MyMediaScanner's does.
 
-**Not tried:** VoiceOver on the screen; a shelf with thousands of items.
+**Not tried:** VoiceOver on the screen; a shelf with thousands of items in the window; a shelf changed here and then opened in MyMediaScanner.
 
 ## For the owner to decide
 
