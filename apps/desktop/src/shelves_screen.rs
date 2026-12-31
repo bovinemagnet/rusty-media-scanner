@@ -40,6 +40,11 @@ actions!(shelves, [MoveUp, MoveDown]);
 /// The item with this ID is to be shown in the collection.
 pub struct ShowItem(pub String);
 
+/// What was moved or taken off is saved, or it couldn't be, for this reason.
+pub struct Saved {
+    pub failure: Option<SharedString>,
+}
+
 /// An item on its way to another place on its shelf. It is drawn beside the pointer.
 #[derive(Clone)]
 struct Dragged {
@@ -96,6 +101,7 @@ pub struct ShelvesScreen {
 }
 
 impl EventEmitter<ShowItem> for ShelvesScreen {}
+impl EventEmitter<Saved> for ShelvesScreen {}
 
 impl ShelvesScreen {
     pub fn new(table: Entity<TableState<CollectionRows>>, cx: &mut Context<Self>) -> Self {
@@ -269,24 +275,30 @@ impl ShelvesScreen {
         }
         self.is_saving = true;
         cx.spawn(async move |this, cx| {
+            let mut failure = None;
             while let Ok(Some(saving)) = this.update(cx, |this, cx| {
                 let next = this.queue.pop_front()?;
                 Some(this.save(next, cx))
             }) {
                 if let Err(message) = saving.await {
-                    let _ = this.update(cx, |this, _| {
-                        this.queue.clear();
-                        this.error = Some(message.into());
-                    });
+                    let _ = this.update(cx, |this, _| this.queue.clear());
+                    failure = Some(SharedString::from(message));
                 }
             }
             let _ = this.update(cx, |this, cx| {
                 this.is_saving = false;
+                this.error = failure.clone();
                 this.read(cx);
+                cx.emit(Saved { failure });
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Whether something is shown that isn't saved yet.
+    pub fn is_saving(&self) -> bool {
+        self.is_saving
     }
 
     fn save(
@@ -714,7 +726,11 @@ impl Render for ShelvesScreen {
         let shelf = shelves
             .iter()
             .find(|shelf| self.open.as_ref() == Some(&shelf.id));
-        let (is_read, count) = (self.contents.is_some(), self.items().len());
+        let read = self.contents.as_ref().map(|(shelf, _)| shelf);
+        let (is_read, count) = (
+            read.is_some() && read == self.open.as_ref(),
+            self.items().len(),
+        );
         let (view, ring) = (cx.entity(), cx.theme().ring);
         let items = div()
             .id("shelf-items")

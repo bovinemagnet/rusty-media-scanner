@@ -10,7 +10,7 @@ use crate::{
     remembered::{Brightness, Remembered},
     scan::{self, Scan, Scanned, TurnedLookups},
     shelves::ItemShelves,
-    shelves_screen::{self, ShelvesScreen, ShowItem},
+    shelves_screen::{self, Saved, ShelvesScreen, ShowItem},
     tags::Tags,
 };
 #[cfg(feature = "measure")]
@@ -334,6 +334,18 @@ impl CatalogueApp {
             cx.subscribe_in(&shelves, window, |app, _, show: &ShowItem, window, cx| {
                 app.show_item(show.0.clone(), window, cx)
             });
+        let shelves_saved =
+            cx.subscribe_in(&shelves, window, |app, _, saved: &Saved, window, cx| {
+                let failed = saved.failure.is_some();
+                // The Shelves screen says it, but only while it is there.
+                if failed && app.screen(cx) != Screen::Shelves {
+                    app.table.update(cx, |table, cx| {
+                        table.delegate_mut().write_failure = saved.failure.clone().map(Into::into);
+                        cx.notify();
+                    });
+                }
+                app.leave(failed, window, cx);
+            });
         let search_events = cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().to_string();
@@ -457,6 +469,7 @@ impl CatalogueApp {
             _subscriptions: vec![
                 scan_events,
                 shelf_events,
+                shelves_saved,
                 batch_stored,
                 lookups_turned,
                 appearance,
@@ -1780,8 +1793,8 @@ impl CatalogueApp {
     }
 
     /// Whether the window can close now. A backup being saved is cancelled first, so that no
-    /// unfinished file is left, the last scans of a batch are stored, and an item of it that is being
-    /// saved is saved. The window closes once all that is done.
+    /// unfinished file is left, the last scans of a batch are stored, an item of it that is being saved
+    /// is saved, and so are the moves on a shelf. The window closes once all that is done.
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.leaving = self.must_wait(cx);
         let batch = self.scan.read(cx).batch.clone();
@@ -1793,6 +1806,7 @@ impl CatalogueApp {
     fn must_wait(&self, cx: &gpui_kit::App) -> bool {
         matches!(self.backup, Some(Backup::Saving(_)))
             || self.scan.read(cx).batch.read(cx).is_storing()
+            || self.shelves.read(cx).is_saving()
     }
 
     /// Closes a window that waited to, unless something `failed`: that is still to be read.
@@ -6573,6 +6587,11 @@ mod tests {
             // This one is on both shelves, but was chosen on one.
             window.click(("shelf-item", 3usize), cx);
             window.click("shelf-shelf-main", cx);
+            window.render_frame(cx);
+            assert!(
+                window.try_find("shelf-empty").is_none(),
+                "it isn't read yet"
+            );
         });
         turn(cx, handle, |window, cx| {
             assert_eq!(value(window, "shelf-title"), "Fixture Shelf ✨");
@@ -6700,6 +6719,88 @@ mod tests {
             assert_eq!(order, moved);
         }
         assert_eq!(hall_stored(&data), "0tv-1 1game-1 2film-1 3book-1");
+    }
+
+    #[gpui_kit::test]
+    fn a_scan_left_for_the_shelves_is_looked_up_nowhere(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = scanning(cx, &data);
+        let asked = answer_lookups(cx, &app, one_release);
+        look_up_online(cx, handle);
+        // Enter reaches the screen when its update ends, so leaving is an update of its own.
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.input("4006381333931", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        turn(cx, handle, |window, cx| window.click("open-shelves", cx));
+        turn(cx, handle, |_, _| {});
+        assert!(asked.lock().unwrap().is_empty());
+        // Stayed for, it is.
+        turn(cx, handle, |window, cx| window.click("open-scan", cx));
+        scan(cx, handle, "4006381333948");
+        assert!(!asked.lock().unwrap().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn quitting_waits_for_the_moves_that_are_shown_already(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = shelves_screen(cx, &data);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.press("down", cx);
+            window.press("alt-down", cx);
+            window.press("alt-down", cx);
+            window.press("alt-down", cx);
+            window.press("secondary-q", cx);
+            let kept = app.update(cx, |app, cx| !app.may_close(window, cx));
+            assert!(kept, "they are still being saved");
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!is_open(cx, handle), "it closes once they are");
+        assert_eq!(hall_stored(&data), "0tv-1 1game-1 2film-1 3book-1");
+    }
+
+    #[gpui_kit::test]
+    fn a_move_that_fails_is_said_wherever_you_are_and_keeps_the_window(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = shelves_screen(cx, &data);
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+             BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+        );
+        for quits in [false, true] {
+            turn(cx, handle, |window, cx| {
+                window.press("down", cx);
+                window.press("alt-down", cx);
+                window.click("filter-all", cx);
+                if quits {
+                    window.press("secondary-q", cx);
+                }
+            });
+            assert!(is_open(cx, handle), "it has something to say");
+            turn(cx, handle, |window, cx| {
+                let said = label(window, "write-error").unwrap();
+                assert!(said.starts_with("The shelf couldn't be saved: "), "{said}");
+                window.click("dismiss-error", cx);
+                window.click("open-shelves", cx);
+            });
+            // It was said, so it isn't said again.
+            turn(cx, handle, |window, _| {
+                assert!(window.try_find("shelves-failed").is_none());
+                assert!(
+                    on_screen(window)
+                        .replace(['[', ']'], "")
+                        .eq("book tv game film")
+                );
+            });
+        }
+        assert!(may_close(cx, handle));
     }
 
     #[gpui_kit::test]
@@ -12273,6 +12374,10 @@ mod tests {
         });
         turn(cx, handle, |_, _| {});
         assert_eq!(asked_now(&asked), [""; 0]);
+        turn(cx, handle, |window, cx| window.click("open-shelves", cx));
+        turn(cx, handle, |_, _| {});
+        assert_eq!(asked_now(&asked), [""; 0], "nor behind the shelves");
+        turn(cx, handle, |window, cx| window.click("open-scan", cx));
         // Nor those the grid had begun to ask for, but for the ones under way.
         turn(cx, handle, |window, cx| {
             app.update(cx, |app, cx| {
