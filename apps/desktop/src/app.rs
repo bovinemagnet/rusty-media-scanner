@@ -700,7 +700,7 @@ impl CatalogueApp {
             .min_h_0()
             .overflow_y_scroll()
             .p_4()
-            .gap_2()
+            .gap_1()
             .child(Label::new("RUSTY / MEDIA").text_sm())
             .when(self.has_library(cx), |nav| {
                 nav.child(
@@ -7358,6 +7358,10 @@ mod tests {
                     "Box, in Fixture Shelf A, 2 items",
                 ]
             );
+            // How many items there are is to be seen too, where there are any.
+            let counts = [0usize, 1, 2, 3]
+                .map(|ix| Some(window.try_find(("place-count", ix))?.value()?.to_string()));
+            assert_eq!(counts, [None, None, Some("1".into()), Some("2".into())]);
             assert_eq!(window.find("places").focused(), Some(true));
             // What needs a chosen place can't be pressed yet, so nothing opens.
             for button in ["place-inside", "place-rename", "place-move", "place-delete"] {
@@ -7852,6 +7856,19 @@ mod tests {
         assert_eq!(places_stored(&data), before);
         turn(cx, handle, |window, _| {
             assert!(window.try_find("place-name").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_sidebar_shows_every_kind_of_media_in_a_window_of_a_usual_size(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let (handle, _) = mount_source(cx, Source::Library(tmp.path().join("data")));
+        cx.simulate_window_resize(handle.into(), size(px(1024.), px(700.)));
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            let last = window.find("filter-Game");
+            let below = window.find("text-size").bounds();
+            assert!(last.visible() && last.bounds().bottom() <= below.top());
         });
     }
 

@@ -37,8 +37,8 @@ const ROW: Rems = Rems(2.);
 /// Places deeper than this are drawn no further in, so that there is room for their names.
 const DEEPEST: usize = 8;
 
-/// The element IDs of a list, its rows and their names. One can be shown behind another.
-type Ids = [&'static str; 3];
+/// The element IDs of a list, its rows, their names and their numbers of items. One can be shown behind another.
+type Ids = [&'static str; 4];
 
 struct Line {
     /// `None` for the line above the tree.
@@ -46,6 +46,7 @@ struct Line {
     name: SharedString,
     said: SharedString,
     depth: usize,
+    items: usize,
 }
 
 /// A tree of places to choose one from, by keys or by pointer.
@@ -85,6 +86,7 @@ impl Places {
             name: name.into(),
             said: name.into(),
             depth: 0,
+            items: 0,
         });
         let lines = places.iter().map(|place| {
             let parent = place.parent.as_ref().and_then(|id| names.get(id));
@@ -94,6 +96,7 @@ impl Places {
                 name: place.name.clone().into(),
                 said: format!("{}{parent}, {}", place.name, count(place.items)).into(),
                 depth: place.depth,
+                items: place.items,
             }
         });
         let lines: Vec<_> = none.into_iter().chain(lines).collect();
@@ -155,7 +158,7 @@ impl Places {
         let this = view.read(cx);
         let line = &this.lines()[ix];
         let is_chosen = this.chosen.as_ref() == Some(&line.id);
-        let [_, row, name] = this.ids;
+        let [_, row, name, items] = this.ids;
         let view = view.clone();
         h_flex()
             .id((row, ix))
@@ -181,6 +184,14 @@ impl Places {
                     .text_sm()
                     .child(line.name.clone()),
             )
+            .when(line.items > 0, |row| {
+                row.child(
+                    Label::new(line.items.to_string())
+                        .id((items, ix))
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground),
+                )
+            })
             .on_click(move |_, _, cx| view.update(cx, |this, cx| this.choose(ix, cx)))
     }
 }
@@ -266,7 +277,8 @@ pub struct LocationsScreen {
 
 impl LocationsScreen {
     pub fn new(table: Entity<TableState<CollectionRows>>, cx: &mut Context<Self>) -> Self {
-        let places = cx.new(|cx| Places::new(["places", "place", "place-label"], None, cx));
+        let places =
+            cx.new(|cx| Places::new(["places", "place", "place-label", "place-count"], None, cx));
         Self {
             table,
             tree: None,
@@ -438,7 +450,7 @@ impl LocationsScreen {
     }
 
     fn choices(none: &'static str, cx: &mut Context<Self>) -> Entity<Places> {
-        let ids = ["place-choices", "choice", "choice-label"];
+        let ids = ["place-choices", "choice", "choice-label", "choice-count"];
         cx.new(|cx| Places::new(ids, Some(none), cx))
     }
 
