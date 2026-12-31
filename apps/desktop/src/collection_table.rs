@@ -245,6 +245,8 @@ pub struct CollectionRows {
     pub zone: TimeZone,
     /// The genres "More filters" offers, found with the rows on the background executor.
     pub genres: Vec<String>,
+    /// Every tag's ID and name, as "More filters" offers them. Read with the items.
+    pub tags: Vec<(String, String)>,
     /// The in-app text scale; column widths follow it.
     text_scale: f32,
     /// The widths on screen when the sort last changed outside the header, so that rebuilding the
@@ -264,6 +266,7 @@ pub struct CollectionRows {
 
 struct Library {
     items: Vec<MediaSummary>,
+    tags: Vec<(String, String)>,
     trash: Vec<MediaItemRow>,
     database: Option<Arc<Database>>,
     first_run: bool,
@@ -349,6 +352,7 @@ fn load(
             all.extend(extra);
             Ok(Library {
                 items: all,
+                tags: Vec::new(),
                 trash: Vec::new(),
                 database: None,
                 first_run: false,
@@ -361,6 +365,7 @@ fn load(
             if opening && !create && !folder.has_library() {
                 return Ok(Library {
                     items: Vec::new(),
+                    tags: Vec::new(),
                     trash: Vec::new(),
                     database: None,
                     first_run: true,
@@ -393,8 +398,11 @@ fn load(
                     (Arc::new(database), recovery)
                 }
             };
-            let (items, trash) = database
-                .call(|conn| Ok((media_items::summaries(conn)?, media_items::trash(conn)?)))
+            let (items, tags, trash) = database
+                .call(|conn| {
+                    let items = media_items::summaries(conn)?;
+                    Ok((items, tags::names(conn)?, media_items::trash(conn)?))
+                })
                 .map_err(|e: StorageError| {
                     tracing::error!(error = %e.for_log(), "the library couldn't be read");
                     unreadable("The library couldn't be read", &e)
@@ -404,6 +412,7 @@ fn load(
             }
             Ok(Library {
                 items,
+                tags,
                 trash,
                 database: Some(database),
                 first_run: false,
@@ -453,6 +462,7 @@ impl CollectionRows {
             columns: CollectionColumn::ALL.to_vec(),
             zone: TimeZone::system(),
             genres: Vec::new(),
+            tags: Vec::new(),
             text_scale: 1.0,
             widths: Vec::new(),
         }
@@ -489,6 +499,10 @@ impl CollectionRows {
                 match loaded {
                     Ok(library) => {
                         data.loaded_items = Arc::new(library.items);
+                        data.tags = library.tags;
+                        // A tag that is gone can't be chosen off any more.
+                        let there = |id: &String| data.tags.iter().any(|(tag, _)| tag == id);
+                        data.query.facets.tags.retain(there);
                         data.trash = library.trash;
                         data.database = library.database.or(data.database.take());
                         data.failure = None;
@@ -501,6 +515,7 @@ impl CollectionRows {
                     }
                     Err(message) => {
                         data.loaded_items = Arc::new(Vec::new());
+                        data.tags = Vec::new();
                         data.trash = Vec::new();
                         data.failure = Some(message);
                         data.notice = None;

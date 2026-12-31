@@ -90,6 +90,8 @@ pub struct MediaSummary {
     pub user_rating: Option<f64>,
     /// `media_items.genres`, as MyMediaScanner reads them.
     pub genres: Vec<String>,
+    /// The IDs of its tags.
+    pub tags: Vec<String>,
     /// `media_items.cover_url`: where the cover is, as the service gave it.
     pub cover_url: Option<String>,
     search_text: String,
@@ -112,6 +114,7 @@ impl MediaSummary {
             date_added: 0,
             user_rating: None,
             genres: Vec::new(),
+            tags: Vec::new(),
             cover_url: None,
             search_text: String::new(),
             sort_title: String::new(),
@@ -175,8 +178,8 @@ pub enum TextMatch {
     Title,
 }
 
-/// MyMediaScanner's "More filters": a year range, a minimum rating and genres. They apply after
-/// search, so ranked results keep their order.
+/// MyMediaScanner's "More filters": a year range, a minimum rating and genres. Tags are this app's
+/// own. They apply after search, so ranked results keep their order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facets {
     /// Inclusive; an item without a year fails it.
@@ -187,6 +190,8 @@ pub struct Facets {
     pub min_rating: Option<f64>,
     /// An item matches if it has any of these, compared exactly.
     pub genres: BTreeSet<String>,
+    /// IDs. An item matches if it has any of these.
+    pub tags: BTreeSet<String>,
 }
 
 /// MyMediaScanner's minimum-rating choices, `None` being "Any".
@@ -209,6 +214,7 @@ impl Facets {
                 .min_rating
                 .is_none_or(|min| item.user_rating.is_some_and(|r| r >= min))
             && (self.genres.is_empty() || item.genres.iter().any(|g| self.genres.contains(g)))
+            && (self.tags.is_empty() || item.tags.iter().any(|t| self.tags.contains(t)))
     }
 
     /// The active facets as MyMediaScanner's filter bar lists them ("year · rating · genre×2"),
@@ -223,6 +229,9 @@ impl Facets {
         }
         if !self.genres.is_empty() {
             active.push(format!("genre×{}", self.genres.len()));
+        }
+        if !self.tags.is_empty() {
+            active.push(format!("tag×{}", self.tags.len()));
         }
         active.join(" · ")
     }
@@ -581,6 +590,32 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(ids(either), ["edge", "new", "old"]);
+        // Any chosen tag matches, and the other filters still count.
+        let mut items = faceted();
+        for item in &mut items {
+            item.tags = match item.id.as_str() {
+                "old" => vec!["t1".into(), "t2".into()],
+                "new" => vec!["t3".into()],
+                "edge" => vec!["t2".into()],
+                _ => Vec::new(),
+            };
+        }
+        let tagged = |tags: &[&str], min_year| {
+            let facets = Facets {
+                tags: genres(tags),
+                min_year,
+                ..Default::default()
+            };
+            let admitted = items.iter().filter(|item| facets.admits(item));
+            let mut ids: Vec<_> = admitted.map(|item| item.id.as_str()).collect();
+            ids.sort_unstable();
+            ids
+        };
+        assert_eq!(tagged(&["t2"], None), ["edge", "old"]);
+        assert_eq!(tagged(&["t1", "t3"], None), ["new", "old"]);
+        assert_eq!(tagged(&["t2"], Some(2000)), ["edge"]);
+        assert!(tagged(&["t9"], None).is_empty());
+        let items = faceted();
         // Facets apply to ranked results too, keeping the rank order.
         let ranked_ids = ["old", "bare", "new", "edge"].map(String::from);
         let rows = ranked(
@@ -629,8 +664,9 @@ mod tests {
             max_year: Some(2000),
             min_rating: Some(3.0),
             genres: BTreeSet::from(["Jazz".to_string(), "Rock".to_string()]),
+            tags: BTreeSet::from(["t1".to_string()]),
         };
-        assert_eq!(all.summary(), "year · rating · genre×2");
+        assert_eq!(all.summary(), "year · rating · genre×2 · tag×1");
     }
 
     #[test]

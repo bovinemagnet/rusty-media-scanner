@@ -4,6 +4,8 @@
 //! rows, as in MyMediaScanner, so that other devices hear of it. No two tags may have the same
 //! name, a deleted one included. Names are compared exactly.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::sync_log::{Entity, Operation, change_in, logged_change};
@@ -48,6 +50,27 @@ pub fn list(conn: &Connection, item: &str) -> rusqlite::Result<Vec<Tag>> {
         })
     })?
     .collect()
+}
+
+/// Every tag's ID and name, by name.
+pub fn names(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    conn.prepare("SELECT id, name FROM tags WHERE deleted = 0 ORDER BY name COLLATE NOCASE, id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+}
+
+/// The IDs of the tags of every item that has any.
+pub(crate) fn by_item(conn: &Connection) -> rusqlite::Result<HashMap<String, Vec<String>>> {
+    let mut tags: HashMap<String, Vec<String>> = HashMap::new();
+    let mut read = conn.prepare(
+        "SELECT i.media_item_id, i.tag_id FROM media_item_tags i JOIN tags t ON t.id = i.tag_id
+         WHERE i.deleted = 0 AND t.deleted = 0 ORDER BY i.media_item_id, i.tag_id",
+    )?;
+    let mut rows = read.query([])?;
+    while let Some(row) = rows.next()? {
+        tags.entry(row.get(0)?).or_default().push(row.get(1)?);
+    }
+    Ok(tags)
 }
 
 /// Puts the tag with this name on an item, and makes it first if there is none. A deleted tag with

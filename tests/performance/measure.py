@@ -104,7 +104,7 @@ def check_found(report):
     """A fast wrong answer is no result: each change must have shown the rows it should."""
     rows = report["rows"]
     for name, found in zip(report["results"], report["found"], strict=True):
-        if name in ("every item", "cleared", "all types", "by title"):
+        if name in ("every item", "cleared", "all types", "any tag", "by title"):
             good = found == rows
         elif name == "nothing":
             good = found == 0
@@ -250,6 +250,7 @@ def measure(binary, folder, count, only=""):
             name: spread(times) for name, times in report["results"].items()
         }
         result["typed_ms"] = spread(report["typed_us"])
+        result["tagged_ms"] = spread(report["tagged_us"])
         result["search_peak_mib"] = peak
     for job in CANCELS:
         if only in job:

@@ -140,6 +140,18 @@ pub fn make(count: usize, folder: &Path) {
                        WHEN 3 THEN '["Electronic","Ambient"]' ELSE '[]' END,
                      cover_url = 'https://covers.invalid/' || (rowid % 2500)"#,
                 [],
+            )?;
+            // Three items of four have a tag, and half have two.
+            conn.execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 39)
+                 INSERT INTO tags (id, name, updated_at)
+                   SELECT 'measure-tag-' || i, 'Made-up tag ' || i, 1 FROM n;
+                 INSERT INTO media_item_tags (media_item_id, tag_id, updated_at)
+                   SELECT id, 'measure-tag-' || (rowid % 40), 1 FROM media_items
+                   WHERE rowid % 4 <> 0;
+                 INSERT OR IGNORE INTO media_item_tags (media_item_id, tag_id, updated_at)
+                   SELECT id, 'measure-tag-' || ((rowid / 2) % 40), 1 FROM media_items
+                   WHERE rowid % 2 = 0;",
             )
         })
         .expect("the items are written");
@@ -188,6 +200,7 @@ mod tests {
             let items = database.call(|conn| media_items::summaries(conn)).unwrap();
             assert!(items.iter().any(|item| !item.genres.is_empty()));
             assert!(items.iter().all(|item| item.cover_url.is_some()));
+            assert!(items.iter().any(|item| item.tags.len() == 2));
             database.close().unwrap();
             items.into_iter().map(|item| item.title).collect::<Vec<_>>()
         };

@@ -7,6 +7,7 @@ use scanner_domain::lookup::{Coverless, Found};
 
 use crate::organised::{self, Organised};
 use crate::sync_log::{Entity, Operation, logged_change, record_change};
+use crate::tags;
 
 /// The fields a new item starts with; everything else takes the schema's defaults.
 #[derive(Debug, Clone, Default)]
@@ -618,6 +619,7 @@ fn string_list(json: &str) -> Vec<String> {
 /// table shows as "Artist / Director"; nulls read as empty, and a year that doesn't fit a `u16` is
 /// not shown.
 pub fn summaries(conn: &Connection) -> rusqlite::Result<Vec<MediaSummary>> {
+    let mut tags = tags::by_item(conn)?;
     conn.prepare(
         "SELECT id, title, subtitle, media_type, year, barcode, format, description, date_added,
                 user_rating, genres, cover_url FROM media_items
@@ -639,6 +641,7 @@ pub fn summaries(conn: &Connection) -> rusqlite::Result<Vec<MediaSummary>> {
         item.date_added = r.get(8)?;
         item.user_rating = r.get(9)?;
         item.genres = string_list(&r.get::<_, String>(10)?);
+        item.tags = tags.remove(&item.id).unwrap_or_default();
         item.cover_url = r
             .get::<_, Option<String>>(11)?
             .filter(|address| !address.is_empty());

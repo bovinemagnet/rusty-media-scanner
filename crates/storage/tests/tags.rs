@@ -86,6 +86,39 @@ fn the_list_has_the_live_tags_and_how_many_items_each_is_on() {
 }
 
 #[test]
+fn the_collection_has_each_items_live_tags() {
+    let (_tmp, mut conn) = library();
+    let tagged = |conn: &Connection| -> Vec<(String, Vec<String>)> {
+        let items = scanner_storage::media_items::summaries(conn).unwrap();
+        let items = items.into_iter().filter(|item| !item.tags.is_empty());
+        let mut items: Vec<_> = items.map(|item| (item.id, item.tags)).collect();
+        items.sort();
+        items
+    };
+    let has = |item: &str, tags: &[&str]| {
+        let tags = tags.iter().map(|tag| tag.to_string()).collect::<Vec<_>>();
+        (item.to_string(), tags)
+    };
+    // The series with tag-watch is on the wishlist, which isn't in the collection.
+    assert_eq!(
+        tagged(&conn),
+        [
+            has("med-film-1", &["tag-fav"]),
+            has("med-music-1", &["tag-fav"])
+        ]
+    );
+    tags::assign(&mut conn, "tag-watch", "med-film-1", NOW).unwrap();
+    assert_eq!(
+        tagged(&conn)[0],
+        has("med-film-1", &["tag-fav", "tag-watch"])
+    );
+    tags::delete(&mut conn, "tag-fav", NOW).unwrap();
+    assert_eq!(tagged(&conn), [has("med-film-1", &["tag-watch"])]);
+    let name = |id: &str, name: &str| (id.to_string(), name.to_string());
+    assert_eq!(tags::names(&conn).unwrap(), [name("tag-watch", "to-watch")]);
+}
+
+#[test]
 fn a_tag_is_assigned_again_and_removed_and_each_is_logged_once() {
     let (_tmp, mut conn) = library();
     assert!(tags::assign(&mut conn, "tag-watch", "med-film-1", NOW).unwrap());
