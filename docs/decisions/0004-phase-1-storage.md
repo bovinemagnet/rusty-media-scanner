@@ -73,7 +73,7 @@ Phase 1 started on the owner's instruction on 2026-12-18. At that point the Phas
      - Key order is copied per entity from the payloads MyMediaScanner wrote into the fixture. That order is the mapper's order, not the DDL's: for `media_items`, `ownership_status` comes before the date columns.
      - Log IDs are UUID v7 (`uuid` with `v7`, MIT/Apache).
      - The byte-for-byte golden covers integers, nulls and plain and Unicode text. It also covers non-null REAL values, including whole numbers (`87.0` and `15.0` come out as `87.0` and `15.0` on both sides), and escaped quotes inside the nested JSON text. No fixture payload holds a backslash or a control character, so their escaping isn't covered yet.
-     - One quirk is copied on purpose. `ShelfRepositoryImpl.removeItem` logs `position: 0` by hand while the row keeps its position, so a shelf-item delete payload says 0. A golden test found it.
+     - One quirk is copied on purpose. `ShelfRepositoryImpl.removeItem` logs `position: 0` by hand while the row keeps its position, so a shelf-item delete payload says 0. A golden test found it. (Since 2026-12-31 the row's position is logged, as MyMediaScanner does now: record 0007, slice 3.)
    - **Repository.** `media_items` has `add`, `rename`, `soft_delete`, `list` and `search`.
      - Each mutation and its log row share one transaction.
      - A missing or already-deleted item changes and logs nothing.

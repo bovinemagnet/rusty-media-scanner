@@ -122,7 +122,24 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 
 **Shown by** tests at each level: the rule, the reading, and the window with a tag renamed, taken off and deleted while it filters.
 
-**To be measured** before this is merged: N02 to N05, with a library that has tags. `make_library.rs` gives three items of four a tag, and `measure.py` also times the filter and a changed tag. On 100,000 items, without a window, reading all the tags takes about 77 ms and the dialog's list about 320 ms, which is in the background.
+**Not measured yet:** N02 to N05, with a library that has tags. The owner merged this on 2026-12-31 without the figures, because the screen was locked when they were to be taken. A slowdown would be put right in its own pull request. `make_library.rs` gives three items of four a tag, and `measure.py` also times the filter and a changed tag. On 100,000 items, without a window, reading all the tags takes about 77 ms and the dialog's list about 320 ms, which is in the background.
+
+### Slice 3: shelves (2026-12-31, the item's side)
+
+"Shelves" in the detail panel opens a dialog with every shelf. A click puts the item on one or takes it off, and a new one is typed. Each change is saved at once and logged as MyMediaScanner logs it.
+
+- `scanner_storage::shelves` makes the changes, `CollectionRows::change_shelf` calls it, and `shelves.rs` in the app is the dialog.
+- **An item goes to the end,** after the highest position there. An imported shelf may have gaps, and several items at 0, so the number of items isn't enough. An item in the trash keeps its place and counts.
+- **An item can be taken off,** which nothing in MyMediaScanner's window does.
+- **Taken over from later:** `a725195` (its issue #174). An item taken off a shelf is logged with the position it had. The audited version logged 0, and this app copied that until now (record 0004 item 5).
+- **Two shelves may have the same name,** as in MyMediaScanner: the database doesn't refuse it, and "Top" may be in two rooms.
+- The list shows no shelves, so after a change only the details are read again, not the library.
+
+**Shown by** four storage tests, five window tests and the real window.
+
+**Still to come,** in its own pull request: the Shelves screen, with a shelf's items in order, moving them by keys and by dragging, and creating, renaming and deleting. MyMediaScanner marks every item of a shelf as removed when one is moved, and brings back those it lists. Items in the trash must not be lost that way here.
+
+**Not tried:** VoiceOver in the dialog.
 
 ## For the owner to decide
 

@@ -74,7 +74,7 @@ The window opens with 10,000 synthetic items.
 == Viewing an imported library
 
 The window can also show a real library.
-From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand or from a <<lookup,barcode lookup>>, <<batch-save,save a batch of scans>>, <<missing-covers,find a missing cover>>, edit an item, rate an item, change its tags, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
+From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand or from a <<lookup,barcode lookup>>, <<batch-save,save a batch of scans>>, <<missing-covers,find a missing cover>>, edit an item, rate an item, change its tags and shelves, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
 
 Start the app with a data folder:
 
@@ -261,7 +261,7 @@ The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…"
 *** PROGRESS: Reached.
 *** LENDING: Lent to and Before. A loan is overdue once the day it is due has passed. MyMediaScanner calls it overdue on that day already.
 ** A deleted tag, shelf, series or loan isn't shown. A deleted location or borrower is still named.
-** Under these four headings, only Tags can be changed so far, with the "Tags" button. Later parts of Phase 4 let you change the others, except for Series and Value, which come from a lookup.
+** Under these four headings, only Tags and Shelves can be changed so far, with the "Tags" and "Shelves" buttons. Later parts of Phase 4 let you change the others, except for Series and Value, which come from a lookup.
 ** A rating writes only the rating and its update time, and is logged for sync as an update. Rating the same value again writes nothing. The item stays selected.
 ** Tab reaches the stars and "Clear", and kbd:[Enter] or kbd:[Space] presses them. The panel scrolls the focused control into view.
 ** If the details cannot be read or a rating cannot be saved, the panel says so.
@@ -272,6 +272,12 @@ The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…"
 ** Every change is saved at once. There is no undo.
 ** A deleted tag keeps its name. Adding a tag with that name brings the deleted one back, but not on the items it was on. A tag can't be renamed to a deleted tag's name, and the dialog says so.
 ** To see only the items with a tag, choose the tag under "More filters".
+* *Shelves:* press "Shelves" in the detail panel of a library's item. The demo has no such button. The dialog lists every shelf, with how many items each has, not counting the Trash. A tick marks those that this item is on.
+** Click a shelf to put the item on it, at the end, or take it off.
+** To make a shelf with the item on it, type a name and press kbd:[Enter] or choose "Add". Two shelves may have the same name.
+** Every change is saved at once.
+** MyMediaScanner's window has no way to take an item off a shelf.
+** Not there yet: a list of your shelves with their items, changing the order, renaming a shelf and deleting a shelf.
 * *Delete:* select an item, then press the "Delete" button in the detail panel, or press kbd:[Delete] or kbd:[Backspace] with the table or grid focused. In the search box those keys still edit the text.
 ** The window asks "Delete item?" and names the item: "“Title” will be removed from your collection. You can restore it from Trash."
 ** Cancel has the focus first, and kbd:[Enter] presses the focused button, so kbd:[Enter] alone cancels. Press kbd:[Tab] to reach "Delete", then kbd:[Enter] or kbd:[Space].
@@ -686,6 +692,7 @@ The log records:
 * a library opening, with the number of items and of Trash items;
 * each item added or edited, each delete and each restore, by item ID;
 * each tag change, by the IDs of the tag and the item, never the tag's name;
+* each shelf change, by the item's ID and the shelf's ID where it has one, never the shelf's name;
 * each barcode search, with how many items were found, never the barcode;
 * each import, with the backup's schema and counts only;
 * each backup saved and each backup restored, with counts only;

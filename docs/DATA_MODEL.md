@@ -259,7 +259,7 @@ Primary key: `shelf_id`, `media_item_id`. Logged to `sync_log` as `shelf_item`.
 | --- | --- | --- | --- | --- |
 | `shelf_id` | TEXT | no |  | References `shelves.id` |
 | `media_item_id` | TEXT | no |  | References `media_items.id` |
-| `position` | INTEGER | no | `0` | Order on the shelf; a `sync_log` delete payload always says 0 (record 0004 item 5; MyMediaScanner issue #174) |
+| `position` | INTEGER | no | `0` | Order on the shelf, which may have gaps and repeats. A `sync_log` delete payload that MyMediaScanner wrote before `a725195` says 0 (its issue #174); this app logs the row's position (record 0007, slice 3) |
 | `updated_at` | INTEGER | no | `0` | Unix time in **milliseconds** |
 | `deleted` | INTEGER | no | `0` | Boolean 0/1 |
 

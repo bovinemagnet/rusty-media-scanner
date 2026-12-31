@@ -247,6 +247,22 @@ LIBRARY_STEPS = [
     ("click id:tags-done", None),
     ("wait 600", None),
     ("find id:detail-Tags", {"value": "Gift for Zoë, to-watch"}),
+    # Its shelves.
+    ("click id:edit-shelves", None),
+    ("wait 600", None),
+    ("find id:new-shelf", {"focused": True}),
+    ("find id:shelf-on-shelf-main", {"role": "button", "label": "Fixture Shelf ✨, has 2 items", "checked": True}),
+    ("type Hall, top", None),
+    ("key enter", None),
+    ("wait 800", None),
+    ("find id:new-shelf", {"value": "", "focused": True}),
+    ("screenshot {shots}/shelves.png", None),
+    ("click id:shelf-on-shelf-main", None),
+    ("wait 800", None),
+    ("find id:shelf-on-shelf-main", {"label": "Fixture Shelf ✨, has 1 item", "checked": False}),
+    ("click id:shelves-done", None),
+    ("wait 600", None),
+    ("find id:detail-Shelves", {"value": "Hall, top"}),
     ("quit", None),
 ]
 # The app started again on the same folder.
