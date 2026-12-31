@@ -2743,7 +2743,7 @@ impl CatalogueApp {
         } else if !data.can_add() {
             "No library is open. The window says how to begin, or what went wrong."
         } else {
-            "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash. Scan, Import and Backup are in the sidebar."
+            "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash. Scan, Shelves, Import and Backup are in the sidebar."
         };
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
@@ -2754,6 +2754,13 @@ impl CatalogueApp {
                         .child(Label::new(about).id("help-about").text_sm())
                         .child(Label::new("⌘F / Ctrl+F: search the collection").text_sm())
                         .child(Label::new("F1: show this help").text_sm())
+                        .child(
+                            Label::new(
+                                "⌥↑ and ⌥↓ / Alt+Up and Alt+Down: move an item on its shelf",
+                            )
+                            .id("help-move")
+                            .text_sm(),
+                        )
                         .child(Label::new("⌘Q / Ctrl+Q: quit").id("help-quit").text_sm())
                         .child(Label::new("Esc: close this dialog").text_sm()),
                 )
@@ -3567,6 +3574,10 @@ mod tests {
             assert!(window.try_find("help-title").is_none());
             window.press("f1", cx);
             assert_eq!(window.find("help-quit").value(), Some("⌘Q / Ctrl+Q: quit"));
+            assert_eq!(
+                window.find("help-move").value(),
+                Some("⌥↑ and ⌥↓ / Alt+Up and Alt+Down: move an item on its shelf")
+            );
             assert_eq!(
                 window.find("help-title").value(),
                 Some("Welcome to the desktop preview")
@@ -6548,6 +6559,9 @@ mod tests {
             assert!(window.try_find("shelf-shelf-old").is_none(), "deleted");
             assert_eq!(value(window, "shelf-title"), "Hall");
             assert_eq!(value(window, "shelf-about"), "By the door");
+            // Beside the shelf's name, away from what is done with an item.
+            let delete = window.find("delete-shelf").bounds();
+            assert!(delete.bottom() <= window.find("item-off").bounds().top());
             // One on the wishlist is on the shelf too, and says so.
             assert_eq!(on_screen(window), "book tv game film");
             let label = |ix: usize| window.find(("shelf-item", ix)).label().map(str::to_string);

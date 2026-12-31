@@ -532,8 +532,7 @@ impl ShelvesScreen {
         let none = chosen.is_none();
         // The collection doesn't show the wishlist.
         let is_listed = chosen.is_some_and(|item| !item.item.wishlist);
-        let actions = h_flex()
-            .flex_wrap()
+        let of_shelf = h_flex()
             .gap_1()
             .child(
                 Button::new("rename-shelf")
@@ -552,7 +551,10 @@ impl ShelvesScreen {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.confirm_delete(&deleted, window, cx)
                     })),
-            )
+            );
+        let of_item = h_flex()
+            .flex_wrap()
+            .gap_1()
             .child(
                 Button::new("item-up")
                     .small()
@@ -594,19 +596,32 @@ impl ShelvesScreen {
             );
         v_flex()
             .gap_1()
-            // In a small window at large text sizes they would leave no room for the items, and the
-            // list says which shelf is open.
-            .when(is_roomy, |heading| {
-                heading
-                    .child(Label::new(shelf.name.clone()).id("shelf-title").text_lg())
-                    .children(shelf.description.clone().map(|text| {
+            .child(
+                h_flex()
+                    .gap_2()
+                    // In a small window at large text sizes these would leave no room for the items,
+                    // and the list says which shelf is open.
+                    .when(is_roomy, |heading| {
+                        heading.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Label::new(shelf.name.clone()).id("shelf-title").text_lg()),
+                        )
+                    })
+                    .child(of_shelf),
+            )
+            .children(
+                (shelf.description.clone())
+                    .filter(|_| is_roomy)
+                    .map(|text| {
                         Label::new(text)
                             .id("shelf-about")
                             .text_sm()
                             .text_color(cx.theme().muted_foreground)
-                    }))
-            })
-            .child(actions)
+                    }),
+            )
+            .child(of_item)
     }
 
     fn row(view: &Entity<Self>, ix: usize, cx: &App) -> impl IntoElement + use<> {
