@@ -63,9 +63,9 @@ pub struct ShelvesScreen {
     /// What `contents` were read after.
     version: Option<(u64, u64)>,
     reading: Option<Task<()>>,
-    /// The moves that are shown already, saved one after another: each depends on the one before.
-    moves: VecDeque<ShelfChange>,
-    is_moving: bool,
+    /// What was moved or taken off is shown at once, and saved in turn: each depends on the one before.
+    queue: VecDeque<ShelfChange>,
+    is_saving: bool,
     form: Option<Form>,
     error: Option<SharedString>,
     focus: FocusHandle,
@@ -84,8 +84,8 @@ impl ShelvesScreen {
             chosen: None,
             version: None,
             reading: None,
-            moves: VecDeque::new(),
-            is_moving: false,
+            queue: VecDeque::new(),
+            is_saving: false,
             form: None,
             error: None,
             focus: cx.focus_handle().tab_stop(true),
@@ -107,9 +107,9 @@ impl ShelvesScreen {
         }
     }
 
-    /// The latest read wins, and none while moves are being saved: it might miss the last of them.
+    /// The latest read wins, and none while the queue is being saved: it might miss the last change.
     fn read(&mut self, cx: &mut Context<Self>) {
-        if self.is_moving {
+        if self.is_saving {
             return;
         }
         let open = self.open.clone();
@@ -140,7 +140,7 @@ impl ShelvesScreen {
             (self.chosen, self.error) = (None, None);
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
-        // Not only when another is opened: moves being saved may have kept it from being read.
+        // Not only when another is opened: what is being saved may have kept it from being read.
         self.read(cx);
         cx.notify();
     }
@@ -196,7 +196,7 @@ impl ShelvesScreen {
         }
     }
 
-    /// Moves an item to another's place. It is shown there at once, and saved after the moves before it.
+    /// Moves an item to another's place. It is shown there at once, and saved in its turn.
     fn move_item(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         let count = self.items().len();
         let Some((shelf, items)) = &mut self.contents else {
@@ -209,44 +209,56 @@ impl ShelvesScreen {
         let item = moved.id.clone();
         items.insert(to, moved);
         let before = items.get(to + 1).map(|item| item.id.clone());
-        self.moves.push_back(ShelfChange::Move {
+        let change = ShelfChange::Move {
             shelf: shelf.clone(),
             item: item.clone(),
             before,
-        });
-        // What is being read is older than this move.
-        self.reading = None;
+        };
         self.chosen = Some(item);
-        self.error = None;
         self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
-        cx.notify();
-        if !self.is_moving {
-            self.is_moving = true;
-            self.save_moves(cx);
-        }
+        self.save_in_turn(change, cx);
     }
 
-    /// Saves the moves in turn. If one fails the rest are dropped, because they were made from an
-    /// order that isn't there. The shelf is read again at the end.
-    fn save_moves(&mut self, cx: &mut Context<Self>) {
+    /// Takes the chosen item off the shelf, and chooses the next one, or the last.
+    fn take_off(&mut self, cx: &mut Context<Self>) {
+        let (Some(ix), Some((shelf, items))) = (self.place(), &mut self.contents) else {
+            return;
+        };
+        let change = ShelfChange::TakeOff {
+            shelf: shelf.clone(),
+            item: items.remove(ix).id,
+        };
+        let next = items.get(ix).or(items.last());
+        self.chosen = next.map(|item| item.id.clone());
+        self.save_in_turn(change, cx);
+    }
+
+    /// If one fails the rest are dropped, because they were made from an order that isn't there. The
+    /// shelf is read again at the end.
+    fn save_in_turn(&mut self, change: ShelfChange, cx: &mut Context<Self>) {
+        self.queue.push_back(change);
+        self.error = None;
+        // What is being read is older than this change.
+        self.reading = None;
+        cx.notify();
+        if self.is_saving {
+            return;
+        }
+        self.is_saving = true;
         cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(Some(saving)) = this.update(cx, |this, cx| {
-                    let next = this.moves.pop_front()?;
-                    let table = this.table.clone();
-                    Some(table.update(cx, |table, cx| table.delegate_mut().change_shelf(next, cx)))
-                }) else {
-                    break;
-                };
+            while let Ok(Some(saving)) = this.update(cx, |this, cx| {
+                let next = this.queue.pop_front()?;
+                Some(this.save(next, cx))
+            }) {
                 if let Err(message) = saving.await {
                     let _ = this.update(cx, |this, _| {
-                        this.moves.clear();
+                        this.queue.clear();
                         this.error = Some(message.into());
                     });
                 }
             }
             let _ = this.update(cx, |this, cx| {
-                this.is_moving = false;
+                this.is_saving = false;
                 this.read(cx);
                 cx.notify();
             });
@@ -254,45 +266,15 @@ impl ShelvesScreen {
         .detach();
     }
 
-    fn take_off(&mut self, cx: &mut Context<Self>) {
-        let (Some(ix), Some(shelf)) = (self.place(), self.open.clone()) else {
-            return;
-        };
-        let items = self.items();
-        let item = items[ix].id.clone();
-        // The next one is chosen then, or the last.
-        let next = items.get(ix + 1).or(ix.checked_sub(1).map(|ix| &items[ix]));
-        let next = next.map(|item| item.id.clone());
-        self.change(
-            ShelfChange::TakeOff { shelf, item },
-            move |this| this.chosen = next,
-            cx,
-        );
-    }
-
-    /// Makes a change that is shown once it is saved.
-    fn change(
-        &mut self,
+    fn save(
+        &self,
         change: ShelfChange,
-        saved: impl FnOnce(&mut Self) + 'static,
         cx: &mut Context<Self>,
-    ) {
-        self.error = None;
+    ) -> Task<Result<Option<String>, String>> {
         let table = self.table.clone();
-        let saving = table.update(cx, |table, cx| {
+        table.update(cx, |table, cx| {
             table.delegate_mut().change_shelf(change, cx)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = saving.await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(_) => saved(this),
-                    Err(message) => this.error = Some(message.into()),
-                }
-                cx.notify();
-            });
         })
-        .detach();
     }
 
     /// The name field of the dialog.
@@ -411,10 +393,7 @@ impl ShelvesScreen {
                 description: form.description.read(cx).value().to_string(),
             },
         };
-        let table = self.table.clone();
-        let saving = table.update(cx, |table, cx| {
-            table.delegate_mut().change_shelf(change, cx)
-        });
+        let saving = self.save(change, cx);
         cx.spawn_in(window, async move |this, cx| {
             let saved = saving.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -471,7 +450,7 @@ impl ShelvesScreen {
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     view.update(cx, |this, cx| {
-                                        this.change(ShelfChange::Delete(id.clone()), |_| (), cx);
+                                        this.save_in_turn(ShelfChange::Delete(id.clone()), cx);
                                         window.focus(&this.focus, cx);
                                     });
                                 }),

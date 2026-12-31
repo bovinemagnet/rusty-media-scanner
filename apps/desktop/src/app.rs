@@ -6848,6 +6848,25 @@ mod tests {
             assert_eq!(on_screen(window), "book [game]", "or the last");
         });
         assert_eq!(hall_stored(&data), "0book-1 2game-1");
+        // It waits its turn after the moves, and is shown at once like them.
+        turn(cx, handle, |window, cx| {
+            window.press("alt-up", cx);
+            window.press("alt-down", cx);
+            window.press("alt-up", cx);
+            window.click("item-off", cx);
+            window.render_frame(cx);
+            assert_eq!(on_screen(window), "[book]");
+        });
+        assert_eq!(hall_stored(&data), "1book-1");
+        in_library(
+            &data,
+            "UPDATE shelf_items SET deleted = 0, position = 2
+             WHERE shelf_id = 'hall' AND media_item_id = 'med-game-1'",
+        );
+        turn(cx, handle, |window, cx| window.click("shelf-hall", cx));
+        turn(cx, handle, |window, cx| {
+            window.click(("shelf-item", 1usize), cx)
+        });
         // Whatever hid it in the collection is cleared.
         turn(cx, handle, |window, cx| window.click("filter-Music", cx));
         turn(cx, handle, |window, cx| {
