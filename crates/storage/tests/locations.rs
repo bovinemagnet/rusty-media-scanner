@@ -346,16 +346,23 @@ fn an_item_is_put_in_a_place_and_taken_out() {
     );
     assert!(locations::put(&mut conn, "med-book-1", None, NOW).unwrap());
     assert_eq!(path(&conn, "med-book-1"), None);
-    // The same again, or with one of them gone, changes nothing.
-    assert!(!locations::put(&mut conn, "med-book-1", None, NOW).unwrap());
-    assert!(!locations::put(&mut conn, "med-film-1", Some("loc-shelf"), NOW).unwrap());
+    // The same again is as it was wished. With one of them gone it isn't. Neither changes anything.
+    assert!(locations::put(&mut conn, "med-book-1", None, NOW).unwrap());
+    assert!(locations::put(&mut conn, "med-film-1", Some("loc-shelf"), NOW).unwrap());
     assert!(!locations::put(&mut conn, "med-book-1", Some("loc-old"), NOW).unwrap());
     conn.execute(
         "UPDATE media_items SET deleted = 1 WHERE id = 'med-book-1'",
         [],
     )
     .unwrap();
-    assert!(!locations::put(&mut conn, "med-book-1", Some("loc-root"), NOW).unwrap());
+    for to in [None, Some("loc-root")] {
+        assert!(!locations::put(&mut conn, "med-book-1", to, NOW).unwrap());
+    }
+    let of = |item| locations::of_item(&conn, item).unwrap();
+    assert_eq!(
+        (of("med-film-1").as_deref(), of("med-book-1")),
+        (Some("loc-shelf"), None)
+    );
     assert_eq!(log(&conn).len(), 2);
 }
 

@@ -22,6 +22,7 @@ use scanner_domain::catalogue::{
 };
 use scanner_domain::lookup::{self, Found};
 use scanner_storage::batches::{Past, Saving};
+use scanner_storage::locations::{self, Location, Moved};
 use scanner_storage::media_items::Missing;
 use scanner_storage::shelves::{self, OnShelf, Shelf};
 use scanner_storage::tags::{self, Renamed, Tag};
@@ -177,6 +178,46 @@ impl ShelfChange {
     }
 }
 
+/// A change to the locations. Locations and items are named by their IDs.
+pub enum LocationChange {
+    /// Makes one, in `parent` or at the top.
+    Make {
+        name: String,
+        parent: Option<String>,
+    },
+    Rename {
+        location: String,
+        name: String,
+    },
+    Move {
+        location: String,
+        parent: Option<String>,
+    },
+    Delete(String),
+    /// Puts an item in one, or in none.
+    Put {
+        item: String,
+        location: Option<String>,
+    },
+}
+
+impl LocationChange {
+    /// What it does, to which location and which item, for the log. Never a name.
+    fn said(&self) -> (&'static str, Option<String>, Option<String>) {
+        let some = |id: &String| Some(id.clone());
+        match self {
+            LocationChange::Make { parent, .. } => ("make", parent.clone(), None),
+            LocationChange::Rename { location, .. } => ("rename", some(location), None),
+            LocationChange::Move { location, .. } => ("move", some(location), None),
+            LocationChange::Delete(location) => ("delete", some(location), None),
+            LocationChange::Put { item, location } => ("put", location.clone(), some(item)),
+        }
+    }
+}
+
+/// Every location, and the ID of the one that an item says it is in.
+pub type Located = (Vec<Location>, Option<String>);
+
 /// Every shelf, and the ID and the items of the open one, if there is any.
 pub type Shelved = (Vec<Shelf>, Option<(String, Vec<OnShelf>)>);
 
@@ -313,7 +354,7 @@ pub struct CollectionRows {
     /// The last query whose rows arrived, so the grid can notice new ones. A change doesn't count.
     pub finished: u64,
     load_generation: u64,
-    shelf_changes: u64,
+    other_changes: u64,
     task: Option<Task<()>>,
     load_task: Option<Task<()>>,
 }
@@ -511,7 +552,7 @@ impl CollectionRows {
             generation: 0,
             finished: 0,
             load_generation: 0,
-            shelf_changes: 0,
+            other_changes: 0,
             task: None,
             load_task: None,
             columns: CollectionColumn::ALL.to_vec(),
@@ -922,7 +963,7 @@ impl CollectionRows {
     /// Differs once an item's details may have changed: after a load, and after a change that needs
     /// none, because the list doesn't show it.
     pub fn details_version(&self) -> (u64, u64) {
-        (self.load_generation, self.shelf_changes)
+        (self.load_generation, self.other_changes)
     }
 
     /// Every shelf, and whether the item is on it.
@@ -1048,7 +1089,108 @@ impl CollectionRows {
             let saved = work.await;
             if saved.is_ok() && !is_move {
                 let _ = this.update(cx, |table, cx| {
-                    table.delegate_mut().shelf_changes += 1;
+                    table.delegate_mut().other_changes += 1;
+                    cx.notify();
+                });
+            }
+            saved
+        })
+    }
+
+    /// The tree of locations, and where `item` is.
+    pub fn locations(
+        &self,
+        item: Option<String>,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Result<Located, String>> {
+        let Some(database) = self.database.clone() else {
+            return Task::ready(Ok((Vec::new(), None)));
+        };
+        cx.background_executor().spawn(async move {
+            let read = database.call(move |conn| -> Result<Located, StorageError> {
+                let of_item = item
+                    .map(|item| locations::of_item(conn, &item))
+                    .transpose()?;
+                Ok((locations::list(conn)?, of_item.flatten()))
+            });
+            read.map_err(|e| {
+                tracing::error!(error = %e.for_log(), "the locations couldn't be read");
+                format!("The locations couldn't be read: {e}")
+            })
+        })
+    }
+
+    /// Changes the locations in the background, and answers with the ID of one that was made. The
+    /// list shows none, so only the details are read again. The error is for the user.
+    pub fn change_location(
+        &mut self,
+        change: LocationChange,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Result<Option<String>, String>> {
+        let Some(database) = self.database.clone() else {
+            return Task::ready(Err("No library is open.".into()));
+        };
+        let now = Timestamp::now().as_millisecond();
+        let work = cx.background_executor().spawn(async move {
+            let (what, location, item) = change.said();
+            let location = location.map(tracing::field::display);
+            let item = item.map(tracing::field::display);
+            // `Err` is why it can't be done.
+            type Saved = Result<Option<String>, &'static str>;
+            let saved = database.call(move |conn| -> Result<Saved, StorageError> {
+                let gone = "The location is no longer in your library.";
+                Ok(match change {
+                    LocationChange::Make { name, parent } => {
+                        let made = locations::make(conn, &name, parent.as_deref(), now)?;
+                        made.map(Some).ok_or(gone)
+                    }
+                    LocationChange::Rename { location, name } => {
+                        locations::rename(conn, &location, &name, now)?;
+                        Ok(None)
+                    }
+                    LocationChange::Move { location, parent } => {
+                        match locations::move_to(conn, &location, parent.as_deref(), now)? {
+                            Moved::Done => Ok(None),
+                            Moved::Inside => {
+                                Err("A location can't go into itself or into one that is in it.")
+                            }
+                            Moved::Gone => Err(gone),
+                        }
+                    }
+                    LocationChange::Delete(location) => {
+                        locations::delete(conn, &location, now)?;
+                        Ok(None)
+                    }
+                    LocationChange::Put { item, location } => {
+                        if locations::put(conn, &item, location.as_deref(), now)? {
+                            Ok(None)
+                        } else {
+                            Err("The item couldn't be put there: it or the location is no longer in your library.")
+                        }
+                    }
+                })
+            });
+            match saved {
+                Ok(Ok(made)) => {
+                    tracing::info!(change = %what, location, item, "a location was saved");
+                    Ok(made)
+                }
+                Ok(Err(why)) => {
+                    tracing::warn!(change = %what, location, item, "a location wasn't saved");
+                    Err(why.into())
+                }
+                Err(e) => {
+                    let error = e.for_log();
+                    tracing::error!(change = %what, location, item, %error, "a location couldn't be saved");
+                    Err(format!("The location couldn't be saved: {e}"))
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let saved = work.await;
+            if saved.is_ok() {
+                let _ = this.update(cx, |table, cx| {
+                    table.delegate_mut().other_changes += 1;
                     cx.notify();
                 });
             }

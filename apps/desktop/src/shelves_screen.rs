@@ -704,7 +704,7 @@ impl ShelvesScreen {
     }
 }
 
-fn alert(id: &'static str, message: SharedString, cx: &App) -> impl IntoElement + use<> {
+pub fn alert(id: &'static str, message: SharedString, cx: &App) -> impl IntoElement + use<> {
     div()
         .id(id)
         .role(Role::Alert)

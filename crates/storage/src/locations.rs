@@ -262,16 +262,17 @@ pub fn delete(conn: &mut Connection, location: &str, now_ms: i64) -> rusqlite::R
     Ok(true)
 }
 
-/// Puts an item in a place, or in none. Returns false (and logs nothing) if it is there already, or if
-/// either is gone.
+/// Puts an item in a place, or in none. Nothing is written or logged if it is there already. Returns
+/// false if either is gone.
 pub fn put(
     conn: &mut Connection,
     item: &str,
     location: Option<&str>,
     now_ms: i64,
 ) -> rusqlite::Result<bool> {
-    logged_change(
-        conn,
+    let tx = conn.transaction()?;
+    let changed = change_in(
+        &tx,
         "UPDATE media_items SET location_id = ?2, updated_at = ?3
          WHERE id = ?1 AND deleted = 0 AND location_id IS NOT ?2
            AND (?2 IS NULL OR EXISTS (SELECT 1 FROM locations WHERE id = ?2 AND deleted = 0))",
@@ -280,6 +281,20 @@ pub fn put(
         item,
         Operation::Update,
         now_ms,
+    )?;
+    let is_there = "SELECT EXISTS (SELECT 1 FROM media_items
+                    WHERE id = ?1 AND deleted = 0 AND location_id IS ?2)";
+    let is_there = tx.query_row(is_there, params![item, location], |r| r.get(0))?;
+    tx.commit()?;
+    Ok(changed || is_there)
+}
+
+/// The place that an item says it is in, which may be gone.
+pub fn of_item(conn: &Connection, item: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT location_id FROM media_items WHERE id = ?1",
+        [item],
+        |r| r.get(0),
     )
 }
 

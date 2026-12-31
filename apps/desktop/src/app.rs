@@ -6,6 +6,7 @@ use crate::{
     covers::{self, Covers, Viewer, Wanted},
     import::{self, Import, Kind, Step},
     item_form::{self, Duplicate, ItemForm},
+    locations::{self, LocationsScreen},
     organised,
     remembered::{Brightness, Remembered},
     scan::{self, Scan, Scanned, TurnedLookups},
@@ -93,7 +94,8 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
     let form_input = format!("{} > Input", item_form::CONTEXT);
     let form_input = form_input.as_str();
     let shelf = shelves_screen::CONTEXT;
-    let bindings: [(&str, Box<dyn Action>, &str); 27] = [
+    let places = locations::CONTEXT;
+    let bindings: [(&str, Box<dyn Action>, &str); 33] = [
         ("secondary-f", Box::new(FocusSearch), "CatalogueApp"),
         ("f1", Box::new(ShowHelp), "CatalogueApp"),
         ("down", Box::new(MoveToResults), "CatalogueApp > Input"),
@@ -124,6 +126,12 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
         ("end", Box::new(keys::SelectLast), shelf),
         ("alt-up", Box::new(shelves_screen::MoveUp), shelf),
         ("alt-down", Box::new(shelves_screen::MoveDown), shelf),
+        ("up", Box::new(keys::SelectUp), places),
+        ("down", Box::new(keys::SelectDown), places),
+        ("pageup", Box::new(keys::SelectPageUp), places),
+        ("pagedown", Box::new(keys::SelectPageDown), places),
+        ("home", Box::new(keys::SelectFirst), places),
+        ("end", Box::new(keys::SelectLast), places),
     ];
     let bindings: Vec<_> = bindings
         .into_iter()
@@ -180,6 +188,8 @@ pub struct CatalogueApp {
     scan: Entity<Scan>,
     /// The Shelves screen, kept from one visit to the next.
     shelves: Entity<ShelvesScreen>,
+    /// The Locations screen, and the dialogs about locations.
+    locations: Entity<LocationsScreen>,
     /// The screen that is asked for; see `screen`.
     asked: Screen,
     /// The covers of the items on screen, shared by the grid and the detail panel.
@@ -257,6 +267,7 @@ enum Screen {
     Collection,
     Scan,
     Shelves,
+    Locations,
 }
 
 impl CatalogueApp {
@@ -330,6 +341,7 @@ impl CatalogueApp {
             app.open_form(None, Some(event.clone()), window, cx);
         });
         let shelves = cx.new(|cx| ShelvesScreen::new(table.clone(), cx));
+        let locations = cx.new(|cx| LocationsScreen::new(table.clone(), cx));
         let shelf_events =
             cx.subscribe_in(&shelves, window, |app, _, show: &ShowItem, window, cx| {
                 app.show_item(show.0.clone(), window, cx)
@@ -395,8 +407,12 @@ impl CatalogueApp {
                     .update(cx, |remembered, cx| remembered.library_opened(cx));
             }
             app.follow_selection(window, cx);
-            if app.screen(cx) == Screen::Shelves {
-                app.shelves.update(cx, |shelves, cx| shelves.follow(cx));
+            match app.screen(cx) {
+                Screen::Shelves => app.shelves.update(cx, |shelves, cx| shelves.follow(cx)),
+                Screen::Locations => {
+                    (app.locations).update(cx, |locations, cx| locations.follow(cx))
+                }
+                Screen::Scan | Screen::Collection => {}
             }
             cx.notify();
         });
@@ -440,6 +456,7 @@ impl CatalogueApp {
             show_grid,
             scan,
             shelves,
+            locations,
             asked: Screen::Collection,
             covers,
             demo_cover: Arc::new(Image::from_bytes(
@@ -626,6 +643,15 @@ impl CatalogueApp {
         cx.notify();
     }
 
+    fn open_locations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scan.update(cx, |scan, _| scan.forget_search());
+        self.asked = Screen::Locations;
+        self.opening = None;
+        self.locations
+            .update(cx, |locations, cx| locations.start(window, cx));
+        cx.notify();
+    }
+
     /// Back to the collection. What had the focus goes away, so the results take the keys.
     fn open_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.asked != Screen::Collection {
@@ -693,6 +719,16 @@ impl CatalogueApp {
                         .selected(screen == Screen::Shelves)
                         .w_full()
                         .on_click(cx.listener(|this, _, window, cx| this.open_shelves(window, cx))),
+                )
+                .child(
+                    Button::new("open-locations")
+                        .ghost()
+                        .label("Locations")
+                        .selected(screen == Screen::Locations)
+                        .w_full()
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.open_locations(window, cx)),
+                        ),
                 )
             })
             .child(
@@ -912,6 +948,18 @@ impl CatalogueApp {
                                         this.open_shelves_of(window, cx);
                                     })),
                             )
+                            .child(
+                                Button::new("edit-location")
+                                    .small()
+                                    .label("Location")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        if let Some(id) = this.selected_id(cx) {
+                                            this.locations.update(cx, |locations, cx| {
+                                                locations.put(id, window, cx)
+                                            });
+                                        }
+                                    })),
+                            )
                             .child(Button::new("delete-item").small().label("Delete").on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.confirm_delete(window, cx);
@@ -1083,6 +1131,7 @@ impl CatalogueApp {
         match self.screen(cx) {
             Screen::Scan => self.scan.focus_handle(cx),
             Screen::Shelves => self.shelves.focus_handle(cx),
+            Screen::Locations => self.locations.focus_handle(cx),
             Screen::Collection if self.show_grid => self.grid.focus_handle(cx),
             Screen::Collection => self.table.focus_handle(cx),
         }
@@ -2757,7 +2806,7 @@ impl CatalogueApp {
         } else if !data.can_add() {
             "No library is open. The window says how to begin, or what went wrong."
         } else {
-            "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash. Scan, Shelves, Import and Backup are in the sidebar."
+            "This window shows your library. You can add, edit, rate and delete items, and restore deleted ones from Trash. Scan, Shelves, Locations, Import and Backup are in the sidebar."
         };
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
@@ -2972,6 +3021,7 @@ impl Render for CatalogueApp {
                                         Label::new(match screen {
                                             Screen::Scan => "Scan",
                                             Screen::Shelves => "Shelves",
+                                            Screen::Locations => "Locations",
                                             Screen::Collection => "Your collection",
                                         })
                                         .id("main-title")
@@ -3128,6 +3178,9 @@ impl Render for CatalogueApp {
                     })
                     .when(screen == Screen::Shelves, |main| {
                         main.child(div().flex_1().min_h_0().child(self.shelves.clone()))
+                    })
+                    .when(screen == Screen::Locations, |main| {
+                        main.child(div().flex_1().min_h_0().child(self.locations.clone()))
                     })
                     .when(is_collection && !first_run && failure.is_none(), |main| {
                         main.child(
@@ -6722,26 +6775,28 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_scan_left_for_the_shelves_is_looked_up_nowhere(cx: &mut TestAppContext) {
-        let tmp = imported_library();
-        let data = tmp.path().join("data");
-        let (handle, app) = scanning(cx, &data);
-        let asked = answer_lookups(cx, &app, one_release);
-        look_up_online(cx, handle);
-        // Enter reaches the screen when its update ends, so leaving is an update of its own.
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.input("4006381333931", cx);
-            window.press("enter", cx);
-        })
-        .unwrap();
-        turn(cx, handle, |window, cx| window.click("open-shelves", cx));
-        turn(cx, handle, |_, _| {});
-        assert!(asked.lock().unwrap().is_empty());
-        // Stayed for, it is.
-        turn(cx, handle, |window, cx| window.click("open-scan", cx));
-        scan(cx, handle, "4006381333948");
-        assert!(!asked.lock().unwrap().is_empty());
+    fn a_scan_left_for_another_screen_is_looked_up_nowhere(cx: &mut TestAppContext) {
+        for screen in ["open-shelves", "open-locations"] {
+            let tmp = imported_library();
+            let data = tmp.path().join("data");
+            let (handle, app) = scanning(cx, &data);
+            let asked = answer_lookups(cx, &app, one_release);
+            look_up_online(cx, handle);
+            // Enter reaches the screen when its update ends, so leaving is an update of its own.
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.input("4006381333931", cx);
+                window.press("enter", cx);
+            })
+            .unwrap();
+            turn(cx, handle, |window, cx| window.click(screen, cx));
+            turn(cx, handle, |_, _| {});
+            assert!(asked.lock().unwrap().is_empty());
+            // Stayed for, it is.
+            turn(cx, handle, |window, cx| window.click("open-scan", cx));
+            scan(cx, handle, "4006381333948");
+            assert!(!asked.lock().unwrap().is_empty());
+        }
     }
 
     #[gpui_kit::test]
@@ -7242,12 +7297,590 @@ mod tests {
         });
     }
 
+    /// The Locations screen of an imported library, whose film is in "Fixture Shelf A", in "Fixture
+    /// Living Room 🛋". There is an attic too, and a box with the book and the wishlist's series in it
+    /// on that shelf.
+    fn locations_screen(
+        cx: &mut TestAppContext,
+        data: &std::path::Path,
+    ) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
+        in_library(
+            data,
+            "INSERT INTO locations (id, parent_id, name, updated_at) VALUES
+             ('attic', NULL, 'Attic', 1), ('box', 'loc-shelf', 'Box', 1);
+             UPDATE media_items SET location_id = 'box' WHERE id IN ('med-book-1', 'med-tv-1')",
+        );
+        let (handle, app) = mount_source(cx, Source::Library(data.to_path_buf()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-locations", cx));
+        turn(cx, handle, |_, _| {});
+        (handle, app)
+    }
+
+    /// The places that a list shows, each with its label, and the chosen one in brackets.
+    fn places(window: &gpui_kit::Window, row: &'static str) -> Vec<String> {
+        (0..20usize)
+            .map_while(|ix| window.try_find((row, ix)))
+            .map(|row| {
+                let label = row.label().unwrap_or_default();
+                match row.selected() {
+                    Some(true) => format!("[{label}]"),
+                    _ => label.to_string(),
+                }
+            })
+            .collect()
+    }
+
+    /// The live places as they are stored, "name<parent's name", by name.
+    fn places_stored(data: &std::path::Path) -> String {
+        let sql = "SELECT coalesce(group_concat(said, '|'), '') FROM (
+                       SELECT l.name || coalesce('<' || p.name, '') AS said FROM locations l
+                       LEFT JOIN locations p ON p.id = l.parent_id
+                       WHERE l.deleted = 0 ORDER BY l.name)";
+        stored(data, sql).remove(0)
+    }
+
+    #[gpui_kit::test]
+    fn the_locations_screen_shows_the_tree(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = locations_screen(cx, &data);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "main-title"), "Locations");
+            assert!(window.try_find("search").is_none());
+            assert!(window.try_find("detail-panel").is_none());
+            assert_eq!(
+                places(window, "place"),
+                [
+                    "Attic, 0 items",
+                    "Fixture Living Room 🛋, 0 items",
+                    "Fixture Shelf A, in Fixture Living Room 🛋, 1 item",
+                    "Box, in Fixture Shelf A, 2 items",
+                ]
+            );
+            assert_eq!(window.find("places").focused(), Some(true));
+            // What needs a chosen place can't be pressed yet, so nothing opens.
+            for button in ["place-inside", "place-rename", "place-move", "place-delete"] {
+                window.click(button, cx);
+                window.render_frame(cx);
+                assert!(window.try_find("place-dialog-title").is_none(), "{button}");
+            }
+            window.press("end", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("place", 3usize)).selected(), Some(true));
+            window.press("up", cx);
+            window.press("up", cx);
+        });
+        // It is still chosen after a visit elsewhere.
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("place", 1usize)).selected(), Some(true));
+            window.click("filter-all", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "main-title"), "Your collection");
+            window.click("open-locations", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("place", 1usize)).selected(), Some(true));
+            window.click(("place", 0usize), cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find(("place", 0usize)).selected(), Some(true));
+        });
+        // It follows the library.
+        turn(cx, handle, |_, cx| {
+            app.update(cx, |app, cx| {
+                app.change(Change::Delete("med-book-1".into()), cx)
+            })
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                places(window, "place")[3],
+                "Box, in Fixture Shelf A, 1 item"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_place_is_made_renamed_moved_and_deleted(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = locations_screen(cx, &data);
+        let open = |cx: &mut TestAppContext, button: &'static str| {
+            turn(cx, handle, |window, cx| window.click(button, cx));
+            turn(cx, handle, |_, _| {});
+        };
+        let is_closed = |cx: &mut TestAppContext| {
+            cx.executor().advance_clock(SECOND);
+            turn(cx, handle, |window, _| {
+                assert!(window.try_find("place-dialog-title").is_none());
+                assert_eq!(window.find("places").focused(), Some(true));
+            });
+        };
+        open(cx, "make-place");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "place-dialog-title"), "New location");
+            assert_eq!(window.find("place-name").focused(), Some(true));
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            let said = Some("Enter a name for the location.");
+            assert_eq!(window.find("place-error").label(), said);
+            window.input(" Shed ", cx);
+            window.press("enter", cx);
+            window.press("enter", cx);
+        });
+        is_closed(cx);
+        assert_eq!(
+            places_stored(&data),
+            "Attic|Box<Fixture Shelf A|Fixture Living Room 🛋|Fixture Shelf A<Fixture Living Room 🛋|Shed"
+        );
+        // The new one is chosen, and another goes into it.
+        turn(cx, handle, |window, _| {
+            assert_eq!(places(window, "place").last().unwrap(), "[Shed, 0 items]");
+        });
+        open(cx, "place-inside");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                value(window, "place-dialog-title"),
+                "New location in “Shed”"
+            );
+            window.input("Drawer", cx);
+            window.click("place-save", cx);
+        });
+        is_closed(cx);
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                places(window, "place").last().unwrap(),
+                "[Drawer, in Shed, 0 items]"
+            );
+        });
+        open(cx, "place-rename");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "place-dialog-title"), "Rename location");
+            assert_eq!(value(window, "place-name"), "Drawer");
+            replace(window, "place-name", "Top drawer", cx);
+            window.press("enter", cx);
+        });
+        is_closed(cx);
+        // Into the box, by the keys. What it can't go into isn't offered: here, itself.
+        open(cx, "place-move");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "place-dialog-title"), "Move “Top drawer” to");
+            assert_eq!(
+                places(window, "choice"),
+                [
+                    "Top level",
+                    "Attic, 0 items",
+                    "Fixture Living Room 🛋, 0 items",
+                    "Fixture Shelf A, in Fixture Living Room 🛋, 1 item",
+                    "Box, in Fixture Shelf A, 2 items",
+                    "[Shed, 0 items]",
+                ]
+            );
+            assert_eq!(window.find("place-choices").focused(), Some(true));
+            window.press("up", cx);
+            window.press("enter", cx);
+        });
+        is_closed(cx);
+        assert_eq!(
+            places_stored(&data),
+            "Attic|Box<Fixture Shelf A|Fixture Living Room 🛋|Fixture Shelf A<Fixture Living Room 🛋|Shed|Top drawer<Box"
+        );
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                places(window, "place")[4],
+                "[Top drawer, in Box, 0 items]",
+                "it is still chosen"
+            );
+            // Nor is what is in it.
+            window.click(("place", 2usize), cx);
+        });
+        open(cx, "place-move");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                places(window, "choice"),
+                [
+                    "Top level",
+                    "Attic, 0 items",
+                    "[Fixture Living Room 🛋, 0 items]",
+                    "Shed, 0 items",
+                ]
+            );
+            window.click(("choice", 0usize), cx);
+            window.click("place-save", cx);
+        });
+        is_closed(cx);
+        // What is in it moves up, and its items are nowhere.
+        open(cx, "place-delete");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "place-dialog-title"), "Delete location?");
+            // Enter alone deletes nothing, because Cancel has the focus.
+            assert_eq!(window.find("place-cancel").focused(), Some(true));
+            window.press("enter", cx);
+        });
+        is_closed(cx);
+        assert!(places_stored(&data).contains("Fixture Shelf A"));
+        open(cx, "place-delete");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                value(window, "place-text"),
+                "“Fixture Shelf A” will be deleted. The location in it will move to the top level. The item in it will have no location, but it will not be deleted."
+            );
+            window.click("place-save", cx);
+        });
+        is_closed(cx);
+        assert_eq!(
+            places_stored(&data),
+            "Attic|Box|Fixture Living Room 🛋|Shed|Top drawer<Box"
+        );
+        let film = "SELECT location_id FROM media_items WHERE id = 'med-film-1'";
+        assert_eq!(stored(&data, film), ["NULL"]);
+        // The next one is chosen.
+        turn(cx, handle, |window, _| {
+            assert_eq!(
+                places(window, "place"),
+                [
+                    "Attic, 0 items",
+                    "Box, 2 items",
+                    "Top drawer, in Box, 0 items",
+                    "[Fixture Living Room 🛋, 0 items]",
+                    "Shed, 0 items",
+                ]
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_place_that_cannot_be_saved_says_so_in_its_dialog(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (log, _guard) = crate::logging::tests::capture();
+        let (handle, app) = locations_screen(cx, &data);
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+             BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+        );
+        let said = |window: &gpui_kit::Window| label(window, "place-error").unwrap();
+        for button in ["make-place", "place-rename", "place-move", "place-delete"] {
+            turn(cx, handle, |window, cx| {
+                window.click(("place", 0usize), cx);
+                window.render_frame(cx);
+                window.click(button, cx);
+            });
+            turn(cx, handle, |window, cx| {
+                match button {
+                    "make-place" => window.input("Secret den", cx),
+                    "place-rename" => replace(window, "place-name", "Secret den", cx),
+                    "place-move" => window.click(("choice", 1usize), cx),
+                    _ => {}
+                }
+                window.render_frame(cx);
+                window.click("place-save", cx);
+                // It stays while that is saved, so that there is somewhere to say if it fails.
+                window.press("escape", cx);
+                window.click("place-cancel", cx);
+            });
+            cx.executor().advance_clock(SECOND);
+            turn(cx, handle, |window, cx| {
+                let said = said(window);
+                assert!(
+                    said.starts_with("The location couldn't be saved: "),
+                    "{button}: {said}"
+                );
+                window.click("place-cancel", cx);
+            });
+            cx.executor().advance_clock(SECOND);
+            turn(cx, handle, |window, _| {
+                assert!(window.try_find("place-dialog-title").is_none(), "{button}");
+            });
+        }
+        assert!(places_stored(&data).starts_with("Attic|Box<"));
+        in_library(&data, "DROP TRIGGER fail_log");
+        // One that another program deleted or moved meanwhile.
+        turn(cx, handle, |window, cx| window.click("place-move", cx));
+        in_library(
+            &data,
+            "UPDATE locations SET parent_id = 'attic' WHERE id = 'loc-root'",
+        );
+        turn(cx, handle, |window, cx| {
+            window.click(("choice", 1usize), cx);
+            window.click("place-save", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(
+                said(window),
+                "A location can't go into itself or into one that is in it."
+            );
+            window.click("place-cancel", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| window.click("place-inside", cx));
+        in_library(&data, "UPDATE locations SET deleted = 1 WHERE id = 'attic'");
+        turn(cx, handle, |window, cx| {
+            window.input("Secret den", cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(said(window), "The location is no longer in your library.");
+        });
+        drop(app);
+        let log = log.text();
+        assert!(
+            log.contains("a location couldn't be saved change=rename location=attic"),
+            "{log}"
+        );
+        for name in ["Secret", "Attic", "Fixture"] {
+            assert!(!log.contains(name), "{name}: {log}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_library_without_locations_says_how_to_begin(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(&data, "UPDATE locations SET deleted = 1");
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| {
+            window.click("open-locations", cx);
+            window.render_frame(cx);
+            assert!(
+                window.try_find("places-empty").is_none(),
+                "it isn't read yet"
+            );
+        });
+        turn(cx, handle, |window, cx| {
+            let said = "No locations yet. Make one for a room, a shelf, a box or a slot.";
+            assert_eq!(value(window, "places-empty"), said);
+            window.click("filter-all", cx);
+        });
+        turn(cx, handle, |_, cx| select(&app, "med-book-1", cx));
+        turn(cx, handle, |window, cx| window.click("edit-location", cx));
+        turn(cx, handle, |window, _| {
+            assert_eq!(places(window, "choice"), ["[No location]"]);
+            let said = "You have no locations yet. Make one with Locations, in the sidebar.";
+            assert_eq!(value(window, "place-text"), said);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_item_is_put_in_a_place_and_taken_out(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        let where_it_is = "SELECT location_id FROM media_items WHERE id = 'med-book-1'";
+        turn(cx, handle, |_, cx| select(&app, "med-book-1", cx));
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("detail-Location").is_none());
+            tab_to(window, "edit-location", cx);
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "place-dialog-title"), "Location");
+            assert_eq!(
+                places(window, "choice"),
+                [
+                    "[No location]",
+                    "Fixture Living Room 🛋, 0 items",
+                    "Fixture Shelf A, in Fixture Living Room 🛋, 1 item",
+                ]
+            );
+            assert!(window.try_find("place-text").is_none());
+            window.press("end", cx);
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(stored(&data, where_it_is), ["loc-shelf"]);
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("place-dialog-title").is_none());
+            assert_eq!(
+                value(window, "detail-Location"),
+                "Fixture Living Room 🛋 › Fixture Shelf A"
+            );
+            // The focus is back where it was.
+            assert_eq!(window.find("edit-location").focused(), Some(true));
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find(("choice", 2usize)).selected(), Some(true));
+            window.click(("choice", 0usize), cx);
+            window.click("place-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        assert_eq!(stored(&data, where_it_is), ["NULL"]);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("detail-Location").is_none());
+        });
+        // One whose place was deleted has none chosen, and then there is nothing to save.
+        in_library(
+            &data,
+            "UPDATE media_items SET location_id = 'loc-old' WHERE id = 'med-book-1'",
+        );
+        turn(cx, handle, |window, cx| window.click("edit-location", cx));
+        turn(cx, handle, |window, cx| {
+            assert!(
+                places(window, "choice")
+                    .iter()
+                    .all(|row| !row.starts_with('['))
+            );
+            window.press("enter", cx);
+            window.click("place-save", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("place-dialog-title").is_some());
+            assert!(window.try_find("place-error").is_none());
+            window.press("down", cx);
+            window.press("enter", cx);
+        });
+        assert_eq!(stored(&data, where_it_is), ["NULL"]);
+    }
+
+    #[gpui_kit::test]
+    fn an_item_that_goes_meanwhile_is_put_nowhere_and_that_is_said(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |_, cx| select(&app, "med-book-1", cx));
+        turn(cx, handle, |window, cx| window.click("edit-location", cx));
+        in_library(
+            &data,
+            "UPDATE media_items SET deleted = 1 WHERE id = 'med-book-1'",
+        );
+        turn(cx, handle, |window, cx| {
+            window.press("end", cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, _| {
+            let said =
+                "The item couldn't be put there: it or the location is no longer in your library.";
+            assert_eq!(label(window, "place-error").unwrap(), said);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn locations_work_from_the_keyboard_in_a_small_window_at_large_text(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        // Forty places, each in the one before.
+        in_library(
+            &data,
+            "UPDATE locations SET deleted = 1;
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
+             INSERT INTO locations (id, parent_id, name, updated_at)
+             SELECT 'n' || i, CASE WHEN i > 1 THEN 'n' || (i - 1) END, 'Place ' || i, 1 FROM n",
+        );
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "open-locations", cx)
+        });
+        turn(cx, handle, |window, cx| window.press("space", cx));
+        turn(cx, handle, |window, cx| window.press("end", cx));
+        turn(cx, handle, |window, cx| {
+            let list = window.find("places").bounds();
+            let last = window.find(("place", 39usize));
+            assert_eq!(last.label(), Some("Place 40, in Place 39, 0 items"));
+            assert!(last.visible() && last.bounds().bottom() <= list.bottom());
+            assert!(
+                list.bottom() <= px(500.) && list.size.height >= px(80.),
+                "{list:?}"
+            );
+            // As deep as it is, there is room for its name.
+            let name = window.find(("place-label", 39usize)).bounds();
+            assert!(
+                name.size.width >= px(100.) && name.right() <= px(800.),
+                "{name:?}"
+            );
+            for button in [
+                "make-place",
+                "place-inside",
+                "place-rename",
+                "place-move",
+                "place-delete",
+            ] {
+                let button = window.find(button).bounds();
+                assert!(button.right() <= px(800.) && button.bottom() <= list.top());
+            }
+            window.press("pageup", cx);
+            window.press("home", cx);
+            window.press("pagedown", cx);
+            tab_to(window, "place-move", cx);
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, _| {
+            for button in ["place-cancel", "place-save"] {
+                let button = window.find(button);
+                assert!(button.visible() && button.bounds().bottom() <= px(500.));
+            }
+            assert!(window.find(("choice", 0usize)).bounds().bottom() <= px(500.));
+        });
+        turn(cx, handle, |window, cx| window.press("escape", cx));
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| tab_to(window, "filter-all", cx));
+        turn(cx, handle, |window, cx| window.press("space", cx));
+        turn(cx, handle, |_, cx| select(&app, "med-book-1", cx));
+        turn(cx, handle, |window, cx| tab_to(window, "edit-location", cx));
+        turn(cx, handle, |window, _| {
+            let button = window.find("edit-location");
+            assert!(button.visible() && button.bounds().right() <= px(800.));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn enter_while_composing_the_name_of_a_place_saves_nothing(cx: &mut TestAppContext) {
+        use gpui_kit::{ElementInputHandler, test::TestInput};
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = locations_screen(cx, &data);
+        let before = places_stored(&data);
+        turn(cx, handle, |window, cx| window.click("make-place", cx));
+        let field = cx.update(|cx| app.read(cx).locations.read(cx).name_field().unwrap());
+        turn(cx, handle, |window, cx| {
+            let bounds = window.find("place-name").bounds();
+            TestInput::new(ElementInputHandler::new(bounds, field.clone()), window)
+                .compose_text(None, "せん", None, cx);
+            window.press("enter", cx);
+        });
+        assert_eq!(places_stored(&data), before);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("place-name").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_keys_go_back_to_the_places(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = locations_screen(cx, &data);
+        turn(cx, handle, |_, cx| {
+            app.update(cx, |app, cx| {
+                app.table.update(cx, |table, cx| {
+                    table.delegate_mut().write_failure = Some("Made up".into());
+                    cx.notify();
+                })
+            })
+        });
+        turn(cx, handle, |window, cx| window.click("dismiss-error", cx));
+        turn(cx, handle, |window, _| {
+            assert_eq!(window.find("places").focused(), Some(true));
+        });
+    }
+
     #[gpui_kit::test]
     fn the_demo_has_no_shelves_screen(cx: &mut TestAppContext) {
         let handle = mount(cx);
         cx.run_until_parked();
         turn(cx, handle, |window, _| {
             assert!(window.try_find("open-shelves").is_none());
+            assert!(window.try_find("open-locations").is_none());
         });
     }
 
@@ -12360,7 +12993,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn no_cover_is_asked_for_behind_another_screen(cx: &mut TestAppContext) {
-        for screen in ["open-scan", "open-shelves"] {
+        for screen in ["open-scan", "open-shelves", "open-locations"] {
             let library = long_library();
             let data = with_covers(&library);
             let (handle, app) = mount_source(cx, Source::Library(data));
