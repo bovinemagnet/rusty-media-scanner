@@ -1,6 +1,6 @@
 # Implementation checkpoint
 
-Updated: 2026-12-27 (Phases 0 to 3 closed; Phase 4 in progress). **Read this first when resuming.**
+Updated: 2027-01-01 (Phases 0 to 3 closed; Phase 4 in progress). **Read this first when resuming.**
 
 ## Current goal
 
@@ -82,7 +82,7 @@ Implement the Flutter-to-Rust/GPUI port described in `docs/PRD.md` and `docs/IMP
    - **The first real requests were made (2026-12-26, branch `phase3/live-check`):** each service answered, and its answers were read. MusicBrainz was overloaded, so a service that asks for a short rest is now asked again. `crates/integrations/tests/live.rs` repeats this by hand.
    - **The owner decided (2026-12-26):** lookups stay off until turned on, with one switch; requests name only the app; UPCitemdb stays until a release; keys, TMDB, Discogs and Google Books move to Phase 5, so slices 5 and the rest of 6 are no longer in this phase.
    - **Not tried:** a real USB scanner, VoiceOver on the Scan screen, a lookup from the window with a real service, and a batch saved here and then opened in MyMediaScanner.
-9. Phase 4 (organisation, lending and interchange): the slices, what isn't copied from MyMediaScanner, and the owner's questions are in [record 0007](docs/decisions/0007-phase-4-organisation.md). On 2026-12-27 the owner decided four of the seven; questions 3, 4 and 7 are still open, and block slices 10, 8 and 9. Built: slice 1 (the detail panel shows it all), slice 2 (tags, and the filter by tag, merged on 2026-12-31) and slice 3 (an item's shelves, merged on 2026-12-31; the Shelves screen, on branch `phase4/shelves-screen`, 2027-01-01). **Next: slice 4, locations.** **Still to be measured:** N02 to N05 with tags (`measure.py`; first `--only search`, because its tag jobs have never run in a window). It needs a quiet computer and an unlocked screen.
+9. Phase 4 (organisation, lending and interchange): the slices, what isn't copied from MyMediaScanner, and the owner's questions are in [record 0007](docs/decisions/0007-phase-4-organisation.md). On 2026-12-27 the owner decided four of the seven; questions 3, 4 and 7 are still open, and block slices 10, 8 and 9. Built: slice 1 (the detail panel shows it all), slice 2 (tags, and the filter by tag, merged on 2026-12-31), slice 3 (an item's shelves and the Shelves screen, merged on 2026-12-31) and slice 4 (locations, on branch `phase4/locations`, 2027-01-01). **Next: slice 5, series.** **Still to be measured:** N02 to N05 with tags (`measure.py`; first `--only search`, because its tag jobs have never run in a window). It needs a quiet computer and an unlocked screen.
    - **Slice 1 (see it) is built (2026-12-27, branch `phase4/see-it`):** the detail panel shows an item's tags, shelves, location, series, purchase, progress and loans, read only.
 
 ## Phase 0 exit checklist (closed 2026-12-19)

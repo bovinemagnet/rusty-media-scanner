@@ -7365,6 +7365,7 @@ mod tests {
             assert_eq!(window.find("places").focused(), Some(true));
             // What needs a chosen place can't be pressed yet, so nothing opens.
             for button in ["place-inside", "place-rename", "place-move", "place-delete"] {
+                assert_eq!(window.find(button).disabled(), Some(true), "{button}");
                 window.click(button, cx);
                 window.render_frame(cx);
                 assert!(window.try_find("place-dialog-title").is_none(), "{button}");
