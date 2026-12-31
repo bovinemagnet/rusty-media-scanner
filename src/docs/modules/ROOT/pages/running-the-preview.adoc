@@ -327,6 +327,9 @@ To move it, use any of these:
 The order is saved at once.
 A drag does not scroll the list, so use the keys to move an item a long way.
 If a move cannot be saved, the screen says so and shows the shelf's stored order again.
+If you have left the screen by then, the window shows the message instead.
+Quitting or closing the window waits until the moves you see are saved.
+If one fails as you quit, the window stays open to say so, and quitting again quits.
 
 "Take off" takes the item off the shelf.
 "Show in collection" clears the search and the filters, and selects the item in the collection.

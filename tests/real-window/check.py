@@ -394,6 +394,15 @@ SHELF_AGAIN_STEPS = [
     ("find id:main-title", {"value": "Your collection"}),
     ("find id:detail-title", {"value": "Fixture Film 千と千尋 Café"}),
     ("find id:detail-Shelves", {"value": "Fixture Shelf ✨, Hall"}),
+    ("click id:open-shelves", None),
+    ("wait 600", None),
+    ("click id:toggle-theme", None),
+    ("wait 300", None),
+    ("click label:Light", None),
+    ("wait 300", None),
+    ("click id:shelf-item-1", None),
+    ("wait 300", None),
+    ("screenshot {shots}/shelves-light.png", None),
     ("quit", None),
 ]
 
@@ -921,9 +930,47 @@ def check_shelves():
             failures.append(f"the shelf is stored as {stored}")
         if attic != [(1, "insert,update,delete")]:
             failures.append(f"the deleted shelf is stored as {attic}")
+        third, late = check_quitting_while_moving(data)
         text = (data / "logs" / "rusty-media-scanner.log").read_text()
         failures += [f"the log holds {name!r}" for name in ("Hall", "Attic", "Fixture", "By the door") if name in text]
-        return first + second, failures + more
+        return first + second + third, failures + more + late
+
+
+def check_quitting_while_moving(data):
+    """Moves an item three times and quits with the keys at once. The library is locked by another
+    program for a second meanwhile, so none of the moves is saved yet when the app is told to quit."""
+    steps = ["wait 1500", "click id:open-shelves", "wait 600", "click id:shelf-hall", "wait 600", "click id:shelf-item-0", "wait 300"]
+    app = subprocess.Popen([str(ROOT / "target/debug/rusty-media-scanner"), "--data-dir", str(data)], text=True,
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           env=dict(os.environ, GPUI_KIT_DRIVER="stdin"))
+    db = sqlite3.connect(data / "library.sqlite", isolation_level=None)
+    failures = []
+    try:
+        app.stdin.write("".join(step + "\n" for step in steps))
+        app.stdin.flush()
+        for step in steps:
+            if not json.loads(app.stdout.readline()).get("ok"):
+                failures.append(f"{step} failed before quitting")
+        # Not IMMEDIATE: then a move could be read, and SQLite would refuse to write it without waiting.
+        db.execute("BEGIN EXCLUSIVE")
+        app.stdin.write("key alt-down\nkey alt-down\nkey alt-down\nkey secondary-q\n")
+        app.stdin.flush()
+        time.sleep(1)
+        if app.poll() is not None:
+            failures.append("the app quit before the moves were saved")
+        db.execute("ROLLBACK")
+        if app.wait(timeout=30) != 0:
+            failures.append(f"Quit ended the app with {app.returncode}")
+    except (subprocess.TimeoutExpired, ValueError) as error:
+        failures.append(f"quitting while moving: {error}")
+    finally:
+        app.kill()
+        app.wait()
+    stored = [row[0] for row in db.execute("SELECT media_item_id FROM shelf_items WHERE shelf_id = 'hall' AND deleted = 0 ORDER BY position")]
+    db.close()
+    if stored != ["med-film-1", "med-game-1", "med-book-1", "med-tv-1"]:
+        failures.append(f"after quitting at once the shelf is stored as {stored}")
+    return len(steps) + 4, failures
 
 
 def check_first_run():

@@ -152,11 +152,11 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 - **Items on the wishlist are shown,** as in MyMediaScanner, and marked as such here. They can't be shown in the collection, which leaves the wishlist out.
 - **Renaming changes only the name,** as there. A description can't be changed later in either app.
 
-**Shown by** seven storage tests, fifteen window tests and the real window, with a restart in between. Of 39 deliberate faults, 30 were caught at first. The others led to more tests, which catch them all, and to one correction: Cancel closed the dialog of a new shelf while it was being saved, and a failure then had nowhere to be shown. A review found two more faults, which are corrected and tested: quitting could lose moves that were shown but not saved yet, and a move that failed after the screen was left was never mentioned.
+**Shown by** seven storage tests, fifteen window tests and the real window, with a restart in between and a run that quits while the library is locked and three moves wait. Of 39 deliberate faults, 30 were caught at first. The others led to more tests, which catch them all, and to one correction: Cancel closed the dialog of a new shelf while it was being saved, and a failure then had nowhere to be shown. A review found two more faults, which are corrected and tested: quitting could lose moves that were shown but not saved yet, and a move that failed after the screen was left was never mentioned. Ten more faults were tried on that and on where the screens are told apart; three got past at first, and are caught now.
 
 **Speed,** without a window, on a shelf of 10,000 items: reading it takes about 5 ms, moving an item by one place 7 ms, and from one end to the other 87 ms, all in the background.
 
-**Not there:** a drag doesn't scroll the list, so a long way needs the keys. MyMediaScanner's does.
+**Not there:** quitting doesn't wait for a shelf that is being made or renamed, as it doesn't for the other forms. A drag doesn't scroll the list, so a long way needs the keys. MyMediaScanner's does.
 
 **Not tried:** VoiceOver on the screen; a shelf with thousands of items in the window; a shelf changed here and then opened in MyMediaScanner.
 

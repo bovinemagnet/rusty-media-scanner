@@ -6787,11 +6787,13 @@ mod tests {
             turn(cx, handle, |window, cx| {
                 let said = label(window, "write-error").unwrap();
                 assert!(said.starts_with("The shelf couldn't be saved: "), "{said}");
-                window.click("dismiss-error", cx);
                 window.click("open-shelves", cx);
+                window.render_frame(cx);
+                window.click("dismiss-error", cx);
             });
             // It was said, so it isn't said again.
             turn(cx, handle, |window, _| {
+                assert_eq!(window.find("shelf-items").focused(), Some(true));
                 assert!(window.try_find("shelves-failed").is_none());
                 assert!(
                     on_screen(window)
@@ -6879,6 +6881,7 @@ mod tests {
         turn(cx, handle, |window, _| {
             assert_eq!(on_screen(window), "[book] tv game film");
             assert!(window.try_find("shelves-failed").is_some());
+            assert!(window.try_find("write-error").is_none(), "said once");
         });
         assert_eq!(hall_stored(&data), "0book-1 1tv-1 2game-1 3film-1");
         in_library(&data, "DROP TRIGGER fail_film");
@@ -12356,44 +12359,40 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn no_cover_is_asked_for_behind_the_scan_screen(cx: &mut TestAppContext) {
-        let library = long_library();
-        let data = with_covers(&library);
-        let (handle, app) = mount_source(cx, Source::Library(data));
-        let asked = answer(cx, &app, |_| Ok(a_cover()));
-        cx.run_until_parked();
-        turn(cx, handle, |window, cx| {
-            window.click("view-grid", cx);
-            window.render_frame(cx);
-            window.click(("card", 0usize), cx);
-            window.render_frame(cx);
-            window.click("open-scan", cx);
-        });
-        turn(cx, handle, |_, cx| {
-            app.update(cx, |app, cx| app.show_covers(true, cx));
-        });
-        turn(cx, handle, |_, _| {});
-        assert_eq!(asked_now(&asked), [""; 0]);
-        turn(cx, handle, |window, cx| window.click("open-shelves", cx));
-        turn(cx, handle, |_, _| {});
-        assert_eq!(asked_now(&asked), [""; 0], "nor behind the shelves");
-        turn(cx, handle, |window, cx| window.click("open-scan", cx));
-        // Nor those the grid had begun to ask for, but for the ones under way.
-        turn(cx, handle, |window, cx| {
-            app.update(cx, |app, cx| {
-                app.open_collection(window, cx);
+    fn no_cover_is_asked_for_behind_another_screen(cx: &mut TestAppContext) {
+        for screen in ["open-scan", "open-shelves"] {
+            let library = long_library();
+            let data = with_covers(&library);
+            let (handle, app) = mount_source(cx, Source::Library(data));
+            let asked = answer(cx, &app, |_| Ok(a_cover()));
+            cx.run_until_parked();
+            turn(cx, handle, |window, cx| {
+                window.click("view-grid", cx);
+                window.render_frame(cx);
+                window.click(("card", 0usize), cx);
+                window.render_frame(cx);
+                window.click(screen, cx);
             });
-            window.render_frame(cx);
-            app.update(cx, |app, cx| app.open_scan(window, cx));
-            window.render_frame(cx);
-        });
-        let begun = asked_now(&asked).len();
-        assert!(begun <= 4, "{begun}");
-        turn(cx, handle, |window, cx| {
-            app.update(cx, |app, cx| app.open_collection(window, cx));
-        });
-        turn(cx, handle, |_, _| {});
-        assert!(asked_now(&asked).len() > 4, "there were more to ask for");
+            turn(cx, handle, |_, cx| {
+                app.update(cx, |app, cx| app.show_covers(true, cx));
+            });
+            turn(cx, handle, |_, _| {});
+            assert_eq!(asked_now(&asked), [""; 0], "{screen}");
+            // Nor those the grid had begun to ask for, but for the ones under way.
+            turn(cx, handle, |window, cx| {
+                app.update(cx, |app, cx| app.open_collection(window, cx));
+                window.render_frame(cx);
+                window.click(screen, cx);
+                window.render_frame(cx);
+            });
+            let begun = asked_now(&asked).len();
+            assert!(begun <= 4, "{screen}: {begun}");
+            turn(cx, handle, |window, cx| {
+                app.update(cx, |app, cx| app.open_collection(window, cx));
+            });
+            turn(cx, handle, |_, _| {});
+            assert!(asked_now(&asked).len() > 4, "there were more to ask for");
+        }
     }
 
     #[gpui_kit::test]
