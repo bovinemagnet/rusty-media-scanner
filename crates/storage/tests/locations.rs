@@ -180,7 +180,7 @@ fn a_place_is_made_renamed_and_moved_and_each_change_is_logged_as_mymediascanner
     let of = |operation: &str| format!("location {id} {operation}");
     assert_eq!(log(&conn), [of("insert"), of("update"), of("update")]);
     // What is as it was wished already is neither written nor logged, nor is what has gone.
-    assert!(!locations::rename(&mut conn, &id, "Box 4", NOW).unwrap());
+    assert!(locations::rename(&mut conn, &id, "Box 4", NOW).unwrap());
     assert!(!locations::rename(&mut conn, "loc-old", "Shed", NOW).unwrap());
     assert_eq!(
         locations::move_to(&mut conn, &id, None, NOW).unwrap(),

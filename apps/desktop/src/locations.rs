@@ -251,7 +251,7 @@ enum What {
     Put(String),
 }
 
-/// The dialog that is open.
+/// The dialog that is open, or was the last.
 struct Ask {
     what: What,
     title: SharedString,
@@ -599,7 +599,7 @@ impl LocationsScreen {
             let _ = this.update_in(cx, |this, window, cx| {
                 match saved {
                     Ok(made) => {
-                        this.ask = None;
+                        // `ask` stays, saving, or the dialog would be empty while it fades out.
                         window.close_dialog(cx);
                         if made.is_some() {
                             // It is in the tree once that is read.

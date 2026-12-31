@@ -153,22 +153,27 @@ pub fn make(
     Ok(made.then_some(id))
 }
 
-/// Returns false (and logs nothing) if the place has that name already, or is gone.
+/// Nothing is written or logged if the place has that name already. Returns false if it is gone.
 pub fn rename(
     conn: &mut Connection,
     location: &str,
     name: &str,
     now_ms: i64,
 ) -> rusqlite::Result<bool> {
-    logged_change(
-        conn,
+    let tx = conn.transaction()?;
+    change_in(
+        &tx,
         "UPDATE locations SET name = ?2, updated_at = ?3 WHERE id = ?1 AND deleted = 0 AND name <> ?2",
         params![location, name.trim(), now_ms],
         Entity::Location,
         location,
         Operation::Update,
         now_ms,
-    )
+    )?;
+    let is_there = "SELECT EXISTS (SELECT 1 FROM locations WHERE id = ?1 AND deleted = 0)";
+    let is_there = tx.query_row(is_there, [location], |r| r.get(0))?;
+    tx.commit()?;
+    Ok(is_there)
 }
 
 /// Puts a place, with all that is in it, into `parent` or at the top. Nothing is written or logged if

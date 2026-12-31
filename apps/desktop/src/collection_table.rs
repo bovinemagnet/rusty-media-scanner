@@ -1145,8 +1145,8 @@ impl CollectionRows {
                         made.map(Some).ok_or(gone)
                     }
                     LocationChange::Rename { location, name } => {
-                        locations::rename(conn, &location, &name, now)?;
-                        Ok(None)
+                        let is_there = locations::rename(conn, &location, &name, now)?;
+                        is_there.then_some(None).ok_or(gone)
                     }
                     LocationChange::Move { location, parent } => {
                         match locations::move_to(conn, &location, parent.as_deref(), now)? {

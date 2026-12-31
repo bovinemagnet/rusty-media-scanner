@@ -174,7 +174,7 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 - **A dialog stays until its change is saved,** and shows there why it wasn't. Nothing is shown before it is saved, so no queue is needed as for shelves.
 - **The sidebar's buttons are closer together,** because a third screen pushed "Game" out of view at 1024 × 700.
 
-**Shown by** ten storage tests, ten window tests, one of the question's words and the real window, with a restart in between. Of 39 deliberate faults, 38 were caught at first. The other left the buttons enabled with no place chosen; the test now checks that too.
+**Shown by** ten storage tests, ten window tests, one of the question's words and the real window, with a restart in between. Of 39 deliberate faults, 38 were caught at first. The other left the buttons enabled with no place chosen; the test now checks that too. A review found two more, both corrected: renaming a place that was gone said nothing, and a dialog was an empty box while it faded out. The tests can't see a dialog that is closing, so the second was only compared in screenshots of the real window.
 
 **Speed,** without a window, with 2,001 places and 100,000 items: reading the tree takes about 29 ms, putting an item in a place 1 ms, moving a place 26 ms, and deleting one with 9,999 items 0.9 s, all in the background.
 

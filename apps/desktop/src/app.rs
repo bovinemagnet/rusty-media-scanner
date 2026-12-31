@@ -7587,6 +7587,7 @@ mod tests {
                 // It stays while that is saved, so that there is somewhere to say if it fails.
                 window.press("escape", cx);
                 window.click("place-cancel", cx);
+                window.click("close", cx);
             });
             cx.executor().advance_clock(SECOND);
             turn(cx, handle, |window, cx| {
@@ -7626,6 +7627,16 @@ mod tests {
         in_library(&data, "UPDATE locations SET deleted = 1 WHERE id = 'attic'");
         turn(cx, handle, |window, cx| {
             window.input("Secret den", cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(said(window), "The location is no longer in your library.");
+            window.click("close", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| window.click("place-rename", cx));
+        turn(cx, handle, |window, cx| {
+            replace(window, "place-name", "Secret den", cx);
             window.press("enter", cx);
         });
         turn(cx, handle, |window, _| {
@@ -7887,8 +7898,13 @@ mod tests {
             })
         });
         turn(cx, handle, |window, cx| window.click("dismiss-error", cx));
-        turn(cx, handle, |window, _| {
+        turn(cx, handle, |window, cx| {
             assert_eq!(window.find("places").focused(), Some(true));
+            window.press("secondary-f", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(value(window, "main-title"), "Your collection");
+            assert_eq!(window.find("search").focused(), Some(true));
         });
     }
 
