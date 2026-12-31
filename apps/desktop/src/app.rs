@@ -6357,6 +6357,34 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_shelf_that_fails_wipes_no_next_name_and_its_error_goes_with_the_next(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_hall BEFORE INSERT ON shelves
+             WHEN NEW.name = 'Hall' BEGIN SELECT RAISE(ABORT, 'broken'); END;",
+        );
+        let (handle, _) = shelves_of_the_book(cx, &data);
+        turn(cx, handle, |window, cx| {
+            window.input("Hall", cx);
+            window.press("enter", cx);
+            window.input("Attic", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("shelves-error").is_some());
+            assert_eq!(value(window, "new-shelf"), "Attic");
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("shelves-error").is_none());
+        });
+        assert_eq!(shelves_stored(&data), "Attic 0");
+    }
+
+    #[gpui_kit::test]
     fn enter_while_composing_makes_no_shelf(cx: &mut TestAppContext) {
         use gpui_kit::{ElementInputHandler, test::TestInput};
         let tmp = imported_library();

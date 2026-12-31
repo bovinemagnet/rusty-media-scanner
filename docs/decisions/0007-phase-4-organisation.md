@@ -135,7 +135,7 @@ The detail panel shows an item's tags, shelves, location, series, purchase, prog
 - **Two shelves may have the same name,** as in MyMediaScanner: the database doesn't refuse it, and "Top" may be in two rooms.
 - The list shows no shelves, so after a change only the details are read again, not the library.
 
-**Shown by** four storage tests, five window tests and the real window.
+**Shown by** four storage tests, six window tests and the real window. Of 25 deliberate faults, 23 were caught at first; the other two showed one gap in the tests, which is closed.
 
 **Still to come,** in its own pull request: the Shelves screen, with a shelf's items in order, moving them by keys and by dragging, and creating, renaming and deleting. MyMediaScanner marks every item of a shelf as removed when one is moved, and brings back those it lists. Items in the trash must not be lost that way here.
 
