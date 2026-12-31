@@ -19,6 +19,7 @@ mod organised;
 mod remembered;
 mod scan;
 mod shelves;
+mod shelves_screen;
 mod tags;
 
 /// What to show: `--demo` the labelled demo, `--data-dir DIR` the library in that folder, and

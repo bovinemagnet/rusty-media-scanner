@@ -23,7 +23,7 @@ use scanner_domain::catalogue::{
 use scanner_domain::lookup::{self, Found};
 use scanner_storage::batches::{Past, Saving};
 use scanner_storage::media_items::Missing;
-use scanner_storage::shelves::{self, Shelf};
+use scanner_storage::shelves::{self, OnShelf, Shelf};
 use scanner_storage::tags::{self, Renamed, Tag};
 use scanner_storage::{
     BackupOptions, BarcodeMatch, Cancel, DataDir, Database, ItemDetails, ItemMetadata,
@@ -128,8 +128,24 @@ impl TagChange {
     }
 }
 
-/// A change to an item's shelves. Shelves and items are named by their IDs.
+/// A change to the shelves. Shelves and items are named by their IDs.
 pub enum ShelfChange {
+    /// Makes an empty shelf.
+    Make {
+        name: String,
+        description: String,
+    },
+    Rename {
+        shelf: String,
+        name: String,
+    },
+    Delete(String),
+    /// Moves an item to before another, or to the end.
+    Move {
+        shelf: String,
+        item: String,
+        before: Option<String>,
+    },
     /// Makes a shelf and puts the item on it.
     Create {
         name: String,
@@ -147,14 +163,22 @@ pub enum ShelfChange {
 
 impl ShelfChange {
     /// What it does, to which shelf and which item, for the log. Never a name.
-    fn said(&self) -> (&'static str, Option<String>, String) {
+    fn said(&self) -> (&'static str, Option<String>, Option<String>) {
+        let some = |id: &String| Some(id.clone());
         match self {
-            ShelfChange::Create { item, .. } => ("create", None, item.clone()),
-            ShelfChange::Put { shelf, item } => ("put", Some(shelf.clone()), item.clone()),
-            ShelfChange::TakeOff { shelf, item } => ("take off", Some(shelf.clone()), item.clone()),
+            ShelfChange::Make { .. } => ("make", None, None),
+            ShelfChange::Rename { shelf, .. } => ("rename", some(shelf), None),
+            ShelfChange::Delete(shelf) => ("delete", some(shelf), None),
+            ShelfChange::Move { shelf, item, .. } => ("move", some(shelf), some(item)),
+            ShelfChange::Create { item, .. } => ("create", None, some(item)),
+            ShelfChange::Put { shelf, item } => ("put", some(shelf), some(item)),
+            ShelfChange::TakeOff { shelf, item } => ("take off", some(shelf), some(item)),
         }
     }
 }
+
+/// Every shelf, and the ID and the items of the open one, if there is any.
+pub type Shelved = (Vec<Shelf>, Option<(String, Vec<OnShelf>)>);
 
 const GONE: &str = "it is no longer in your library.";
 
@@ -920,55 +944,109 @@ impl CollectionRows {
         })
     }
 
-    /// Changes an item's shelves in the background. The list shows none, so only the details are read
-    /// again. The error is for the user.
+    /// Every shelf, and the ID and the items of the one that is wanted, or of the first if that is gone.
+    pub fn shelves_and_items(
+        &self,
+        wanted: Option<String>,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Result<Shelved, String>> {
+        let Some(database) = self.database.clone() else {
+            return Task::ready(Ok((Vec::new(), None)));
+        };
+        cx.background_executor().spawn(async move {
+            let read = database.call(move |conn| -> Result<Shelved, StorageError> {
+                let shelves = shelves::list(conn, "")?;
+                let open = (shelves
+                    .iter()
+                    .find(|shelf| wanted.as_ref() == Some(&shelf.id)))
+                .or(shelves.first())
+                .map(|shelf| shelf.id.clone());
+                let contents = match open {
+                    Some(id) => Some((id.clone(), shelves::contents(conn, &id)?)),
+                    None => None,
+                };
+                Ok((shelves, contents))
+            });
+            read.map_err(|e| {
+                tracing::error!(error = %e.for_log(), "the shelves couldn't be read");
+                format!("The shelves couldn't be read: {e}")
+            })
+        })
+    }
+
+    /// Changes the shelves in the background, and answers with the ID of a shelf that was made. The
+    /// list shows none, so only the details are read again, and after a move not even those. The error
+    /// is for the user.
     pub fn change_shelf(
         &mut self,
         change: ShelfChange,
         cx: &mut Context<TableState<Self>>,
-    ) -> Task<Result<(), String>> {
+    ) -> Task<Result<Option<String>, String>> {
         let Some(database) = self.database.clone() else {
             return Task::ready(Err("No library is open.".into()));
         };
         let now = Timestamp::now().as_millisecond();
+        let is_move = matches!(change, ShelfChange::Move { .. });
         let work = cx.background_executor().spawn(async move {
             let (what, shelf, item) = change.said();
             let shelf = shelf.map(tracing::field::display);
-            // What is as it was wished already is no failure.
-            let saved = database.call(move |conn| -> Result<bool, StorageError> {
-                Ok(match change {
+            let item = item.map(tracing::field::display);
+            // What is as it was wished already is no failure. `Err` is what has gone.
+            type Saved = Result<Option<String>, String>;
+            let saved = database.call(move |conn| -> Result<Saved, StorageError> {
+                match change {
+                    ShelfChange::Make { name, description } => {
+                        return Ok(Ok(Some(shelves::make(conn, &name, &description, now)?)));
+                    }
                     ShelfChange::Create { name, item } => {
-                        shelves::create(conn, &name, &item, now)?.is_some()
+                        let made = shelves::create(conn, &name, &item, now)?;
+                        let gone = || format!("The item couldn't be put on the shelf: {GONE}");
+                        return Ok(made.map(Some).ok_or_else(gone));
+                    }
+                    ShelfChange::Move {
+                        shelf,
+                        item,
+                        before,
+                    } => {
+                        if !shelves::move_to(conn, &shelf, &item, before.as_deref(), now)? {
+                            let gone = "The item couldn't be moved: the shelf has changed.";
+                            return Ok(Err(gone.into()));
+                        }
+                    }
+                    ShelfChange::Rename { shelf, name } => {
+                        shelves::rename(conn, &shelf, &name, now)?;
+                    }
+                    ShelfChange::Delete(shelf) => {
+                        shelves::delete(conn, &shelf, now)?;
                     }
                     ShelfChange::Put { shelf, item } => {
                         shelves::put(conn, &shelf, &item, now)?;
-                        true
                     }
                     ShelfChange::TakeOff { shelf, item } => {
                         shelves::take_off(conn, &shelf, &item, now)?;
-                        true
                     }
-                })
+                }
+                Ok(Ok(None))
             });
             match saved {
-                Ok(true) => {
-                    tracing::info!(change = %what, shelf, %item, "a shelf was saved");
-                    Ok(())
+                Ok(Ok(made)) => {
+                    tracing::info!(change = %what, shelf, item, "a shelf was saved");
+                    Ok(made)
                 }
-                Ok(false) => {
-                    tracing::warn!(change = %what, shelf, %item, "a shelf wasn't saved");
-                    Err(format!("The item couldn't be put on the shelf: {GONE}"))
+                Ok(Err(gone)) => {
+                    tracing::warn!(change = %what, shelf, item, "a shelf wasn't saved");
+                    Err(gone)
                 }
                 Err(e) => {
                     let error = e.for_log();
-                    tracing::error!(change = %what, shelf, %item, %error, "a shelf couldn't be saved");
+                    tracing::error!(change = %what, shelf, item, %error, "a shelf couldn't be saved");
                     Err(format!("The shelf couldn't be saved: {e}"))
                 }
             }
         });
         cx.spawn(async move |this, cx| {
             let saved = work.await;
-            if saved.is_ok() {
+            if saved.is_ok() && !is_move {
                 let _ = this.update(cx, |table, cx| {
                     table.delegate_mut().shelf_changes += 1;
                     cx.notify();

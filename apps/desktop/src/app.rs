@@ -10,6 +10,7 @@ use crate::{
     remembered::{Brightness, Remembered},
     scan::{self, Scan, Scanned, TurnedLookups},
     shelves::ItemShelves,
+    shelves_screen::{self, ShelvesScreen, ShowItem},
     tags::Tags,
 };
 #[cfg(feature = "measure")]
@@ -91,7 +92,8 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
     let grid = collection_grid::CONTEXT;
     let form_input = format!("{} > Input", item_form::CONTEXT);
     let form_input = form_input.as_str();
-    let bindings: [(&str, Box<dyn Action>, &str); 19] = [
+    let shelf = shelves_screen::CONTEXT;
+    let bindings: [(&str, Box<dyn Action>, &str); 27] = [
         ("secondary-f", Box::new(FocusSearch), "CatalogueApp"),
         ("f1", Box::new(ShowHelp), "CatalogueApp"),
         ("down", Box::new(MoveToResults), "CatalogueApp > Input"),
@@ -114,6 +116,14 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
         ("home", Box::new(keys::SelectFirst), grid),
         ("end", Box::new(keys::SelectLast), grid),
         ("escape", Box::new(keys::Cancel), grid),
+        ("up", Box::new(keys::SelectUp), shelf),
+        ("down", Box::new(keys::SelectDown), shelf),
+        ("pageup", Box::new(keys::SelectPageUp), shelf),
+        ("pagedown", Box::new(keys::SelectPageDown), shelf),
+        ("home", Box::new(keys::SelectFirst), shelf),
+        ("end", Box::new(keys::SelectLast), shelf),
+        ("alt-up", Box::new(shelves_screen::MoveUp), shelf),
+        ("alt-down", Box::new(shelves_screen::MoveDown), shelf),
     ];
     let bindings: Vec<_> = bindings
         .into_iter()
@@ -168,8 +178,10 @@ pub struct CatalogueApp {
     show_grid: bool,
     /// The Scan screen, kept from one visit to the next.
     scan: Entity<Scan>,
-    /// The Scan screen is asked for in place of the collection; see `is_scanning`.
-    scanning: bool,
+    /// The Shelves screen, kept from one visit to the next.
+    shelves: Entity<ShelvesScreen>,
+    /// The screen that is asked for; see `screen`.
+    asked: Screen,
     /// The covers of the items on screen, shared by the grid and the detail panel.
     covers: Entity<Covers>,
     demo_cover: Arc<Image>,
@@ -237,6 +249,14 @@ fn duplicate_question(duplicate: &Duplicate) -> impl IntoElement + use<> {
                         .child(Label::new(item))
                 }),
         )
+}
+
+/// What is beside the sidebar.
+#[derive(Clone, Copy, PartialEq)]
+enum Screen {
+    Collection,
+    Scan,
+    Shelves,
 }
 
 impl CatalogueApp {
@@ -309,6 +329,11 @@ impl CatalogueApp {
             app.clear_write_failure(cx);
             app.open_form(None, Some(event.clone()), window, cx);
         });
+        let shelves = cx.new(|cx| ShelvesScreen::new(table.clone(), cx));
+        let shelf_events =
+            cx.subscribe_in(&shelves, window, |app, _, show: &ShowItem, window, cx| {
+                app.show_item(show.0.clone(), window, cx)
+            });
         let search_events = cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().to_string();
@@ -358,6 +383,9 @@ impl CatalogueApp {
                     .update(cx, |remembered, cx| remembered.library_opened(cx));
             }
             app.follow_selection(window, cx);
+            if app.screen(cx) == Screen::Shelves {
+                app.shelves.update(cx, |shelves, cx| shelves.follow(cx));
+            }
             cx.notify();
         });
         let (this, handle) = (cx.weak_entity(), window.window_handle());
@@ -399,7 +427,8 @@ impl CatalogueApp {
             grid,
             show_grid,
             scan,
-            scanning: false,
+            shelves,
+            asked: Screen::Collection,
             covers,
             demo_cover: Arc::new(Image::from_bytes(
                 ImageFormat::Svg,
@@ -427,6 +456,7 @@ impl CatalogueApp {
             detail_width,
             _subscriptions: vec![
                 scan_events,
+                shelf_events,
                 batch_stored,
                 lookups_turned,
                 appearance,
@@ -460,10 +490,10 @@ impl CatalogueApp {
             address,
             height: (PANEL_COVER * window.scale_factor()) as u32,
         });
-        let scanning = self.is_scanning(cx);
-        let panel = panel.filter(|_| !scanning);
+        let is_collection = self.screen(cx) == Screen::Collection;
+        let panel = panel.filter(|_| is_collection);
         let no_cards =
-            scanning || !self.show_grid || self.table.read(cx).delegate().rows.is_empty();
+            !is_collection || !self.show_grid || self.table.read(cx).delegate().rows.is_empty();
         self.covers.update(cx, |covers, cx| {
             covers.want(Viewer::Panel, panel.into_iter().collect(), cx);
             if no_cards {
@@ -548,36 +578,67 @@ impl CatalogueApp {
         });
     }
 
-    /// Whether the Scan screen is in the collection's place. Only an open library has one.
-    fn is_scanning(&self, cx: &gpui_kit::App) -> bool {
-        self.scanning && self.can_scan(cx)
+    /// The screen that is shown. Only an open library has another than the collection.
+    fn screen(&self, cx: &gpui_kit::App) -> Screen {
+        if self.has_library(cx) {
+            self.asked
+        } else {
+            Screen::Collection
+        }
     }
 
-    fn can_scan(&self, cx: &gpui_kit::App) -> bool {
+    fn is_scanning(&self, cx: &gpui_kit::App) -> bool {
+        self.screen(cx) == Screen::Scan
+    }
+
+    fn has_library(&self, cx: &gpui_kit::App) -> bool {
         let data = self.table.read(cx).delegate();
         data.can_add() && !data.source.is_demo()
     }
 
     fn open_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.scanning = true;
+        self.asked = Screen::Scan;
         // An edit still being read would open over the field.
         self.opening = None;
         self.scan.update(cx, |scan, cx| scan.start(window, cx));
         cx.notify();
     }
 
-    /// Back to the collection. The field goes away, so the results take the keys.
-    fn leave_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scanning {
-            self.scanning = false;
+    fn open_shelves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scan.update(cx, |scan, _| scan.forget_search());
+        self.asked = Screen::Shelves;
+        self.opening = None;
+        self.shelves
+            .update(cx, |shelves, cx| shelves.start(window, cx));
+        cx.notify();
+    }
+
+    /// Back to the collection. What had the focus goes away, so the results take the keys.
+    fn open_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asked != Screen::Collection {
+            self.asked = Screen::Collection;
             self.scan.update(cx, |scan, _| scan.forget_search());
             window.focus(&self.results_focus(cx), cx);
             cx.notify();
         }
     }
 
+    /// Shows an item in the collection, whatever was hiding it there.
+    fn show_item(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_collection(window, cx);
+        self.table.update(cx, |table, cx| {
+            let data = table.delegate_mut();
+            data.show_everything();
+            data.pending_select = Some(id);
+            data.request(cx);
+        });
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.empty_year_boxes(window, cx);
+    }
+
     fn filter(&mut self, kind: Option<MediaType>, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_scan(window, cx);
+        self.open_collection(window, cx);
         self.table.update(cx, |table, cx| {
             table.delegate_mut().query.media_type = kind;
             table.delegate_mut().request(cx);
@@ -586,7 +647,8 @@ impl CatalogueApp {
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.table.read(cx).delegate().query.media_type;
-        let scanning = self.is_scanning(cx);
+        let screen = self.screen(cx);
+        let is_collection = screen == Screen::Collection;
         let source = self.table.read(cx).delegate().source.clone();
         let can_import = self.table.read(cx).delegate().can_add();
         let stress = matches!(source, Source::Demo { count } if count == STRESS_ROWS);
@@ -601,15 +663,23 @@ impl CatalogueApp {
             .p_4()
             .gap_2()
             .child(Label::new("RUSTY / MEDIA").text_sm())
-            .when(self.can_scan(cx), |nav| {
+            .when(self.has_library(cx), |nav| {
                 nav.child(
                     Button::new("open-scan")
                         .ghost()
                         .label("Scan")
-                        .selected(scanning)
+                        .selected(screen == Screen::Scan)
                         .w_full()
                         .mt_4()
                         .on_click(cx.listener(|this, _, window, cx| this.open_scan(window, cx))),
+                )
+                .child(
+                    Button::new("open-shelves")
+                        .ghost()
+                        .label("Shelves")
+                        .selected(screen == Screen::Shelves)
+                        .w_full()
+                        .on_click(cx.listener(|this, _, window, cx| this.open_shelves(window, cx))),
                 )
             })
             .child(
@@ -624,7 +694,7 @@ impl CatalogueApp {
                 Button::new("filter-all")
                     .ghost()
                     .label("All media")
-                    .selected(!scanning && current.is_none())
+                    .selected(is_collection && current.is_none())
                     .w_full()
                     .on_click(cx.listener(|this, _, window, cx| this.filter(None, window, cx))),
             )
@@ -632,7 +702,7 @@ impl CatalogueApp {
                 Button::new(SharedString::from(format!("filter-{}", kind.label())))
                     .ghost()
                     .label(kind.label())
-                    .selected(!scanning && current == Some(kind))
+                    .selected(is_collection && current == Some(kind))
                     .w_full()
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.filter(Some(kind), window, cx)),
@@ -979,7 +1049,7 @@ impl CatalogueApp {
     /// Down in the search box selects the first result (if nothing is selected) and hands focus to the table.
     /// During IME composition, Down belongs to the input method, so the key passes through.
     fn move_to_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_scanning(cx) || self.search.read(cx).is_composing() {
+        if self.screen(cx) != Screen::Collection || self.search.read(cx).is_composing() {
             cx.propagate();
             return;
         }
@@ -994,14 +1064,14 @@ impl CatalogueApp {
         window.focus(&self.results_focus(cx), cx);
     }
 
-    /// What takes the keys when nothing else has them: the results, or the field that waits for a scan.
+    /// What takes the keys when nothing else has them: the results, the field that waits for a scan, or
+    /// the items of a shelf.
     fn results_focus(&self, cx: &gpui_kit::App) -> FocusHandle {
-        if self.is_scanning(cx) {
-            self.scan.focus_handle(cx)
-        } else if self.show_grid {
-            self.grid.focus_handle(cx)
-        } else {
-            self.table.focus_handle(cx)
+        match self.screen(cx) {
+            Screen::Scan => self.scan.focus_handle(cx),
+            Screen::Shelves => self.shelves.focus_handle(cx),
+            Screen::Collection if self.show_grid => self.grid.focus_handle(cx),
+            Screen::Collection => self.table.focus_handle(cx),
         }
     }
 
@@ -1084,7 +1154,7 @@ impl CatalogueApp {
     }
 
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_scan(window, cx);
+        self.open_collection(window, cx);
         self.search.update(cx, |input, cx| input.focus(window, cx));
     }
 
@@ -2828,7 +2898,8 @@ impl Render for CatalogueApp {
         let facet_summary = data.query.facets.summary();
         let write_failure = data.write_failure.clone();
         let first_run = data.first_run;
-        let scanning = self.is_scanning(cx);
+        let screen = self.screen(cx);
+        let is_collection = screen == Screen::Collection;
         let failure = data.failure.clone();
         let notice = data.notice.clone();
         let status = if data.failure.is_some() {
@@ -2877,15 +2948,15 @@ impl Render for CatalogueApp {
                                 v_flex()
                                     .gap_1()
                                     .child(
-                                        Label::new(if scanning {
-                                            "Scan"
-                                        } else {
-                                            "Your collection"
+                                        Label::new(match screen {
+                                            Screen::Scan => "Scan",
+                                            Screen::Shelves => "Shelves",
+                                            Screen::Collection => "Your collection",
                                         })
                                         .id("main-title")
                                         .text_2xl(),
                                     )
-                                    .when(roomy && !scanning, |heading| {
+                                    .when(roomy && is_collection, |heading| {
                                         heading.child(
                                             div()
                                                 .text_sm()
@@ -2917,7 +2988,7 @@ impl Render for CatalogueApp {
                                     .child(self.theme_menu(cx)),
                             ),
                     )
-                    .when(!scanning, |main| {
+                    .when(is_collection, |main| {
                         main.child(
                             h_flex()
                                 .px_5()
@@ -3031,10 +3102,13 @@ impl Render for CatalogueApp {
                     .when_some(failure.clone(), |main, failure| {
                         main.child(refused(failure, cx))
                     })
-                    .when(scanning, |main| {
+                    .when(screen == Screen::Scan, |main| {
                         main.child(div().flex_1().min_h_0().child(self.scan.clone()))
                     })
-                    .when(!scanning && !first_run && failure.is_none(), |main| {
+                    .when(screen == Screen::Shelves, |main| {
+                        main.child(div().flex_1().min_h_0().child(self.shelves.clone()))
+                    })
+                    .when(is_collection && !first_run && failure.is_none(), |main| {
                         main.child(
                             div().flex_1().min_h_0().child(
                                 h_resizable("collection-split")
@@ -6407,6 +6481,510 @@ mod tests {
         });
         turn(cx, handle, |_, _| {});
         assert_eq!(shelves_stored(&data), "");
+    }
+
+    /// The Shelves screen of an imported library, with a shelf "Hall" of four items.
+    fn shelves_screen(
+        cx: &mut TestAppContext,
+        data: &std::path::Path,
+    ) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
+        in_library(
+            data,
+            "INSERT INTO shelves (id, name, description, updated_at) VALUES ('hall', 'Hall', 'By the door', 1);
+             INSERT INTO shelf_items (shelf_id, media_item_id, position, updated_at) VALUES
+             ('hall', 'med-book-1', 0, 1), ('hall', 'med-tv-1', 1, 1),
+             ('hall', 'med-game-1', 2, 1), ('hall', 'med-film-1', 3, 1)",
+        );
+        let (handle, app) = mount_source(cx, Source::Library(data.to_path_buf()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-shelves", cx));
+        turn(cx, handle, |window, cx| window.click("shelf-hall", cx));
+        (handle, app)
+    }
+
+    /// The items the screen shows, by the first word that tells them apart, and which is chosen.
+    fn on_screen(window: &gpui_kit::Window) -> String {
+        let names = [
+            ("Novel", "book"),
+            ("Series", "tv"),
+            ("Fixture Game", "game"),
+            ("Café", "film"),
+        ];
+        (0..9usize)
+            .map_while(|ix| window.try_find(("shelf-item", ix)))
+            .map(|row| {
+                let label = row.label().unwrap_or_default().to_string();
+                let name = names.iter().find(|(text, _)| label.contains(text));
+                let name = name.unwrap_or_else(|| panic!("{label}")).1;
+                match row.selected() {
+                    Some(true) => format!("[{name}]"),
+                    _ => name.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The items stored on "Hall", as "position item".
+    fn hall_stored(data: &std::path::Path) -> String {
+        let sql = "SELECT coalesce(group_concat(said, ' '), '') FROM (
+                       SELECT position || substr(media_item_id, 5) AS said FROM shelf_items
+                       WHERE shelf_id = 'hall' AND deleted = 0 ORDER BY position)";
+        stored(data, sql).remove(0)
+    }
+
+    #[gpui_kit::test]
+    fn the_shelves_screen_shows_each_shelf_with_its_items_in_order(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, _) = shelves_screen(cx, &data);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "main-title"), "Shelves");
+            assert!(window.try_find("search").is_none());
+            assert!(window.try_find("detail-panel").is_none());
+            let hall = window.find("shelf-hall");
+            assert_eq!(hall.label(), Some("Hall, 4 items"));
+            assert_eq!(hall.checked(), Some(true));
+            assert!(window.try_find("shelf-shelf-old").is_none(), "deleted");
+            assert_eq!(value(window, "shelf-title"), "Hall");
+            assert_eq!(value(window, "shelf-about"), "By the door");
+            // One on the wishlist is on the shelf too, and says so.
+            assert_eq!(on_screen(window), "book tv game film");
+            let label = |ix: usize| window.find(("shelf-item", ix)).label().map(str::to_string);
+            assert_eq!(label(1).unwrap(), "Fixture Series 📺 · TV · Wishlist");
+            assert_eq!(
+                label(3).unwrap(),
+                "Fixture Film 千と千尋 Café · Film · 2001"
+            );
+            window.click("shelf-shelf-main", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "shelf-title"), "Fixture Shelf ✨");
+            assert_eq!(on_screen(window), "film game");
+            window.click("filter-all", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "main-title"), "Your collection");
+            assert!(window.try_find("shelf-items").is_none());
+            // The shelf that was open is open still.
+            window.click("open-shelves", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "shelf-title"), "Fixture Shelf ✨");
+            assert_eq!(window.find("shelf-items").focused(), Some(true));
+            window.click("open-scan", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "main-title"), "Scan");
+            window.click("open-shelves", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "main-title"), "Shelves");
+            window.press("secondary-f", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(value(window, "main-title"), "Your collection");
+            assert_eq!(window.find("search").focused(), Some(true));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_item_is_moved_on_its_shelf_by_keys_and_by_buttons_and_stays_there(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = shelves_screen(cx, &data);
+        let loads = |cx: &mut TestAppContext| {
+            cx.update(|cx| app.read(cx).table.read(cx).delegate().loads())
+        };
+        let before = loads(cx);
+        turn(cx, handle, |window, cx| {
+            // Nothing is chosen yet, so nothing moves.
+            window.press("alt-down", cx);
+            assert_eq!(on_screen(window), "book tv game film");
+            window.press("down", cx);
+            assert_eq!(on_screen(window), "[book] tv game film");
+            window.press("up", cx);
+            window.press("alt-up", cx);
+            assert_eq!(on_screen(window), "[book] tv game film");
+            // As fast as a key repeats: each is shown at once, and all are saved in turn.
+            window.press("alt-down", cx);
+            assert_eq!(on_screen(window), "tv [book] game film");
+            window.press("alt-down", cx);
+            window.press("alt-down", cx);
+            window.press("alt-down", cx);
+            assert_eq!(on_screen(window), "tv game film [book]");
+            window.press("alt-up", cx);
+        });
+        assert_eq!(hall_stored(&data), "0tv-1 1game-1 2book-1 3film-1");
+        turn(cx, handle, |window, cx| {
+            assert_eq!(on_screen(window), "tv game [book] film");
+            window.press("end", cx);
+            assert_eq!(on_screen(window), "tv game book [film]");
+            window.press("home", cx);
+            window.press("down", cx);
+            window.click("item-up", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(on_screen(window), "[game] tv book film");
+            window.click("item-down", cx);
+            window.click("item-down", cx);
+            window.click(("shelf-item", 3usize), cx);
+            window.click("item-up", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(on_screen(window), "tv book [film] game");
+        });
+        assert_eq!(hall_stored(&data), "0tv-1 1book-1 2film-1 3game-1");
+        assert_eq!(loads(cx), before, "the library isn't read again");
+        // The order is there after a restart.
+        let (handle, _) = mount_source(cx, Source::Library(data));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-shelves", cx));
+        turn(cx, handle, |window, cx| window.click("shelf-hall", cx));
+        turn(cx, handle, |window, _| {
+            assert_eq!(on_screen(window), "tv book film game");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_move_that_cannot_be_saved_is_undone_and_says_so(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (logged, _guard) = crate::logging::tests::capture();
+        let (handle, _) = shelves_screen(cx, &data);
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+             BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+        );
+        turn(cx, handle, |window, cx| {
+            window.press("down", cx);
+            window.press("alt-down", cx);
+            assert_eq!(on_screen(window), "tv [book] game film");
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(on_screen(window), "[book] tv game film");
+            let said = label(window, "shelves-failed").unwrap();
+            assert!(said.starts_with("The shelf couldn't be saved: "), "{said}");
+        });
+        in_library(&data, "DROP TRIGGER fail_log");
+        // One that another part of the app has taken away meanwhile.
+        in_library(
+            &data,
+            "UPDATE media_items SET deleted = 1 WHERE id = 'med-book-1'",
+        );
+        turn(cx, handle, |window, cx| window.press("alt-down", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(on_screen(window), "tv game film");
+            let said = "The item couldn't be moved: the shelf has changed.";
+            assert_eq!(label(window, "shelves-failed").as_deref(), Some(said));
+            // The next that works takes the message away.
+            window.press("down", cx);
+            window.press("alt-down", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(on_screen(window), "game [tv] film");
+            assert!(window.try_find("shelves-failed").is_none());
+        });
+        // The one in the trash has its place still.
+        assert_eq!(hall_stored(&data), "0book-1 1game-1 2tv-1 3film-1");
+        let log = logged.lines().join("\n");
+        assert!(
+            log.contains("a shelf was saved change=move shelf=hall item=med-tv-1"),
+            "{log}"
+        );
+        assert!(!log.contains("Hall") && !log.contains("Fixture"), "{log}");
+        assert!(!log.contains("log unavailable"), "{log}");
+    }
+
+    #[gpui_kit::test]
+    fn a_shelf_is_made_renamed_and_deleted_on_its_screen(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = shelves_screen(cx, &data);
+        turn(cx, handle, |window, cx| window.click("make-shelf", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "shelf-dialog-title"), "New shelf");
+            assert_eq!(window.find("shelf-name").focused(), Some(true));
+            window.press("enter", cx);
+            window.render_frame(cx);
+            let said = "Enter a name for the shelf.";
+            assert_eq!(label(window, "shelf-error").as_deref(), Some(said));
+            window.input("  Attic ", cx);
+            window.click("shelf-description", cx);
+            window.input(" Under the roof ", cx);
+            // The second changes nothing: one shelf is made.
+            window.press("enter", cx);
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("shelf-name").is_none(), "closed");
+            assert_eq!(value(window, "shelf-title"), "Attic", "the new one is open");
+            assert_eq!(value(window, "shelf-about"), "Under the roof");
+            assert!(window.try_find("shelf-empty").is_some());
+            assert_eq!(window.find("shelf-items").focused(), Some(true));
+            window.click("rename-shelf", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "shelf-dialog-title"), "Rename shelf");
+            assert_eq!(value(window, "shelf-name"), "Attic");
+            assert!(window.try_find("shelf-description").is_none());
+            replace(window, "shelf-name", "Loft", cx);
+            window.click("shelf-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        let shelves =
+            "SELECT group_concat(name || ': ' || coalesce(description, '-'), ', ' ORDER BY name)
+                       FROM shelves WHERE deleted = 0";
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "shelf-title"), "Loft");
+            window.click("shelf-hall", cx);
+        });
+        assert_eq!(
+            stored(&data, shelves),
+            ["Fixture Shelf ✨: Synthetic shelf, Hall: By the door, Loft: Under the roof"]
+        );
+        turn(cx, handle, |window, cx| window.click("delete-shelf", cx));
+        turn(cx, handle, |window, cx| {
+            let said = "“Hall” will be removed. The items on it will not be deleted.";
+            assert_eq!(value(window, "delete-shelf-text"), said);
+            window.click("delete-shelf-cancel", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| window.click("delete-shelf", cx));
+        turn(cx, handle, |window, cx| {
+            window.click("delete-shelf-confirm", cx)
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("shelf-hall").is_none());
+            assert_eq!(value(window, "shelf-title"), "Fixture Shelf ✨");
+            assert_eq!(window.find("shelf-items").focused(), Some(true));
+        });
+        assert_eq!(
+            stored(&data, shelves),
+            ["Fixture Shelf ✨: Synthetic shelf, Loft: Under the roof"]
+        );
+        // The detail panel says the same, though the library wasn't read again.
+        turn(cx, handle, |window, cx| window.click("rename-shelf", cx));
+        turn(cx, handle, |window, cx| {
+            replace(window, "shelf-name", "Lounge", cx);
+            window.press("enter", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, cx| window.click("filter-all", cx));
+        turn(cx, handle, |_, cx| select(&app, "med-film-1", cx));
+        turn(cx, handle, |window, _| {
+            assert_eq!(value(window, "detail-Shelves"), "Lounge");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_library_without_shelves_says_how_to_begin(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(&data, "UPDATE shelves SET deleted = 1");
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |window, cx| window.click("open-shelves", cx));
+        turn(cx, handle, |window, cx| {
+            let said = "No shelves yet. Create one to organise your collection!";
+            assert_eq!(value(window, "shelves-empty"), said);
+            assert!(window.try_find("rename-shelf").is_none());
+            window.click("make-shelf", cx);
+        });
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_attic BEFORE INSERT ON shelves
+             WHEN NEW.name = 'Attic' BEGIN SELECT RAISE(ABORT, 'broken'); END;",
+        );
+        turn(cx, handle, |window, cx| {
+            window.input("Attic", cx);
+            window.press("enter", cx);
+        });
+        // What was typed is still there, to try again.
+        turn(cx, handle, |window, cx| {
+            let said = label(window, "shelf-error").unwrap();
+            assert!(said.starts_with("The shelf couldn't be saved: "), "{said}");
+            assert_eq!(value(window, "shelf-name"), "Attic");
+            replace(window, "shelf-name", "Hall", cx);
+            window.click("shelf-save", cx);
+        });
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("shelves-empty").is_none());
+            assert_eq!(value(window, "shelf-title"), "Hall");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_item_is_taken_off_or_shown_in_the_collection_from_its_shelf(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = shelves_screen(cx, &data);
+        turn(cx, handle, |window, cx| {
+            for button in ["item-up", "item-down", "item-off", "item-show"] {
+                assert_eq!(window.find(button).disabled(), Some(true), "{button}");
+            }
+            assert_eq!(window.find("item-up").label(), Some("Move the item up"));
+            assert_eq!(window.find("item-down").label(), Some("Move the item down"));
+            window.click(("shelf-item", 1usize), cx);
+        });
+        turn(cx, handle, |window, cx| {
+            // The collection doesn't show the wishlist.
+            assert_eq!(window.find("item-show").disabled(), Some(true));
+            window.click("item-off", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(on_screen(window), "book [game] film", "the next is chosen");
+            assert_eq!(window.find("shelf-hall").label(), Some("Hall, 3 items"));
+            window.press("end", cx);
+            window.click("item-off", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert_eq!(on_screen(window), "book [game]", "or the last");
+        });
+        assert_eq!(hall_stored(&data), "0book-1 2game-1");
+        // Whatever hid it in the collection is cleared.
+        turn(cx, handle, |window, cx| window.click("filter-Music", cx));
+        turn(cx, handle, |window, cx| {
+            window.click("search", cx);
+            window.input("album", cx);
+        });
+        turn(cx, handle, |window, cx| window.click("open-shelves", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(on_screen(window), "book [game]", "chosen still");
+            window.click("item-show", cx);
+        });
+        turn(cx, handle, |_, _| {});
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "main-title"), "Your collection");
+            assert_eq!(value(window, "detail-title"), "Fixture Game");
+            assert_eq!(value(window, "search"), "");
+            assert_eq!(window.find("table").focused(), Some(true));
+            let query = &app.read(cx).table.read(cx).delegate().query;
+            assert_eq!((query.media_type, query.text.as_str()), (None, ""));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_shelves_screen_follows_the_library(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = shelves_screen(cx, &data);
+        let change = |cx: &mut TestAppContext, change| {
+            turn(cx, handle, |_, cx| {
+                app.update(cx, |app, cx| app.change(change, cx))
+            });
+            cx.run_until_parked();
+        };
+        change(cx, Change::Delete("med-game-1".into()));
+        turn(cx, handle, |window, _| {
+            assert_eq!(on_screen(window), "book tv film");
+            assert_eq!(window.find("shelf-hall").label(), Some("Hall, 3 items"));
+        });
+        change(cx, Change::Restore("med-game-1".into()));
+        turn(cx, handle, |window, _| {
+            assert_eq!(on_screen(window), "book tv game film", "where it was");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_shelves_screen_works_from_the_keyboard_in_a_small_window_at_large_text(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "INSERT INTO shelves (id, name, updated_at) VALUES ('long', 'A long shelf', 1);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
+             INSERT INTO media_items (id, barcode, barcode_type, media_type, title, date_added, date_scanned, updated_at)
+             SELECT 'n' || i, i, 'ean13', 'book', printf('A book with a rather long title, number %02d', i), 1, 1, 1 FROM n;
+             INSERT INTO shelf_items (shelf_id, media_item_id, position, updated_at)
+             SELECT 'long', id, CAST(barcode AS INTEGER), 1 FROM media_items WHERE id LIKE 'n%'",
+        );
+        let (handle, _) = mount_source(cx, Source::Library(data.clone()));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        turn(cx, handle, |window, cx| tab_to(window, "open-shelves", cx));
+        turn(cx, handle, |window, cx| window.press("space", cx));
+        turn(cx, handle, |window, cx| tab_to(window, "shelf-long", cx));
+        turn(cx, handle, |window, cx| window.press("space", cx));
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("shelf-long").focused(), Some(true));
+            tab_to(window, "shelf-items", cx);
+            window.press("end", cx);
+            window.press("alt-up", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            // It is followed, and it can be seen whole.
+            let list = window.find("shelf-items").bounds();
+            let last = window.find(("shelf-item", 58usize));
+            assert!(last.label().unwrap().contains("number 60"));
+            assert_eq!(last.selected(), Some(true));
+            assert!(last.visible() && last.bounds().bottom() <= list.bottom());
+            assert!(list.bottom() <= px(500.) && last.bounds().right() <= px(800.));
+            window.press("pageup", cx);
+            window.press("home", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.find(("shelf-item", 0usize)).visible());
+            window.press("pagedown", cx);
+        });
+        turn(cx, handle, |window, _| {
+            let list = window.find("shelf-items").bounds();
+            let chosen = (0..60usize)
+                .filter_map(|ix| Some((ix, window.try_find(("shelf-item", ix))?)))
+                .find(|(_, row)| row.selected() == Some(true));
+            let (ix, row) = chosen.unwrap();
+            assert!(ix > 0 && row.bounds().bottom() <= list.bottom(), "{ix}");
+            for button in [
+                "item-up",
+                "item-down",
+                "item-off",
+                "item-show",
+                "rename-shelf",
+            ] {
+                let button = window.find(button).bounds();
+                assert!(button.right() <= px(800.) && button.bottom() <= list.top());
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn enter_while_composing_the_name_of_a_shelf_saves_nothing(cx: &mut TestAppContext) {
+        use gpui_kit::{ElementInputHandler, test::TestInput};
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = shelves_screen(cx, &data);
+        turn(cx, handle, |window, cx| window.click("make-shelf", cx));
+        let field = cx.update(|cx| app.read(cx).shelves.read(cx).name_field().unwrap());
+        turn(cx, handle, |window, cx| {
+            let bounds = window.find("shelf-name").bounds();
+            TestInput::new(ElementInputHandler::new(bounds, field.clone()), window)
+                .compose_text(None, "せん", None, cx);
+            window.press("enter", cx);
+        });
+        let count = "SELECT CAST(count(*) AS TEXT) FROM shelves WHERE deleted = 0";
+        assert_eq!(stored(&data, count), ["2"]);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("shelf-name").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_has_no_shelves_screen(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        cx.run_until_parked();
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("open-shelves").is_none());
+        });
     }
 
     #[gpui_kit::test]
@@ -11538,7 +12116,7 @@ mod tests {
         // Nor those the grid had begun to ask for, but for the ones under way.
         turn(cx, handle, |window, cx| {
             app.update(cx, |app, cx| {
-                app.leave_scan(window, cx);
+                app.open_collection(window, cx);
             });
             window.render_frame(cx);
             app.update(cx, |app, cx| app.open_scan(window, cx));
@@ -11547,7 +12125,7 @@ mod tests {
         let begun = asked_now(&asked).len();
         assert!(begun <= 4, "{begun}");
         turn(cx, handle, |window, cx| {
-            app.update(cx, |app, cx| app.leave_scan(window, cx));
+            app.update(cx, |app, cx| app.open_collection(window, cx));
         });
         turn(cx, handle, |_, _| {});
         assert!(asked_now(&asked).len() > 4, "there were more to ask for");
@@ -12275,7 +12853,7 @@ mod tests {
         scan(cx, handle, "4006381333931");
         let mut again = cx.clone();
         let (handle, app) = mount_source(&mut again, Source::Library(data.clone()));
-        while !again.update(|cx| app.read(cx).can_scan(cx)) {
+        while !again.update(|cx| app.read(cx).has_library(cx)) {
             assert!(again.executor().tick(), "it never opened");
         }
         turn(&mut again, handle, |window, cx| {
