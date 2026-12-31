@@ -212,25 +212,17 @@ impl Operation {
 
 /// Builds the payload for one row from the database, as MyMediaScanner would write it.
 ///
-/// One exception copies a MyMediaScanner quirk: removing a shelf item logs `position` 0
-/// (`ShelfRepositoryImpl.removeItem` builds that payload by hand), while the row keeps its position.
+/// An item taken off a shelf is logged with the position it had, as MyMediaScanner does since
+/// `a725195`; the audited version logged 0 there (record 0007, slice 3).
 ///
 /// SQLite's `json_object` renders the row: TEXT stays a string (so JSON text columns nest as strings,
 /// as in Flutter), INTEGER and REAL become numbers and NULL becomes `null`, without escaping non-ASCII.
-pub fn payload(
-    conn: &Connection,
-    entity: Entity,
-    entity_id: &str,
-    operation: Operation,
-) -> rusqlite::Result<String> {
+pub fn payload(conn: &Connection, entity: Entity, entity_id: &str) -> rusqlite::Result<String> {
     let (_, table, key_columns, keys) = entity.spec();
     // Every identifier below is a constant from `spec`, never input.
     let fields = keys
         .iter()
-        .map(|&k| match (entity, operation, k) {
-            (Entity::ShelfItem, Operation::Delete, "position") => format!("'{k}', 0"),
-            _ => format!("'{k}', \"{k}\""),
-        })
+        .map(|&k| format!("'{k}', \"{k}\""))
         .collect::<Vec<_>>()
         .join(", ");
     let filter = key_columns
@@ -292,7 +284,7 @@ pub fn record_change(
     operation: Operation,
     now_ms: i64,
 ) -> rusqlite::Result<()> {
-    let payload = payload(conn, entity, entity_id, operation)?;
+    let payload = payload(conn, entity, entity_id)?;
     conn.execute(
         "INSERT INTO sync_log (id, entity_type, entity_id, operation, payload_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         (uuid::Uuid::now_v7().to_string(), entity.entity_type(), entity_id, operation.as_str(), payload, now_ms),

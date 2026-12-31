@@ -23,6 +23,7 @@ use scanner_domain::catalogue::{
 use scanner_domain::lookup::{self, Found};
 use scanner_storage::batches::{Past, Saving};
 use scanner_storage::media_items::Missing;
+use scanner_storage::shelves::{self, Shelf};
 use scanner_storage::tags::{self, Renamed, Tag};
 use scanner_storage::{
     BackupOptions, BarcodeMatch, Cancel, DataDir, Database, ItemDetails, ItemMetadata,
@@ -123,6 +124,34 @@ impl TagChange {
             TagChange::Remove { tag, item } => ("remove", some(tag), some(item)),
             TagChange::Rename { tag, .. } => ("rename", some(tag), None),
             TagChange::Delete(tag) => ("delete", some(tag), None),
+        }
+    }
+}
+
+/// A change to an item's shelves. Shelves and items are named by their IDs.
+pub enum ShelfChange {
+    /// Makes a shelf and puts the item on it.
+    Create {
+        name: String,
+        item: String,
+    },
+    Put {
+        shelf: String,
+        item: String,
+    },
+    TakeOff {
+        shelf: String,
+        item: String,
+    },
+}
+
+impl ShelfChange {
+    /// What it does, to which shelf and which item, for the log. Never a name.
+    fn said(&self) -> (&'static str, Option<String>, String) {
+        match self {
+            ShelfChange::Create { item, .. } => ("create", None, item.clone()),
+            ShelfChange::Put { shelf, item } => ("put", Some(shelf.clone()), item.clone()),
+            ShelfChange::TakeOff { shelf, item } => ("take off", Some(shelf.clone()), item.clone()),
         }
     }
 }
@@ -260,6 +289,7 @@ pub struct CollectionRows {
     /// The last query whose rows arrived, so the grid can notice new ones. A change doesn't count.
     pub finished: u64,
     load_generation: u64,
+    shelf_changes: u64,
     task: Option<Task<()>>,
     load_task: Option<Task<()>>,
 }
@@ -457,6 +487,7 @@ impl CollectionRows {
             generation: 0,
             finished: 0,
             load_generation: 0,
+            shelf_changes: 0,
             task: None,
             load_task: None,
             columns: CollectionColumn::ALL.to_vec(),
@@ -862,6 +893,89 @@ impl CollectionRows {
     /// How many times the library has been read; the details are read again each time.
     pub fn loads(&self) -> u64 {
         self.load_generation
+    }
+
+    /// Differs once an item's details may have changed: after a load, and after a change that needs
+    /// none, because the list doesn't show it.
+    pub fn details_version(&self) -> (u64, u64) {
+        (self.load_generation, self.shelf_changes)
+    }
+
+    /// Every shelf, and whether the item is on it.
+    pub fn shelves_of(
+        &self,
+        item: String,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Result<Vec<Shelf>, String>> {
+        let Some(database) = self.database.clone() else {
+            return Task::ready(Ok(Vec::new()));
+        };
+        cx.background_executor().spawn(async move {
+            let read = database.call(move |conn| shelves::list(conn, &item));
+            read.map_err(|e| {
+                let e = StorageError::from(e);
+                tracing::error!(error = %e.for_log(), "the shelves couldn't be read");
+                format!("The shelves couldn't be read: {e}")
+            })
+        })
+    }
+
+    /// Changes an item's shelves in the background. The list shows none, so only the details are read
+    /// again. The error is for the user.
+    pub fn change_shelf(
+        &mut self,
+        change: ShelfChange,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Task<Result<(), String>> {
+        let Some(database) = self.database.clone() else {
+            return Task::ready(Err("No library is open.".into()));
+        };
+        let now = Timestamp::now().as_millisecond();
+        let work = cx.background_executor().spawn(async move {
+            let (what, shelf, item) = change.said();
+            let shelf = shelf.map(tracing::field::display);
+            // What is as it was wished already is no failure.
+            let saved = database.call(move |conn| -> Result<bool, StorageError> {
+                Ok(match change {
+                    ShelfChange::Create { name, item } => {
+                        shelves::create(conn, &name, &item, now)?.is_some()
+                    }
+                    ShelfChange::Put { shelf, item } => {
+                        shelves::put(conn, &shelf, &item, now)?;
+                        true
+                    }
+                    ShelfChange::TakeOff { shelf, item } => {
+                        shelves::take_off(conn, &shelf, &item, now)?;
+                        true
+                    }
+                })
+            });
+            match saved {
+                Ok(true) => {
+                    tracing::info!(change = %what, shelf, %item, "a shelf was saved");
+                    Ok(())
+                }
+                Ok(false) => {
+                    tracing::warn!(change = %what, shelf, %item, "a shelf wasn't saved");
+                    Err(format!("The item couldn't be put on the shelf: {GONE}"))
+                }
+                Err(e) => {
+                    let error = e.for_log();
+                    tracing::error!(change = %what, shelf, %item, %error, "a shelf couldn't be saved");
+                    Err(format!("The shelf couldn't be saved: {e}"))
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let saved = work.await;
+            if saved.is_ok() {
+                let _ = this.update(cx, |table, cx| {
+                    table.delegate_mut().shelf_changes += 1;
+                    cx.notify();
+                });
+            }
+            saved
+        })
     }
 
     /// Reads what the detail panel shows of an item: `None` if it has gone, or why it couldn't be read.
