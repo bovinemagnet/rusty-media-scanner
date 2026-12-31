@@ -247,6 +247,22 @@ LIBRARY_STEPS = [
     ("click id:tags-done", None),
     ("wait 600", None),
     ("find id:detail-Tags", {"value": "Gift for Zoë, to-watch"}),
+    # Its shelves. The game that was on this one is in the trash.
+    ("click id:edit-shelves", None),
+    ("wait 600", None),
+    ("find id:new-shelf", {"focused": True}),
+    ("find id:shelf-on-shelf-main", {"role": "button", "label": "Fixture Shelf ✨, has 1 item", "checked": True}),
+    ("type Hall, top", None),
+    ("key enter", None),
+    ("wait 800", None),
+    ("find id:new-shelf", {"value": "", "focused": True}),
+    ("screenshot {shots}/shelves.png", None),
+    ("click id:shelf-on-shelf-main", None),
+    ("wait 800", None),
+    ("find id:shelf-on-shelf-main", {"label": "Fixture Shelf ✨, has 0 items", "checked": False}),
+    ("click id:shelves-done", None),
+    ("wait 600", None),
+    ("find id:detail-Shelves", {"value": "Hall, top"}),
     ("quit", None),
 ]
 # The app started again on the same folder.
@@ -696,11 +712,13 @@ def check_log(data, added):
         "a tag was saved change=add item=med-film-1",
         "a tag was saved change=assign tag=tag-watch item=med-film-1",
         "a tag was saved change=remove tag=tag-fav item=med-film-1",
+        "a shelf was saved change=create item=med-film-1",
+        "a shelf was saved change=take off shelf=shelf-main item=med-film-1",
         "log file started",
         "library opened items=6 trash=2",
     ]
     failures = [] if events == expected else [f"log: expected {expected}, got {events}"]
-    return failures + [f"the log holds {private!r}" for private in ("Fixture", "Edited", "Solaris", "Gift", str(data), str(Path.home())) if private in text]
+    return failures + [f"the log holds {private!r}" for private in ("Fixture", "Edited", "Solaris", "Gift", "Hall", str(data), str(Path.home())) if private in text]
 
 
 def check_library():
@@ -732,9 +750,11 @@ def check_library():
         if [row[1:] for row in stored] != [("film", "Blu-ray", '{"resolution":"1080p"}', "MANUAL-")]:
             reopened.append(f"the added item is stored as {stored}")
         [(gift,)] = rows("SELECT id FROM tags WHERE name = 'Gift for Zoë'") or [(None,)]
+        [(hall,)] = rows("SELECT id FROM shelves WHERE name = 'Hall, top'") or [(None,)]
         expected = [("med-dvd-legacy", "delete"), ("med-game-1", "delete"), ("med-dvd-legacy", "update"),
                     ("med-dvd-legacy", "update"), (added, "insert"), (added, "update"),
-                    (gift, "insert"), (f"med-film-1|{gift}", "insert"), ("med-film-1|tag-watch", "insert"), ("med-film-1|tag-fav", "delete")]
+                    (gift, "insert"), (f"med-film-1|{gift}", "insert"), ("med-film-1|tag-watch", "insert"), ("med-film-1|tag-fav", "delete"),
+                    (hall, "insert"), (f"{hall}|med-film-1", "insert"), ("shelf-main|med-film-1", "delete")]
         if changes != expected:
             reopened.append(f"sync_log after the changes: expected {expected}, got {changes}")
         reopened += check_log(data, added)

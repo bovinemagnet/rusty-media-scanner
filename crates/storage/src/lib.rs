@@ -12,6 +12,7 @@ pub mod paths;
 pub mod preview;
 pub mod schema;
 pub mod settings;
+pub mod shelves;
 pub mod snapshot;
 pub mod sync_log;
 pub mod tags;

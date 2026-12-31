@@ -308,7 +308,7 @@ impl Tags {
     }
 }
 
-fn count(items: usize) -> String {
+pub fn count(items: usize) -> String {
     match items {
         1 => "1 item".into(),
         items => format!("{items} items"),

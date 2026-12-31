@@ -47,12 +47,16 @@ fn payloads_match_what_flutter_wrote_byte_for_byte() {
             .into_iter()
             .find(|e| e.entity_type() == entity_type)
             .unwrap_or_else(|| panic!("unknown {entity_type}"));
-        let operation = [Operation::Insert, Operation::Update, Operation::Delete]
-            .into_iter()
-            .find(|o| o.as_str() == operation)
-            .unwrap();
+        let operations = [Operation::Insert, Operation::Update, Operation::Delete];
+        assert!(operations.iter().any(|o| o.as_str() == operation));
+        // The one difference, which MyMediaScanner has corrected since (a725195, #174): an item
+        // taken off a shelf was logged at 0, while its row kept the place it had.
+        let flutter = match id.as_str() {
+            "shelf-main|med-book-1" => flutter.replace(r#""position":0"#, r#""position":1"#),
+            _ => flutter,
+        };
         assert_eq!(
-            sync_log::payload(&conn, entity, &id, operation).unwrap(),
+            sync_log::payload(&conn, entity, &id).unwrap(),
             flutter,
             "{entity_type} {id}"
         );

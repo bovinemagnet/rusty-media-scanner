@@ -9,6 +9,7 @@ use crate::{
     organised,
     remembered::{Brightness, Remembered},
     scan::{self, Scan, Scanned, TurnedLookups},
+    shelves::ItemShelves,
     tags::Tags,
 };
 #[cfg(feature = "measure")]
@@ -181,7 +182,7 @@ pub struct CatalogueApp {
     /// The selected item's details, read when it is selected and each time the library is read.
     details: Option<(String, Result<ItemDetails, String>)>,
     /// The item and library read the details are for, or being read for.
-    details_for: Option<(String, u64)>,
+    details_for: Option<(String, (u64, u64))>,
     details_task: Option<Task<()>>,
     /// The detail panel's, so that the focus can move on when what had it goes away.
     panel_focus: FocusHandle,
@@ -820,6 +821,14 @@ impl CatalogueApp {
                                     this.open_tags(window, cx);
                                 }),
                             ))
+                            .child(
+                                Button::new("edit-shelves")
+                                    .small()
+                                    .label("Shelves")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_shelves_of(window, cx);
+                                    })),
+                            )
                             .child(Button::new("delete-item").small().label("Delete").on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.confirm_delete(window, cx);
@@ -2067,8 +2076,8 @@ impl CatalogueApp {
 
     /// Reads the details of the selected item when it changes, or when the library was read again.
     fn follow_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let loads = self.table.read(cx).delegate().loads();
-        let wanted = self.selected_id(cx).map(|id| (id, loads));
+        let version = self.table.read(cx).delegate().details_version();
+        let wanted = self.selected_id(cx).map(|id| (id, version));
         if wanted == self.details_for {
             return;
         }
@@ -2533,6 +2542,38 @@ impl CatalogueApp {
         });
         tags.update(cx, |tags, cx| tags.focus(window, cx));
         Some(tags)
+    }
+
+    /// The shelves of the selected item, and all the others to choose from.
+    fn open_shelves_of(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<ItemShelves>> {
+        let id = self.selected_id(cx)?;
+        let shelves = cx.new(|cx| ItemShelves::new(self.table.clone(), id, window, cx));
+        let shown = shelves.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let enter = shown.clone();
+            dialog
+                .title(Label::new("Shelves").id("shelves-title"))
+                .child(shown.clone())
+                .footer(
+                    h_flex().key_context(DIALOG_BUTTONS).justify_end().child(
+                        Button::new("shelves-done")
+                            .primary()
+                            .label("Done")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+                )
+                // Enter belongs to the field, and never closes the dialog.
+                .on_ok(move |_, window, cx| {
+                    enter.update(cx, |shelves, cx| shelves.enter(window, cx));
+                    false
+                })
+        });
+        shelves.update(cx, |shelves, cx| shelves.focus(window, cx));
+        Some(shelves)
     }
 
     /// The deleted items, each with a way back. Deleting for good comes with P4.4.
@@ -6115,6 +6156,259 @@ mod tests {
         });
     }
 
+    /// The Shelves dialog of an imported library's book, which was on "Fixture Shelf ✨".
+    fn shelves_of_the_book(
+        cx: &mut TestAppContext,
+        data: &std::path::Path,
+    ) -> (WindowHandle<base::Root>, Entity<CatalogueApp>) {
+        let (handle, app) = mount_source(cx, Source::Library(data.to_path_buf()));
+        cx.run_until_parked();
+        turn(cx, handle, |_, cx| select(&app, "med-book-1", cx));
+        turn(cx, handle, |window, cx| window.click("edit-shelves", cx));
+        turn(cx, handle, |_, _| {});
+        (handle, app)
+    }
+
+    /// Where the book is, as "shelf position".
+    fn shelves_stored(data: &std::path::Path) -> String {
+        let sql = "SELECT coalesce(group_concat(said, '|'), '') FROM (
+                       SELECT s.name || ' ' || i.position AS said FROM shelf_items i
+                       JOIN shelves s ON s.id = i.shelf_id AND s.deleted = 0
+                       WHERE i.media_item_id = 'med-book-1' AND i.deleted = 0 ORDER BY s.name)";
+        stored(data, sql).remove(0)
+    }
+
+    #[gpui_kit::test]
+    fn an_item_is_put_on_shelves_and_taken_off(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = shelves_of_the_book(cx, &data);
+        let loads = |cx: &mut TestAppContext| {
+            cx.update(|cx| app.read(cx).table.read(cx).delegate().loads())
+        };
+        let before = loads(cx);
+        turn(cx, handle, |window, cx| {
+            assert_eq!(window.find("new-shelf").focused(), Some(true));
+            let main = window.find("shelf-on-shelf-main");
+            assert_eq!(main.checked(), Some(false));
+            assert_eq!(main.label(), Some("Fixture Shelf ✨, has 2 items"));
+            assert!(window.try_find("shelf-on-shelf-old").is_none(), "deleted");
+            assert!(window.try_find("detail-Shelves").is_none());
+            window.click("shelf-on-shelf-main", cx);
+        });
+        assert_eq!(shelves_stored(&data), "Fixture Shelf ✨ 3", "at the end");
+        turn(cx, handle, |window, cx| {
+            let main = window.find("shelf-on-shelf-main");
+            assert_eq!(main.checked(), Some(true));
+            assert_eq!(main.label(), Some("Fixture Shelf ✨, has 3 items"));
+            assert_eq!(value(window, "detail-Shelves"), "Fixture Shelf ✨");
+            // Enter adds, and so does the button. The field is ready for the next.
+            window.click("new-shelf", cx);
+            window.input("  Hall ", cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert_eq!(value(window, "new-shelf"), "");
+            assert_eq!(window.find("new-shelf").focused(), Some(true));
+            window.press("enter", cx);
+            window.input("   ", cx);
+            window.click("add-shelf", cx);
+        });
+        assert_eq!(shelves_stored(&data), "Fixture Shelf ✨ 3|Hall 0");
+        turn(cx, handle, |window, cx| {
+            replace(window, "new-shelf", "Attic", cx);
+            window.click("add-shelf", cx);
+            window.click("shelf-on-shelf-main", cx);
+        });
+        assert_eq!(shelves_stored(&data), "Attic 0|Hall 0");
+        turn(cx, handle, |window, cx| window.click("shelves-done", cx));
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("new-shelf").is_none());
+            assert_eq!(value(window, "detail-Shelves"), "Attic, Hall");
+        });
+        // Nothing the list shows has changed, so the library isn't read again.
+        assert_eq!(loads(cx), before);
+    }
+
+    #[gpui_kit::test]
+    fn a_shelf_that_cannot_be_saved_says_so_and_the_log_has_no_names(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (logged, _guard) = crate::logging::tests::capture();
+        let (handle, _) = shelves_of_the_book(cx, &data);
+        turn(cx, handle, |window, cx| {
+            window.input("Secret hall", cx);
+            window.click("add-shelf", cx);
+        });
+        turn(cx, handle, |_, _| {});
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_log BEFORE INSERT ON sync_log
+             BEGIN SELECT RAISE(ABORT, 'log unavailable'); END;",
+        );
+        turn(cx, handle, |window, cx| {
+            window.input("Secret attic", cx);
+            window.click("add-shelf", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            let said = window.find("shelves-error").label().unwrap().to_string();
+            assert!(said.starts_with("The shelf couldn't be saved: "), "{said}");
+            assert_eq!(value(window, "new-shelf"), "Secret attic", "to try again");
+            // One that fails after the dialog has closed is said in the window.
+            window.click("shelf-on-shelf-main", cx);
+            window.click("shelves-done", cx);
+            window.render_frame(cx);
+        });
+        assert_eq!(shelves_stored(&data), "Secret hall 0");
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("shelves-done").is_none());
+            let said = label(window, "write-error").unwrap_or_default();
+            assert!(said.starts_with("The shelf couldn't be saved: "), "{said}");
+        });
+        let log = logged.lines().join("\n");
+        assert!(log.contains("a shelf was saved"), "{log}");
+        assert!(
+            log.contains("med-book-1") && log.contains("shelf-main"),
+            "{log}"
+        );
+        assert!(
+            !log.contains("Secret") && !log.contains("log unavailable"),
+            "{log}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn an_item_deleted_meanwhile_goes_on_no_shelf(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(&data, "UPDATE shelves SET deleted = 1");
+        let (handle, _) = shelves_of_the_book(cx, &data);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("no-shelves").is_some());
+        });
+        in_library(
+            &data,
+            "UPDATE media_items SET deleted = 1 WHERE id = 'med-book-1'",
+        );
+        turn(cx, handle, |window, cx| {
+            window.input("Hall", cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, _| {
+            let said = "The item couldn't be put on the shelf: it is no longer in your library.";
+            assert_eq!(window.find("shelves-error").label(), Some(said));
+        });
+        assert_eq!(
+            stored(
+                &data,
+                "SELECT CAST(count(*) AS TEXT) FROM shelves WHERE deleted = 0"
+            ),
+            ["0"]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn shelves_work_from_the_keyboard_in_a_small_window_at_large_text(cx: &mut TestAppContext) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
+             INSERT INTO shelves (id, name, updated_at)
+             SELECT 's' || i, printf('A shelf with a rather long name, number %02d', i), 1 FROM n",
+        );
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.simulate_window_resize(handle.into(), size(px(800.), px(500.)));
+        for _ in 0..6 {
+            turn(cx, handle, |window, cx| window.click("text-larger", cx));
+        }
+        turn(cx, handle, |_, cx| select(&app, "med-book-1", cx));
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "edit-shelves", cx);
+            window.render_frame(cx);
+            assert!(window.find("delete-item").bounds().right() <= px(800.));
+            window.press("space", cx);
+        });
+        turn(cx, handle, |_, _| {});
+        turn(cx, handle, |window, cx| {
+            tab_to(window, "shelf-on-shelf-main", cx)
+        });
+        turn(cx, handle, |window, cx| {
+            let row = window.find("shelf-on-shelf-main");
+            let done = window.find("shelves-done");
+            assert!(row.visible() && row.bounds().bottom() <= done.bounds().top());
+            assert!(row.bounds().right() <= px(800.));
+            assert!(done.visible() && done.bounds().bottom() <= px(500.));
+            window.press("space", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            let row = window.find("shelf-on-shelf-main");
+            assert_eq!(row.checked(), Some(true));
+            assert_eq!(row.focused(), Some(true), "it keeps the focus");
+            window.press("escape", cx);
+        });
+        assert_eq!(shelves_stored(&data), "Fixture Shelf ✨ 3");
+        cx.executor().advance_clock(SECOND);
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("shelves-done").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_shelf_that_fails_wipes_no_next_name_and_its_error_goes_with_the_next(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        in_library(
+            &data,
+            "CREATE TRIGGER fail_hall BEFORE INSERT ON shelves
+             WHEN NEW.name = 'Hall' BEGIN SELECT RAISE(ABORT, 'broken'); END;",
+        );
+        let (handle, _) = shelves_of_the_book(cx, &data);
+        turn(cx, handle, |window, cx| {
+            window.input("Hall", cx);
+            window.press("enter", cx);
+            window.input("Attic", cx);
+        });
+        turn(cx, handle, |window, cx| {
+            assert!(window.try_find("shelves-error").is_some());
+            assert_eq!(value(window, "new-shelf"), "Attic");
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |window, _| {
+            assert!(window.try_find("shelves-error").is_none());
+        });
+        assert_eq!(shelves_stored(&data), "Attic 0");
+    }
+
+    #[gpui_kit::test]
+    fn enter_while_composing_makes_no_shelf(cx: &mut TestAppContext) {
+        use gpui_kit::{ElementInputHandler, test::TestInput};
+        let tmp = imported_library();
+        let data = tmp.path().join("data");
+        let (handle, app) = mount_source(cx, Source::Library(data.clone()));
+        cx.run_until_parked();
+        turn(cx, handle, |_, cx| select(&app, "med-book-1", cx));
+        let mut shelves = None;
+        turn(cx, handle, |window, cx| {
+            shelves = app.update(cx, |app, cx| app.open_shelves_of(window, cx));
+        });
+        let field = shelves
+            .unwrap()
+            .read_with(cx, |shelves, _| shelves.name.clone());
+        turn(cx, handle, |window, cx| {
+            let bounds = window.find("new-shelf").bounds();
+            TestInput::new(ElementInputHandler::new(bounds, field.clone()), window)
+                .compose_text(None, "せん", None, cx);
+            window.press("enter", cx);
+        });
+        turn(cx, handle, |_, _| {});
+        assert_eq!(shelves_stored(&data), "");
+    }
+
     #[gpui_kit::test]
     fn the_demo_has_no_tags(cx: &mut TestAppContext) {
         let handle = mount(cx);
@@ -6126,6 +6420,7 @@ mod tests {
         turn(cx, handle, |window, _| {
             assert!(window.try_find("detail-title").is_some());
             assert!(window.try_find("edit-tags").is_none());
+            assert!(window.try_find("edit-shelves").is_none());
         });
     }
 
