@@ -74,7 +74,7 @@ The window opens with 10,000 synthetic items.
 == Viewing an imported library
 
 The window can also show a real library.
-From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand or from a <<lookup,barcode lookup>>, <<batch-save,save a batch of scans>>, <<missing-covers,find a missing cover>>, edit an item, rate an item, change its tags and shelves, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
+From the window you can <<scan,scan a barcode>>, <<import,import a MyMediaScanner backup>>, add an item by hand or from a <<lookup,barcode lookup>>, <<batch-save,save a batch of scans>>, <<missing-covers,find a missing cover>>, edit an item, rate an item, change its tags and shelves, <<shelves,make, rename and delete shelves and order what is on them>>, delete an item and restore it from Trash, and <<backup,back up and restore>> the library. Nothing else can be changed from it yet.
 
 Start the app with a data folder:
 
@@ -231,6 +231,7 @@ In this mode the window shows the items you own, as MyMediaScanner's collection 
 The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…" and "Backup…" buttons. The demo has no delete, Trash, covers, import or backup.
 
 * The "Scan" button at the top of the sidebar opens the <<scan,Scan screen>>.
+* The "Shelves" button below it opens the <<shelves,Shelves screen>>.
 * The library is loaded once, in the background.
 * Search works as MyMediaScanner's collection search does. The search box hint is "Search collection…".
 ** Text of two or more characters uses the library's full-text index. It searches title, Artist / Director, description, publisher and genres, but not the barcode.
@@ -277,7 +278,7 @@ The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…"
 ** To make a shelf with the item on it, type a name and press kbd:[Enter] or choose "Add". Two shelves may have the same name.
 ** Every change is saved at once.
 ** MyMediaScanner's window has no way to take an item off a shelf.
-** Not there yet: a list of your shelves with their items, changing the order, renaming a shelf and deleting a shelf.
+** The <<shelves,Shelves screen>> lists the shelves with their items.
 * *Delete:* select an item, then press the "Delete" button in the detail panel, or press kbd:[Delete] or kbd:[Backspace] with the table or grid focused. In the search box those keys still edit the text.
 ** The window asks "Delete item?" and names the item: "“Title” will be removed from your collection. You can restore it from Trash."
 ** Cancel has the focus first, and kbd:[Enter] presses the focused button, so kbd:[Enter] alone cancels. Press kbd:[Tab] to reach "Delete", then kbd:[Enter] or kbd:[Space].
@@ -288,12 +289,51 @@ The sidebar footer says "Your library" and has "Trash", "Covers…", "Import…"
 ** A restored item is back in the collection and in search, and is logged for sync as an update with the whole row, as MyMediaScanner does.
 ** "Done" or kbd:[Esc] closes Trash.
 * *Failures:* if a change cannot be saved, the window says so ("The item couldn't be deleted: …", or "…restored: …") and nothing changes. The message appears above the results, with a "Dismiss" button, and in Trash while it is open. The failure is also written to the log, as described in <<The log>>, but without the full message.
-* The help dialog says: "You can add, edit, rate and delete items, and restore deleted ones from Trash. Scan, Import and Backup are in the sidebar."
+* The help dialog says: "You can add, edit, rate and delete items, and restore deleted ones from Trash. Scan, Shelves, Import and Backup are in the sidebar."
+It also lists the keys for moving an item on its shelf.
 It says this only while a library is open; on a first run or for a refused library it says "No library is open. The window says how to begin, or what went wrong."
 * "Artist / Director" is MyMediaScanner's subtitle field.
 * A stored media type that the app does not know, such as the legacy `dvd`, is shown as Unknown.
 * If the library cannot be opened, the window shows the reason as an alert and the status bar says "Library unavailable".
 Demo rows are never shown in its place.
+
+[#shelves]
+=== The Shelves screen
+
+In an open library, press "Shelves" in the sidebar, below "Scan". The demo has no such button.
+The screen takes the collection's place, as the Scan screen does.
+A sidebar category, kbd:[⌘+F] or kbd:[Ctrl+F] leaves it.
+
+The shelves are on the left, with "New shelf" above them.
+The open shelf's name, description and items, in order, are on the right.
+The first shelf is open at first.
+In a short window at large text sizes, the name and description are not shown, to leave room for the items.
+
+* Wishlist items are shown and say "Wishlist".
+* Items in Trash are not shown. They keep their place, and come back to it when restored.
+* To put an item on a shelf, use "Shelves" in its detail panel.
+
+"New shelf" asks for a name and, if you like, a description.
+"Rename" changes only the name.
+"Delete" asks first. The items on the shelf are not deleted.
+
+To choose an item, click it, or use kbd:[Up], kbd:[Down], kbd:[Page Up], kbd:[Page Down], kbd:[Home] and kbd:[End] in the list.
+To move it, use any of these:
+
+* kbd:[Alt+Up] and kbd:[Alt+Down] (kbd:[⌥+↑] and kbd:[⌥+↓] on a Mac);
+* the two arrow buttons;
+* dragging it onto another item, whose place it takes.
+
+The order is saved at once.
+A drag does not scroll the list, so use the keys to move an item a long way.
+If a move cannot be saved, the screen says so and shows the shelf's stored order again.
+If you have left the screen by then, the window shows the message instead.
+Quitting or closing the window waits until the moves you see are saved.
+If one fails as you quit, the window stays open to say so, and quitting again quits.
+
+"Take off" takes the item off the shelf.
+"Show in collection" clears the search and the filters, and selects the item in the collection.
+It cannot be used for a wishlist item, because the collection does not show those.
 
 [#scan]
 === Scanning a barcode
@@ -692,7 +732,7 @@ The log records:
 * a library opening, with the number of items and of Trash items;
 * each item added or edited, each delete and each restore, by item ID;
 * each tag change, by the IDs of the tag and the item, never the tag's name;
-* each shelf change, by the item's ID and the shelf's ID where it has one, never the shelf's name;
+* each shelf change, such as putting, taking off or moving an item, or making, renaming or deleting a shelf, with the IDs of the item and the shelf where the change names them, never the shelf's name;
 * each barcode search, with how many items were found, never the barcode;
 * each import, with the backup's schema and counts only;
 * each backup saved and each backup restored, with counts only;
@@ -725,7 +765,7 @@ The app's own lines about covers never name an address.
 |Key |Action
 
 |kbd:[⌘+F]
-|Focus the search box. On the Scan screen, it goes back to the collection first.
+|Focus the search box. On the Scan or Shelves screen, it goes back to the collection first.
 
 |kbd:[F1]
 |Open the help dialog.
@@ -757,6 +797,15 @@ The app's own lines about covers never name an address.
 |kbd:[Esc] (in the grid)
 |Clear the selection.
 
+|kbd:[Up], kbd:[Down], kbd:[Page Up], kbd:[Page Down], kbd:[Home] and kbd:[End] (in a shelf's items)
+|Choose an item on the <<shelves,Shelves screen>>.
+
+|kbd:[Alt+Up] and kbd:[Alt+Down], or kbd:[⌥+↑] and kbd:[⌥+↓] on a Mac (in a shelf's items)
+|Move the chosen item up or down the shelf.
+
+|kbd:[Enter] (in the New shelf or Rename shelf dialog)
+|Save, from a box. On a button, press it.
+
 |kbd:[Delete] or kbd:[Backspace] (in the results of a library)
 |Ask whether to delete the selected item. Nothing happens in the demo or with no selection.
 
@@ -779,7 +828,7 @@ The app's own lines about covers never name an address.
 |Add the item, or show what needs correcting. In a library's form it saves from a one-line box and presses a focused button; in the description it starts a new line. In a form opened on the Scan screen, kbd:[Enter] in a box does not save.
 
 |kbd:[Esc]
-|Close the help dialog, the add-item or edit form, the Covers dialog, the Backup & restore dialog, or the import or restore dialog.
+|Close the help dialog, the add-item or edit form, the Covers dialog, a shelf's New, Rename or Delete dialog, the Backup & restore dialog, or the import or restore dialog.
 In the add-item or edit form, nothing is saved.
 In the import or restore dialog, the library isn't changed; it can't be closed during the swap.
 The Backup & restore dialog can't be closed while a backup is being chosen.

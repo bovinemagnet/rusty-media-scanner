@@ -327,6 +327,85 @@ BATCH_STEPS = [
     ("quit", None),
 ]
 
+# The Shelves screen, with four items on "Hall": moved by keys, by dragging and by a button.
+SHELF_STEPS = [
+    ("wait 1500", None),
+    ("resize 1024 700", None),
+    ("wait 400", None),
+    ("click id:open-shelves", None),
+    ("wait 600", None),
+    ("find id:main-title", {"value": "Shelves"}),
+    ("click id:shelf-hall", None),
+    ("wait 600", None),
+    ("find id:shelf-hall", {"label": "Hall, 4 items", "checked": True}),
+    ("find id:shelf-about", {"value": "By the door"}),
+    ("find id:shelf-item-1", {"label": "Fixture Series 📺 · TV · Wishlist", "visible": True}),
+    ("click id:shelf-item-0", None),
+    ("wait 300", None),
+    ("find id:shelf-items", {"focused": True}),
+    ("key alt-down", None),
+    ("key alt-down", None),
+    ("wait 600", None),
+    ("find id:shelf-item-2", {"label": "Fixture Novel — Ñandú · Book", "selected": True}),
+    ("screenshot {shots}/shelves-screen.png", None),
+    ("drag id:shelf-item-3 to id:shelf-item-0", None),
+    ("wait 600", None),
+    ("find id:shelf-item-0", {"label": "Fixture Film 千と千尋 Café · Film · 2001", "selected": True}),
+    ("click id:item-down", None),
+    ("wait 600", None),
+    ("find id:shelf-item-1", {"label": "Fixture Film 千と千尋 Café · Film · 2001", "selected": True}),
+    ("click id:make-shelf", None),
+    ("wait 600", None),
+    ("find id:shelf-name", {"focused": True}),
+    ("type Attic, left", None),
+    ("screenshot {shots}/shelf-new.png", None),
+    ("key enter", None),
+    ("wait 1000", None),
+    ("find id:shelf-title", {"value": "Attic, left"}),
+    ("find id:shelf-empty", {"visible": True}),
+    ("click id:rename-shelf", None),
+    ("wait 600", None),
+    ("key secondary-a", None),
+    ("type Attic, right", None),
+    ("click id:shelf-save", None),
+    ("wait 1000", None),
+    ("find id:shelf-title", {"value": "Attic, right"}),
+    ("click id:delete-shelf", None),
+    ("wait 600", None),
+    ("find id:delete-shelf-text", {"value": "“Attic, right” will be removed. The items on it will not be deleted."}),
+    ("click id:delete-shelf-confirm", None),
+    ("wait 1000", None),
+    ("find id:shelf-title", {"value": "Fixture Shelf ✨"}),
+    ("quit", None),
+]
+SHELF_AGAIN_STEPS = [
+    ("wait 1500", None),
+    ("click id:open-shelves", None),
+    ("wait 600", None),
+    ("click id:shelf-hall", None),
+    ("wait 600", None),
+    ("find id:shelf-item-0", {"label": "Fixture Series 📺 · TV · Wishlist"}),
+    ("find id:shelf-item-1", {"label": "Fixture Film 千と千尋 Café · Film · 2001"}),
+    ("find id:shelf-item-3", {"label": "Fixture Novel — Ñandú · Book"}),
+    ("click id:shelf-item-1", None),
+    ("wait 300", None),
+    ("click id:item-show", None),
+    ("wait 800", None),
+    ("find id:main-title", {"value": "Your collection"}),
+    ("find id:detail-title", {"value": "Fixture Film 千と千尋 Café"}),
+    ("find id:detail-Shelves", {"value": "Fixture Shelf ✨, Hall"}),
+    ("click id:open-shelves", None),
+    ("wait 600", None),
+    ("click id:toggle-theme", None),
+    ("wait 300", None),
+    ("click label:Light", None),
+    ("wait 300", None),
+    ("click id:shelf-item-1", None),
+    ("wait 300", None),
+    ("screenshot {shots}/shelves-light.png", None),
+    ("quit", None),
+]
+
 BATCH_AGAIN_STEPS = [
     ("wait 1500", None),
     ("click id:open-scan", None),
@@ -830,6 +909,70 @@ def check_batch():
         return first + second, failures + more
 
 
+def check_shelves():
+    """Moves items on a shelf, makes, renames and deletes another, and looks again after a restart."""
+    with tempfile.TemporaryDirectory() as folder:
+        data = scan_library(folder)
+        db = sqlite3.connect(data / "library.sqlite")
+        db.execute("INSERT INTO shelves (id, name, description, updated_at) VALUES ('hall', 'Hall', 'By the door', 1)")
+        db.executemany("INSERT INTO shelf_items (shelf_id, media_item_id, position, updated_at) VALUES ('hall', ?, ?, 1)",
+                       [("med-book-1", 0), ("med-tv-1", 1), ("med-game-1", 2), ("med-film-1", 3)])
+        db.commit()
+        db.close()
+        first, failures = drive(SHELF_STEPS, "--data-dir", str(data))
+        second, more = drive(SHELF_AGAIN_STEPS, "--data-dir", str(data))
+        db = sqlite3.connect(data / "library.sqlite")
+        stored = db.execute("SELECT media_item_id, position FROM shelf_items WHERE shelf_id = 'hall' AND deleted = 0 ORDER BY position").fetchall()
+        attic = db.execute("SELECT deleted, (SELECT group_concat(operation) FROM sync_log WHERE entity_id = shelves.id) "
+                           "FROM shelves WHERE name = 'Attic, right'").fetchall()
+        db.close()
+        if stored != [("med-tv-1", 0), ("med-film-1", 1), ("med-game-1", 2), ("med-book-1", 3)]:
+            failures.append(f"the shelf is stored as {stored}")
+        if attic != [(1, "insert,update,delete")]:
+            failures.append(f"the deleted shelf is stored as {attic}")
+        third, late = check_quitting_while_moving(data)
+        text = (data / "logs" / "rusty-media-scanner.log").read_text()
+        failures += [f"the log holds {name!r}" for name in ("Hall", "Attic", "Fixture", "By the door") if name in text]
+        return first + second + third, failures + more + late
+
+
+def check_quitting_while_moving(data):
+    """Moves an item three times and quits with the keys at once. The library is locked by another
+    program for a second meanwhile, so none of the moves is saved yet when the app is told to quit."""
+    steps = ["wait 1500", "click id:open-shelves", "wait 600", "click id:shelf-hall", "wait 600", "click id:shelf-item-0", "wait 300"]
+    app = subprocess.Popen([str(ROOT / "target/debug/rusty-media-scanner"), "--data-dir", str(data)], text=True,
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           env=dict(os.environ, GPUI_KIT_DRIVER="stdin"))
+    db = sqlite3.connect(data / "library.sqlite", isolation_level=None)
+    failures = []
+    try:
+        app.stdin.write("".join(step + "\n" for step in steps))
+        app.stdin.flush()
+        for step in steps:
+            if not json.loads(app.stdout.readline()).get("ok"):
+                failures.append(f"{step} failed before quitting")
+        # Not IMMEDIATE: then a move could be read, and SQLite would refuse to write it without waiting.
+        db.execute("BEGIN EXCLUSIVE")
+        app.stdin.write("key alt-down\nkey alt-down\nkey alt-down\nkey secondary-q\n")
+        app.stdin.flush()
+        time.sleep(1)
+        if app.poll() is not None:
+            failures.append("the app quit before the moves were saved")
+        db.execute("ROLLBACK")
+        if app.wait(timeout=30) != 0:
+            failures.append(f"Quit ended the app with {app.returncode}")
+    except (subprocess.TimeoutExpired, ValueError) as error:
+        failures.append(f"quitting while moving: {error}")
+    finally:
+        app.kill()
+        app.wait()
+    stored = [row[0] for row in db.execute("SELECT media_item_id FROM shelf_items WHERE shelf_id = 'hall' AND deleted = 0 ORDER BY position")]
+    db.close()
+    if stored != ["med-film-1", "med-game-1", "med-book-1", "med-tv-1"]:
+        failures.append(f"after quitting at once the shelf is stored as {stored}")
+    return len(steps) + 4, failures
+
+
 def check_first_run():
     """A plain launch with HOME in a temporary folder: the default library is made only when asked."""
     with tempfile.TemporaryDirectory() as home:
@@ -1107,7 +1250,7 @@ def main():
     # Each run has its own window and folder. Two at a time: the steps wait fixed times, so a busy
     # computer would make them unreliable.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_scan, check_batch, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_missing_covers, check_quitting]))
+        runs = list(pool.map(lambda check: check(), [check_demo, check_library, check_scan, check_batch, check_shelves, check_first_run, check_import, check_backup, check_remembered, check_slow_save, check_covers, check_missing_covers, check_quitting]))
     failures = [failure for _, failed in runs for failure in failed]
     if failures:
         print("FAIL: real-window checks\n  " + "\n  ".join(failures))
